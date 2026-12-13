@@ -167,9 +167,51 @@ SaaS platform for building and coordinating multi-agent swarms.
   Verified against a real, freshly bootstrapped Zitadel instance: the
   script's own API calls, and a real browser login as the seeded user.
 
-## Phase 5 — Security & compliance
-- Secrets management, audit logging, least-privilege execution sandboxing
-- Groundwork for SOC 2 / enterprise security questionnaires
+## Phase 5 — Security & compliance (done)
+Details and the known limits are in [docs/security](docs/security/README.md).
+
+- Secrets management (`app/api/secrets.py`, `app/security/secrets_cli.py`):
+  stored credentials are encrypted with a *key ring*
+  (`SWARMFORGE_SECRETS_KEYS` or a keys file) instead of one key, so a
+  key can be rotated without downtime; `python -m
+  app.security.secrets_cli status|rotate` reports which key each stored
+  value uses and re-encrypts everything under the new one. The key
+  source is pluggable (`set_key_provider`) for a secrets manager.
+- Redaction (`app/security/redaction.py`): log records in the API and
+  the worker, tool error messages and audit details are scrubbed of
+  common token shapes and `key=value` secrets.
+- Audit logging (`app/security/audit.py`, migration `0005`): an
+  append-only table (a Postgres trigger refuses UPDATE/DELETE/TRUNCATE)
+  with a per-org SHA-256 hash chain. Swarm and run creation, connector
+  and personal-connection changes, webhook runs and bad signatures,
+  tool-policy changes, role refusals, audit reads and key rotation are
+  recorded. `GET /v1/audit/events` and `GET /v1/audit/verify` for org
+  admins, `GET /v1/me/audit/events` for everyone.
+- Least-privilege tool execution (`app/security/tool_policy.py`,
+  `sandbox.py`): an org tool policy (`/v1/security/tool-policy`) of
+  allowed/denied tool patterns, denied permissions and lower limits,
+  enforced at swarm creation, at run start and in the worker (the
+  policy is snapshotted into each run). Tools declare `permissions`;
+  every call has a timeout and an output cap; plugin tools run in a
+  child process with a scrubbed environment, a private temp directory
+  and resource limits.
+- Hardening: security response headers (and optional HSTS), a non-root
+  container image, and a read-only, capability-free, `no-new-privileges`
+  setup for the API and worker in `docker-compose.yml`.
+- SOC 2 groundwork: threat model, data inventory and flow, key-rotation
+  runbook, audit-log guide and a Trust Services Criteria mapping that
+  separates what the product provides from what an operator must run
+  (`docs/security/`), plus `SECURITY.md` for private vulnerability
+  reports. This is groundwork, not a compliance claim.
+- Left for later:
+  - Encrypting Temporal payloads: the per-run LLM credential is still
+    readable in Temporal's workflow history.
+  - A stronger sandbox for untrusted tools (gVisor/Firecracker/a
+    container per call) and network egress policy; the process
+    isolation here doesn't stop network or file access.
+  - Secrets-manager adapters (Vault, cloud KMS), retention and deletion
+    jobs, auditing failed sign-ins (Zitadel keeps those), and code and
+    image scanning (Phase 6).
 
 ## Phase 6 — CI/CD & observability
 - Containerization (Docker), deployment target (k8s or serverless)

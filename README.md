@@ -17,6 +17,7 @@ One AI model answering one prompt is useful. A *team* of specialised agents, whe
 - **Connected to where work happens.** A swarm can start from a GitHub pull request, a Slack slash command or any webhook, and report results back.
 - **Each person brings their own tools.** Any user can click "Connect to Slack" or "Connect to Confluence" and their swarms can then read, search and post there as them, with updates from those services collected in their own inbox.
 - **Extensible.** Give agents tools they can call, and ship new tools as ordinary pip packages, with no changes to the core.
+- **Security you can show an auditor.** Stored credentials are encrypted with rotatable keys, security-relevant actions go to a tamper-evident audit log, org admins decide which tools agents may use, and third-party tools run in a separate, resource-limited process. See [docs/security](docs/security/README.md).
 
 ## What you can do with it today
 
@@ -132,7 +133,7 @@ This starts Postgres, Temporal, Zitadel (with its login UI), the API and a worke
 | 2. API layer | FastAPI REST API, Postgres storage, Temporal as the job queue | ✅ Done |
 | 3. Auth & multi-tenancy | Self-hosted Zitadel, organisation isolation, admin/editor/viewer roles, full Docker Compose stack | ✅ Done |
 | 4. Integrations | GitHub, Slack and webhook connectors, encrypted connector secrets, pip-installable tool plugins | ✅ Done |
-| 5. Security & compliance | Secrets management, audit logging, sandboxed execution, SOC 2 groundwork | 🔜 Next |
+| 5. Security & compliance | Rotatable encryption keys, tamper-evident audit log, org tool policies, sandboxed plugin tools, SOC 2 groundwork | ✅ Done |
 | 6. CI/CD & observability | Deployment target, structured logging, tracing, metrics | 🔜 Planned |
 | 7. Productization | Billing and metering, usage dashboards, developer docs portal, onboarding | 🔜 Planned |
 | 8. Personal connections | "Connect to Slack / Confluence" for every user, their tools in their runs, an updates inbox | 🚧 First slice done |
@@ -146,7 +147,7 @@ SwarmForge is at the stage where a single contributor can shape a whole part of 
 Ways to help:
 
 - **Try it and tell us what broke.** Run the quick start and [open an issue](https://github.com/amiadi/SwarmForge-Studio/issues) with anything confusing, missing or wrong.
-- **Pick up a roadmap item.** Phases 5–7 in [ROADMAP.md](ROADMAP.md) are open. Open an issue first to discuss your approach.
+- **Pick up a roadmap item.** Phases 6 and 7 in [ROADMAP.md](ROADMAP.md) are open, and so are the security items Phase 5 left for later. Open an issue first to discuss your approach.
 - **Build a tool plugin.** Agents can use tools from any separately installed package; see [Integrations](docs/technical-reference.md#integrations-appconnectors-apptoolspluginspy-phase-4) for the `swarmforge.tools` entry point.
 - **Add a connector.** GitHub, Slack and webhooks exist today; `app/connectors/` shows the pattern.
 - **Add a personal-connection provider.** Slack and Confluence exist today; a new service is one class in `app/integrations/` (Jira, Google Drive, GitHub as the user and Microsoft Teams are natural next ones).
@@ -165,6 +166,7 @@ To contribute code: fork the repository, create a branch, make your change with 
 | `app/api/` | FastAPI app, auth, database models, encrypted secrets, routes |
 | `app/connectors/` | GitHub, Slack and webhook connectors |
 | `app/integrations/` | Personal "Connect to X" connections (Slack, Confluence), their tools and updates |
+| `app/security/` | Audit log, tool policies, tool sandboxing, log redaction, key rotation tool |
 | `migrations/` | Alembic database migrations |
 | `deploy/` | Postgres init script and Zitadel seeding script |
 | `tests/` | Test suite |
@@ -173,6 +175,7 @@ To contribute code: fork the repository, create a branch, make your change with 
 ## Learn more
 
 - [Technical reference](docs/technical-reference.md): providers and credential types, orchestration internals, API endpoints, auth setup and configuration, connectors and plugins, personal service connections.
+- [Security](docs/security/README.md): threat model, data inventory, key rotation, audit log, tool execution controls and a SOC 2 control mapping. To report a vulnerability, see [SECURITY.md](SECURITY.md).
 - [Roadmap](ROADMAP.md): what's done, what's next, and why.
 
 ## License
