@@ -130,8 +130,22 @@ Endpoints:
 - `GET /v1/swarms/{id}/runs` — list a swarm's runs (paged, see below)
 - `GET /v1/runs/{id}` — fetch one run; if it's still `pending`/`running`,
   this is also what syncs its status/result from Temporal (write-through
-  on read, not a background poller — the natural next step if callers
-  need push updates instead of polling this)
+  on read, not a background poller)
+- `GET /v1/runs/{id}/events` — follow one run live, as Server-Sent Events
+  (`text/event-stream`): an `event: run` with the same JSON as
+  `GET /v1/runs/{id}` right away, another on every status change, then the
+  stream closes once the run is `succeeded` or `failed`. A `: keep-alive`
+  comment goes out while nothing changes. The open stream re-syncs from
+  Temporal every `SWARMFORGE_RUN_EVENTS_POLL_SECONDS` (default 2), keep-alives
+  every `SWARMFORGE_RUN_EVENTS_HEARTBEAT_SECONDS` (default 15). Browsers'
+  built-in `EventSource` can't send the bearer token, so read it with
+  `fetch()` or an SSE client that supports headers.
+
+A run's final status is written with a conditional update (only from
+`pending`/`running`), so however many readers sync the same run at once,
+its outbound webhooks fire exactly once. Note that those webhooks still
+fire when a run is first read after it finishes (a `GET`, or an open
+event stream), not on their own.
 
 Both list endpoints take `limit` (1–500, default 100) and `offset`
 (default 0) query parameters, oldest first, and return the total number of
