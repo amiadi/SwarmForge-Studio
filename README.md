@@ -121,20 +121,6 @@ This starts Postgres, Temporal, Zitadel (with its login UI), the API and a worke
 
 `docker-compose.yml` is meant for local development (plain-text default passwords, no TLS). To get a ready-to-use organisation, project, roles and admin user in Zitadel, follow [Auth & multi-tenancy](docs/technical-reference.md#auth--multi-tenancy-appapiauthpy) in the technical reference, which also covers the `deploy/seed_admin_org.py` script that automates most of it.
 
-## The platform owner account (`amiadi`)
-
-SwarmForge has one special account built in: the platform owner, username **`AMIADI`** (**amiadi29@gmail.com**), the project's maintainer.
-
-**How it is created.** `deploy/seed_admin_org.py` sets up a ready-to-use environment in Zitadel. Run with no options, it creates the "SwarmForge Platform" organisation, the "SwarmForge Studio API" project with its `admin`, `editor` and `viewer` roles, and this account as the organisation's `admin`. The password is generated on the spot, printed once, never stored, and must be changed at first login. To set up your own deployment with your own admin instead, pass `--user-email` and `--username` (see the [technical reference](docs/technical-reference.md#a-ready-to-use-environment-out-of-the-box)).
-
-**What makes it special.** Normally every organisation brings its own API key for each model provider. The owner's organisation can instead use the platform's own keys for three providers with free tiers: Qwen (`qwencloud`), GLM (`zai`) and OpenRouter (`openrouter`). A run asks for this by sending a credential of kind `platform`. Any other organisation that tries gets a `403` and must bring its own key, as with any other provider.
-
-**Good to know:**
-- The privilege belongs to the **organisation**, not to the person. Every member of that organisation gets it, and nothing in the code checks the username or email.
-- It is off until the operator turns it on, by setting `SWARMFORGE_UNLIMITED_ORG_ID` to the organisation id the seed script prints, and `SWARMFORGE_PLATFORM_API_KEYS` to the actual keys (for example `{"qwencloud": "sk-..."}`).
-- Only one organisation can hold it at a time. This is deliberate: the free tiers' rate limits would otherwise be shared by every organisation on the platform, and some providers restrict serving other people's traffic through one account's key.
-- "Unlimited" means the organisation doesn't need its own keys for these providers. The providers' own rate limits and terms still apply.
-
 ## Project status and roadmap
 
 | Phase | What it covers | Status |
