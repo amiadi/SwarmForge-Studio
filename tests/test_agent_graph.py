@@ -7,7 +7,14 @@ from app.providers import ApiKeyCredential, LLMResponse
 
 
 def _initial_state(task: str) -> dict:
-    return {"task": task, "steps": [], "result": "", "error": None}
+    return {
+        "task": task,
+        "steps": [],
+        "result": "",
+        "error": None,
+        "step_count": 0,
+        "next_node": "",
+    }
 
 
 def _fake_provider(outputs: dict[str, str]) -> MagicMock:
@@ -98,3 +105,61 @@ def test_build_swarm_graph_rejects_duplicate_agent_names():
     ]
     with pytest.raises(ValueError):
         build_swarm_graph(ApiKeyCredential(api_key="k"), agents)
+
+
+@patch("app.agents.graph.get_provider")
+def test_router_can_skip_ahead(mock_get_provider):
+    mock_get_provider.return_value = _fake_provider(
+        {"m1": "skip to c", "m2": "unused", "m3": "done"}
+    )
+
+    def route_to_c(state):
+        return "c" if "skip" in state["steps"][-1]["output"] else None
+
+    credential = ApiKeyCredential(api_key="k")
+    agents = [
+        AgentSpec(name="a", model="m1", system_prompt="s1", router=route_to_c),
+        AgentSpec(name="b", model="m2", system_prompt="s2"),
+        AgentSpec(name="c", model="m3", system_prompt="s3"),
+    ]
+    final_state = build_swarm_graph(credential, agents).invoke(_initial_state("task"))
+
+    assert [s["agent"] for s in final_state["steps"]] == ["a", "c"]
+    assert final_state["result"] == "done"
+    assert final_state["error"] is None
+
+
+@patch("app.agents.graph.get_provider")
+def test_router_can_loop_back_until_bounded_by_max_steps(mock_get_provider):
+    mock_get_provider.return_value = _fake_provider({"m1": "again"})
+
+    def always_loop(state):
+        return "a"
+
+    credential = ApiKeyCredential(api_key="k")
+    agents = [AgentSpec(name="a", model="m1", system_prompt="s1", router=always_loop)]
+    final_state = build_swarm_graph(credential, agents, max_steps=3).invoke(_initial_state("task"))
+
+    assert final_state["error"] == "exceeded max_steps (3)"
+    assert len(final_state["steps"]) == 3
+
+
+@patch("app.agents.graph.get_provider")
+def test_router_returning_unknown_agent_sets_error(mock_get_provider):
+    mock_get_provider.return_value = _fake_provider({"m1": "out"})
+
+    def bad_route(state):
+        return "nonexistent"
+
+    credential = ApiKeyCredential(api_key="k")
+    agents = [AgentSpec(name="a", model="m1", system_prompt="s1", router=bad_route)]
+    final_state = build_swarm_graph(credential, agents).invoke(_initial_state("task"))
+
+    assert final_state["error"] == "a: router returned unknown agent 'nonexistent'"
+    assert [s["agent"] for s in final_state["steps"]] == ["a"]
+
+
+def test_build_swarm_graph_rejects_non_positive_max_steps():
+    agents = [AgentSpec(name="a", model="m1", system_prompt="s1")]
+    with pytest.raises(ValueError):
+        build_swarm_graph(ApiKeyCredential(api_key="k"), agents, max_steps=0)

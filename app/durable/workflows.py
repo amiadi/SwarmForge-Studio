@@ -23,19 +23,38 @@ from temporalio import workflow
 from temporalio.common import RetryPolicy
 
 with workflow.unsafe.imports_passed_through():
-    from app.durable.activities import RunAgentStepInput, run_agent_step
+    from app.durable.activities import (
+        ResolveRouteInput,
+        RunAgentStepInput,
+        resolve_route,
+        run_agent_step,
+    )
 
 DEFAULT_RETRY_POLICY = RetryPolicy(maximum_attempts=3, initial_interval=timedelta(seconds=1))
 DEFAULT_ACTIVITY_TIMEOUT = timedelta(minutes=5)
+DEFAULT_MAX_STEPS = 50
 
 
 @dataclass
 class SwarmAgentConfig:
+    """One agent's configuration in a Temporal swarm run.
+
+    `router_name`, when set, names a routing callable registered with
+    `app.agents.register_router` — the Temporal counterpart to
+    `app.agents.AgentSpec.router` on the LangGraph side. It's a name, not a
+    callable, for the same reason `tool_names` is: a Python callable can't
+    cross the workflow/activity serialization boundary. The activity that
+    resolves it (`app.durable.activities.resolve_route`) builds the exact
+    same state-dict shape LangGraph's `SwarmState` uses, so one router
+    function, registered once, works unchanged on both executors.
+    """
+
     name: str
     model: str
     system_prompt: str
     tool_names: list[str] = field(default_factory=list)
     max_tool_rounds: int = 5
+    router_name: str | None = None
 
 
 @dataclass
@@ -52,6 +71,7 @@ class SwarmWorkflowInput:
     api_key: str | None = None
     subscription_provider: str | None = None
     access_token: str | None = None
+    max_steps: int = DEFAULT_MAX_STEPS
 
 
 @dataclass
@@ -70,11 +90,18 @@ def _render_context(task: str, steps: list[StepResult]) -> str:
 
 @workflow.defn
 class SwarmWorkflow:
-    """Runs `input.agents` in order, one Temporal activity per agent turn.
+    """Runs `input.agents`, one Temporal activity per agent turn.
 
-    Stops and returns with `error` set if any agent's activity exhausts its
-    retries, keeping whatever steps already completed instead of losing
-    them — the same error-handling shape as the LangGraph version.
+    By default each agent hands off to the next one positionally, same as
+    before. An agent with `router_name` set can instead jump to any other
+    agent by name, or loop back — the Temporal counterpart to the
+    LangGraph graph's dynamic routing (see `SwarmAgentConfig.router_name`).
+    `input.max_steps` bounds the total number of turns so a routing bug, or
+    an intentionally cyclic graph with no real exit condition, can't run
+    forever; hitting it is reported as `error`, the same way an agent
+    failure or an unknown-agent route is. Stops and returns with `error`
+    set as soon as any of those happen, keeping whatever steps already
+    completed instead of losing them.
     """
 
     @workflow.run
@@ -82,8 +109,26 @@ class SwarmWorkflow:
         if not input.agents:
             raise ValueError("at least one agent is required")
 
+        names = [agent.name for agent in input.agents]
+        agents_by_name = {agent.name: agent for agent in input.agents}
+        if len(agents_by_name) != len(names):
+            raise ValueError(f"agent names must be unique, got: {names}")
+        default_next = {
+            name: (names[i + 1] if i + 1 < len(names) else None) for i, name in enumerate(names)
+        }
+
         steps: list[StepResult] = []
-        for agent in input.agents:
+        current_name: str | None = names[0]
+        step_count = 0
+
+        while current_name is not None:
+            step_count += 1
+            if step_count > input.max_steps:
+                return SwarmWorkflowResult(
+                    steps=steps, result="", error=f"exceeded max_steps ({input.max_steps})"
+                )
+
+            agent = agents_by_name[current_name]
             context = _render_context(input.task, steps)
             activity_input = RunAgentStepInput(
                 agent_name=agent.name,
@@ -107,5 +152,35 @@ class SwarmWorkflow:
             except Exception as exc:
                 return SwarmWorkflowResult(steps=steps, result="", error=f"{agent.name}: {exc}")
             steps.append(StepResult(agent=agent.name, output=output))
+
+            next_name = default_next[current_name]
+            if agent.router_name is not None:
+                route_input = ResolveRouteInput(
+                    router_name=agent.router_name,
+                    task=input.task,
+                    steps=[{"agent": s.agent, "output": s.output} for s in steps],
+                    step_count=step_count,
+                )
+                try:
+                    routed = await workflow.execute_activity(
+                        resolve_route,
+                        route_input,
+                        start_to_close_timeout=DEFAULT_ACTIVITY_TIMEOUT,
+                        retry_policy=DEFAULT_RETRY_POLICY,
+                    )
+                except Exception as exc:
+                    return SwarmWorkflowResult(
+                        steps=steps, result="", error=f"{agent.name}: router failed: {exc}"
+                    )
+                if routed is not None:
+                    if routed not in agents_by_name:
+                        return SwarmWorkflowResult(
+                            steps=steps,
+                            result="",
+                            error=f"{agent.name}: router returned unknown agent {routed!r}",
+                        )
+                    next_name = routed
+
+            current_name = next_name
 
         return SwarmWorkflowResult(steps=steps, result=steps[-1].output, error=None)

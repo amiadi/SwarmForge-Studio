@@ -51,9 +51,32 @@ SaaS platform for building and coordinating multi-agent swarms.
     matters in practice.
   - Still not fully "the same executor": the Temporal workflow doesn't call
     the LangGraph graph itself, it's a separate implementation of the same
-    shape that now shares the tool-calling loop. Submitting and tracking
-    real workflow runs (a client, a task queue setup beyond the worker
-    script) is the next slice.
+    shape that now shares the tool-calling loop.
+  - Done: `app/durable/client.py`'s `submit_swarm_run` starts a
+    `SwarmWorkflow` run on the shared task queue and awaits its result —
+    the worker-only half of 1c (nothing previously submitted a real run).
+- 1d (done): dynamic/supervisor-style routing for the LangGraph graph
+  (`app/agents/spec.py`'s `AgentSpec.router`, `app/agents/graph.py`). An
+  agent can set `router(state) -> next_agent_name | None` to jump to any
+  other agent (not just the next one in sequence) or loop back, instead of
+  always handing off positionally; `build_swarm_graph`'s new `max_steps`
+  (default 50) bounds total agent turns so a routing bug or an
+  intentionally cyclic graph can't run forever — hitting it is reported as
+  an `error`, same as an agent failure.
+  - Now also on the Temporal side: `SwarmAgentConfig.router_name` names a
+    routing callable registered with `app.agents.register_router` (the
+    same registry pattern as `tool_names`/`register_tool`, for the same
+    reason — a Python callable can't cross the workflow/activity
+    serialization boundary). A new activity, `resolve_route`
+    (`app/durable/activities.py`), resolves the name and calls it with a
+    state dict built to match `app.agents.state.SwarmState`'s shape
+    exactly, so **one router function, registered once, works unchanged on
+    both executors** — write it against `SwarmState` for the LangGraph
+    graph, register it by name for the Temporal workflow.
+    `SwarmWorkflowInput.max_steps` (default 50) bounds Temporal runs the
+    same way. `SwarmWorkflow.run` was rewritten from a `for` loop over
+    `input.agents` to a `while current_name is not None` loop driven by
+    routing decisions, matching the LangGraph graph's control flow.
 
 ## Phase 2 — API / SaaS layer
 - HTTP API (FastAPI) wrapping the orchestration core

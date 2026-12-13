@@ -7,7 +7,14 @@ sandbox's network policy; it should work fine wherever outbound internet
 access to temporal.download is allowed, e.g. most CI runners).
 """
 
-from app.durable.workflows import StepResult, SwarmAgentConfig, SwarmWorkflowResult, _render_context
+from app.durable.workflows import (
+    DEFAULT_MAX_STEPS,
+    StepResult,
+    SwarmAgentConfig,
+    SwarmWorkflowInput,
+    SwarmWorkflowResult,
+    _render_context,
+)
 
 
 def test_render_context_includes_task_only_with_no_steps():
@@ -37,3 +44,19 @@ def test_swarm_agent_config_defaults():
     assert config.system_prompt == "s"
     assert config.tool_names == []
     assert config.max_tool_rounds == 5
+    assert config.router_name is None
+
+
+def test_swarm_agent_config_accepts_router_name():
+    config = SwarmAgentConfig(name="planner", model="m", system_prompt="s", router_name="my-router")
+    assert config.router_name == "my-router"
+
+
+def test_swarm_workflow_input_defaults_max_steps():
+    workflow_input = SwarmWorkflowInput(
+        task="t",
+        agents=[SwarmAgentConfig(name="a", model="m", system_prompt="s")],
+        credential_kind="api_key",
+        api_key="k",
+    )
+    assert workflow_input.max_steps == DEFAULT_MAX_STEPS == 50

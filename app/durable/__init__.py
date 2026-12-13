@@ -1,3 +1,4 @@
+from app.durable.client import submit_swarm_run
 from app.durable.workflows import (
     StepResult,
     SwarmAgentConfig,
@@ -12,4 +13,5 @@ __all__ = [
     "SwarmWorkflow",
     "SwarmWorkflowInput",
     "SwarmWorkflowResult",
+    "submit_swarm_run",
 ]
