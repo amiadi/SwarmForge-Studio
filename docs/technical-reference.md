@@ -208,14 +208,14 @@ an `Iam Owner`) spelled out in full in the script's own docstring. Then:
 ZITADEL_SEED_PAT=<token> python -m deploy.seed_admin_org
 ```
 
-This creates an org ("SwarmForge Platform" by default), the
+By default this creates an org ("SwarmForge Platform"), the
 "SwarmForge Studio API" project with its three roles, and an admin user
-holding the `admin` role — with a freshly generated password, printed
-once (never hardcoded, never stored) and required to change on first
-login. Pass `--user-email` and `--username` to choose who that admin is
-(e.g. `--user-email admin@example.com --username admin`; the script's
-built-in defaults are the maintainer's own account), and `--org-name`,
-`--project-name` or `--role` to seed something else. Set
+for `amiadi29@gmail.com` (username `AMIADI`, the platform owner account
+described in the README) holding the `admin` role — with a freshly
+generated password, printed once (never hardcoded, never stored) and
+required to change on first login. Pass `--org-name`, `--user-email`,
+`--username`, `--project-name` or `--role` to seed something else, e.g.
+your own admin for your own deployment. Set
 `SWARMFORGE_UNLIMITED_ORG_ID` (see the credentials section above) to the
 org id it prints, to also give that org the platform's own keys for the
 free-tier connectors.
