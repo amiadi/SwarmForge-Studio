@@ -59,6 +59,55 @@ async def _run(env: WorkflowEnvironment, workflow_input: SwarmWorkflowInput, act
         )
 
 
+async def test_package_level_reexports_do_not_break_sandbox_prep(env: WorkflowEnvironment):
+    """Regression test: `app/durable/__init__.py` re-exports `SwarmWorkflow`
+    et al. (README documents `from app.durable import ... submit_swarm_run`)
+    without eagerly importing `app.durable.client` at module level, which
+    previously dragged litellm/langgraph/requests/urllib3 into Temporal's
+    workflow sandbox and crashed `SwarmWorkflow` validation (see the
+    `app/durable/__init__.py` docstring). Importing through the package
+    root, then actually preparing the workflow in the sandbox via a real
+    Worker, exercises both the public API and the fix together.
+    """
+    from app.durable import SwarmAgentConfig as PackageSwarmAgentConfig
+    from app.durable import SwarmWorkflow as PackageSwarmWorkflow
+    from app.durable import SwarmWorkflowInput as PackageSwarmWorkflowInput
+    from app.durable import submit_swarm_run
+
+    assert callable(submit_swarm_run)
+
+    from temporalio import activity
+
+    @activity.defn(name="run_agent_step")
+    async def fake_run_agent_step(input: RunAgentStepInput) -> str:
+        return f"{input.agent_name}-output"
+
+    @activity.defn(name="resolve_route")
+    async def fake_resolve_route(input: ResolveRouteInput) -> str | None:
+        return None
+
+    async with Worker(
+        env.client,
+        task_queue=TASK_QUEUE,
+        workflows=[PackageSwarmWorkflow],
+        activities=[fake_run_agent_step, fake_resolve_route],
+    ):
+        result = await env.client.execute_workflow(
+            PackageSwarmWorkflow.run,
+            PackageSwarmWorkflowInput(
+                task="exercise the package-level import path",
+                agents=[PackageSwarmAgentConfig(name="solo", model="m", system_prompt="s")],
+                credential_kind="api_key",
+                api_key="unused",
+            ),
+            id=f"test-swarm-{uuid.uuid4()}",
+            task_queue=TASK_QUEUE,
+        )
+
+    assert result.error is None
+    assert result.result == "solo-output"
+
+
 async def test_sequential_run_with_no_routers(env: WorkflowEnvironment):
     from temporalio import activity
 
