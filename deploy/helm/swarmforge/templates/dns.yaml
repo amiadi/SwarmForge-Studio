@@ -61,7 +61,15 @@ spec:
               containerPort: 5353
               protocol: TCP
           securityContext:
-            {{- include "swarmforge.containerSecurity" . | nindent 12 }}
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            # The coredns binary carries the file capability
+            # cap_net_bind_service; with it outside the bounding set the
+            # kernel refuses to run it ("exec /coredns: operation not
+            # permitted"), even on a high port like this one.
+            capabilities:
+              drop: ["ALL"]
+              add: ["NET_BIND_SERVICE"]
           volumeMounts:
             - name: config
               mountPath: /etc/coredns

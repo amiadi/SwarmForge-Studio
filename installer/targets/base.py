@@ -3,6 +3,7 @@ the SwarmForge images, and the TLS files."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -52,6 +53,29 @@ def seed_args(answers: dict) -> list[str]:
     return args
 
 
+# What the Dockerfile copies (keep in step with it and .dockerignore).
+IMAGE_SOURCES = ("Dockerfile", "pyproject.toml", "alembic.ini", "app", "migrations", "deploy")
+IMAGE_EXCLUDE = ("deploy/helm",)
+
+
+def source_hash(repo: Path) -> str:
+    """A short hash of every file the images are built from."""
+    digest = hashlib.sha256()
+    files: list[Path] = []
+    for name in IMAGE_SOURCES:
+        path = repo / name
+        if path.is_file():
+            files.append(path)
+        elif path.is_dir():
+            files.extend(p for p in path.rglob("*") if p.is_file())
+    for path in sorted(files):
+        rel = path.relative_to(repo).as_posix()
+        if "__pycache__" in rel or rel.startswith(IMAGE_EXCLUDE) or rel.endswith(".pyc"):
+            continue
+        digest.update(rel.encode() + b"\0" + path.read_bytes() + b"\0")
+    return digest.hexdigest()[:12]
+
+
 SEED_SHELL = (
     # The token comes in on stdin, so it never appears on a command line.
     "IFS= read -r ZITADEL_SEED_PAT; export ZITADEL_SEED_PAT; "
@@ -70,22 +94,23 @@ class Target:
 
     # -- images ------------------------------------------------------------
     def build_images(self) -> dict:
-        """Builds the api and worker images from this checkout and tags
-        them by content, so a changed build always gets a new tag (and an
-        unchanged one keeps its tag, so nothing restarts for nothing)."""
+        """Builds the api and worker images from this checkout, tagged by a
+        hash of the files that go into them. A re-run with the same source
+        finds the images already there and builds nothing, so the stack
+        doesn't restart for nothing."""
+        tag = source_hash(self.ctx.repo)
         images = {}
         for role in ("api", "worker"):
-            self.ui.info(f"Building the {role} image (the first build takes a few minutes)...")
-            temp = f"swarmforge/{role}:installer-build"
-            self.run.run(
-                ["docker", "build", "--target", role, "-t", temp, str(self.ctx.repo)],
-                timeout=3600,
-            )
-            image_id = self.run.output(["docker", "image", "inspect", "--format", "{{.Id}}", temp])
-            digest = image_id.split(":", 1)[-1][:12] or "local"
-            final = f"swarmforge/{role}:{digest}"
-            self.run.run(["docker", "tag", temp, final])
-            images[role] = final
+            image = f"swarmforge/{role}:{tag}"
+            if not self.run.dry_run and self.run.ok(["docker", "image", "inspect", image]):
+                self.ui.info(f"The {role} image for this source is already built ({image}).")
+            else:
+                self.ui.info(f"Building the {role} image (the first build takes a few minutes)...")
+                self.run.run(
+                    ["docker", "build", "--target", role, "-t", image, str(self.ctx.repo)],
+                    timeout=3600,
+                )
+            images[role] = image
         return images
 
     def resolve_images(self) -> dict:

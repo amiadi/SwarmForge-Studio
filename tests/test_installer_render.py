@@ -236,3 +236,77 @@ def test_first_install_state_is_fixed(tmp_path):
     again = wd.first_install_state(dict(state))
     assert state == again
     assert state["seed_pat_expires"] > state["created_at"]
+
+
+def test_image_tag_follows_the_source(tmp_path):
+    from installer.targets.base import source_hash
+
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app" / "x.py").write_text("a = 1\n")
+    (tmp_path / "Dockerfile").write_text("FROM x\n")
+    first = source_hash(tmp_path)
+    (tmp_path / "app" / "__pycache__").mkdir()
+    (tmp_path / "app" / "__pycache__" / "x.pyc").write_bytes(b"\0")
+    assert source_hash(tmp_path) == first  # caches don't count
+    (tmp_path / "app" / "x.py").write_text("a = 2\n")
+    assert source_hash(tmp_path) != first
+    assert source_hash(REPO) == source_hash(REPO)
+
+
+def test_failing_containers_picks_the_ones_to_read_logs_from():
+    import json
+
+    from installer.targets.kubernetes import failing_containers
+
+    pods = {
+        "items": [
+            {
+                "metadata": {"name": "api-1"},
+                "status": {
+                    "initContainerStatuses": [
+                        {"name": "migrate", "ready": True, "state": {"terminated": {"exitCode": 0}}}
+                    ],
+                    "containerStatuses": [
+                        {
+                            "name": "api",
+                            "ready": False,
+                            "restartCount": 4,
+                            "state": {"waiting": {"reason": "CrashLoopBackOff"}},
+                        }
+                    ],
+                },
+            },
+            {
+                "metadata": {"name": "zitadel-1"},
+                "status": {
+                    "containerStatuses": [
+                        {"name": "zitadel", "ready": True, "state": {"running": {}}},
+                        {
+                            "name": "login",
+                            "ready": False,
+                            "restartCount": 0,
+                            "state": {"running": {}},
+                        },
+                    ]
+                },
+            },
+            {
+                "metadata": {"name": "worker-1"},
+                "status": {
+                    "containerStatuses": [
+                        {
+                            "name": "worker",
+                            "ready": False,
+                            "state": {"waiting": {"reason": "PodInitializing"}},
+                        }
+                    ]
+                },
+            },
+        ]
+    }
+    assert failing_containers(json.dumps(pods)) == [
+        ("api-1", "api", True),
+        ("zitadel-1", "login", False),
+    ]
+    assert failing_containers("") == []
+    assert failing_containers("not json") == []

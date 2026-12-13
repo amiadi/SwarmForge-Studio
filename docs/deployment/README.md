@@ -68,8 +68,9 @@ It needs Python 3.8 or newer and nothing else (no pip packages).
 If a step after the start fails, it shows why (container states and the
 last log lines) and **rolls back**: to the last configuration that came up
 healthy, or, on a first install, it stops what it started (data volumes
-are kept). On Kubernetes, `helm upgrade --atomic` does this for the
-release itself.
+are kept). On Kubernetes it saves the failing pods' logs to the install
+log first, then runs `helm rollback` to the last good revision (or
+`helm uninstall` on a first install).
 
 ## Choosing a target
 

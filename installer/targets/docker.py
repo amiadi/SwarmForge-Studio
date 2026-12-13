@@ -212,20 +212,27 @@ class SwarmTarget(DockerTarget):
         return self.stack_path
 
     def stack_deploy(self) -> None:
-        self.run.run(
-            [
-                "docker",
-                "stack",
-                "deploy",
-                "--prune",
-                "--with-registry-auth",
-                "--detach=true",
-                "-c",
-                str(self.render_stack()),
-                PROJECT,
-            ],
-            timeout=600,
-        )
+        args = [
+            "docker",
+            "stack",
+            "deploy",
+            "--prune",
+            "--with-registry-auth",
+            "--detach=true",
+            "-c",
+            str(self.render_stack()),
+            PROJECT,
+        ]
+        for attempt in range(6):
+            try:
+                self.run.run(args, timeout=600)
+                return
+            except CommandError as exc:
+                # Swarm refuses to update a service whose previous update is
+                # still being applied; waiting and trying again is the fix.
+                if "update out of sequence" not in exc.output or attempt == 5:
+                    raise
+                time.sleep(10)
 
     def deploy(self) -> None:
         self.write_files()

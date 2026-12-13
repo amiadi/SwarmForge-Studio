@@ -232,8 +232,9 @@ Details and the known limits are in [docs/security](docs/security/README.md).
     Helm chart for k3s/Kubernetes, ready for Argo CD (`install.sh render`).
     k3s is the recommended production target.
   - Generated secrets, migrations, HTTPS health checks, idempotent
-    re-runs and rollback to the last healthy configuration
-    (`helm --atomic` on Kubernetes).
+    re-runs and rollback to the last healthy configuration (on
+    Kubernetes, `helm rollback` to the last good revision, after the
+    failing pods' logs are saved).
   - The Zitadel seed is automatic on a fresh install: Zitadel creates a
     one-day instance-owner token on first start and the installer runs
     `deploy/seed_admin_org.py` with it once.

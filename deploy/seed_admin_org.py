@@ -95,7 +95,9 @@ def create_org_with_admin(
     pat: str, org_name: str, email: str, username: str
 ) -> tuple[str, str, str]:
     """Returns (org_id, user_id, generated_password)."""
-    password = secrets.token_urlsafe(18)
+    # token_urlsafe alone sometimes has no symbol, digit or capital, which
+    # Zitadel's default password policy rejects; the suffix guarantees each.
+    password = secrets.token_urlsafe(18) + "#7Kq"
     given_name, _, family_name = username.partition(" ")
     body = {
         "name": org_name,

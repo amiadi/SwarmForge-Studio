@@ -1,7 +1,9 @@
 """k3s and any Kubernetes cluster: the Helm chart in deploy/helm/swarmforge,
 one Secret applied with kubectl (never in Helm values or on a command
-line), and `helm upgrade --install --atomic --wait`, which rolls the
-release back by itself if it doesn't come up."""
+line), and `helm upgrade --install --wait`. If the release doesn't come
+up, the installer first saves the failing pods' logs, then rolls back
+itself (helm's own --atomic would delete the pods before their logs are
+read)."""
 
 from __future__ import annotations
 
@@ -47,6 +49,32 @@ def tls_secret(namespace: str, crt: Path, key: Path) -> dict:
             "tls.key": base64.b64encode(key.read_bytes()).decode("ascii"),
         },
     }
+
+
+def failing_containers(pods_json: str) -> list[tuple[str, str, bool]]:
+    """(pod, container, has restarted) for every container that isn't ready,
+    init containers that haven't finished included, so their logs can be
+    saved before the rollback removes them."""
+    try:
+        items = json.loads(pods_json).get("items", []) if pods_json else []
+    except ValueError:
+        return []
+    found = []
+    for pod in items:
+        name = pod.get("metadata", {}).get("name", "")
+        status = pod.get("status", {})
+        for key in ("initContainerStatuses", "containerStatuses"):
+            for cs in status.get(key) or []:
+                state = cs.get("state", {})
+                restarted = bool(cs.get("restartCount"))
+                if cs.get("ready"):
+                    continue
+                if state.get("terminated", {}).get("exitCode") == 0:
+                    continue  # an init container that finished
+                if state.get("waiting", {}).get("reason") == "PodInitializing":
+                    continue  # never started: nothing to read
+                found.append((name, cs.get("name", ""), restarted))
+    return found
 
 
 class KubernetesTarget(Target):
@@ -251,7 +279,6 @@ class KubernetesTarget(Target):
                 self.namespace,
                 "-f",
                 str(values),
-                "--atomic",
                 "--wait",
                 "--timeout",
                 "25m",
@@ -359,9 +386,20 @@ class KubernetesTarget(Target):
         return {"images": dict(self.ctx.images), "helm_revision": self.revision()}
 
     def diagnostics(self) -> str:
-        pods = self.kubectl_out("-n", self.namespace, "get", "pods", "-o", "wide")
-        events = self.kubectl_out("-n", self.namespace, "get", "events", "--sort-by=.lastTimestamp")
-        return pods + "\n" + "\n".join(events.splitlines()[-30:])
+        ns = self.namespace
+        pods = self.kubectl_out("-n", ns, "get", "pods", "-o", "wide")
+        events = self.kubectl_out("-n", ns, "get", "events", "--sort-by=.lastTimestamp")
+        parts = [pods, "\n".join(events.splitlines()[-30:])]
+        for pod, container, restarted in failing_containers(
+            self.kubectl_out("-n", ns, "get", "pods", "-o", "json")
+        ):
+            args = ["-n", ns, "logs", pod, "-c", container, "--tail", "40"]
+            if restarted:
+                args.append("--previous")
+            logs = self.kubectl_out(*args)
+            if logs:
+                parts.append(f"--- logs of {pod}/{container}:\n{logs}")
+        return "\n".join(parts)
 
     def rollback(self, previous: dict | None) -> None:
         if previous and previous.get("helm_revision"):

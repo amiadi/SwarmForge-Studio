@@ -79,6 +79,14 @@ spec:
               value: {{ .Values.api.unlimitedOrgId | quote }}
           ports:
             - containerPort: 8000
+          # Importing the app can be slow on a busy node; the liveness
+          # check only starts once the startup check has passed.
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: 8000
+            periodSeconds: 5
+            failureThreshold: 60
           readinessProbe:
             httpGet:
               path: /readyz
@@ -90,7 +98,6 @@ spec:
               path: /healthz
               port: 8000
             periodSeconds: 20
-            initialDelaySeconds: 10
           {{- with .Values.api.resources }}
           resources: {{- toYaml . | nindent 12 }}
           {{- end }}
