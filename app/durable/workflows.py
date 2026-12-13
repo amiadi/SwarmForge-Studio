@@ -30,7 +30,19 @@ with workflow.unsafe.imports_passed_through():
         run_agent_step,
     )
 
-DEFAULT_RETRY_POLICY = RetryPolicy(maximum_attempts=3, initial_interval=timedelta(seconds=1))
+# Only transient failures (a provider's 429, a 5xx, a timeout, a dropped
+# connection) ever reach this policy's retries: the activities raise
+# permanent ones (an invalid key, an unknown model or tool, a malformed
+# request) as non-retryable, so those fail on the first attempt instead
+# of burning the budget — see app/durable/errors.py. That's why the
+# budget can be a little larger than before, with exponential backoff so
+# a rate-limited provider gets room to recover: waits of 1s, 2s, 4s, 8s.
+DEFAULT_RETRY_POLICY = RetryPolicy(
+    maximum_attempts=5,
+    initial_interval=timedelta(seconds=1),
+    backoff_coefficient=2.0,
+    maximum_interval=timedelta(seconds=30),
+)
 DEFAULT_ACTIVITY_TIMEOUT = timedelta(minutes=5)
 DEFAULT_MAX_STEPS = 50
 

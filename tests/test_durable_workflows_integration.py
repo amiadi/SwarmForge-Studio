@@ -270,3 +270,75 @@ async def test_agent_step_failure_is_reported_as_error(env: WorkflowEnvironment)
     assert result.steps == []
     assert result.error is not None
     assert result.error.startswith("flaky:")
+
+
+async def test_permanent_activity_error_is_not_retried(env: WorkflowEnvironment):
+    """A permanent failure (here: a provider rejecting the API key) is
+    raised by the activity as non-retryable — see app/durable/errors.py —
+    so the workflow reports it after one attempt instead of five.
+    """
+    from temporalio import activity
+
+    from app.durable.errors import classify_activity_error
+
+    attempts = 0
+
+    class Unauthorized(Exception):
+        status_code = 401
+
+    @activity.defn(name="run_agent_step")
+    async def fake_run_agent_step(input: RunAgentStepInput) -> str:
+        nonlocal attempts
+        attempts += 1
+        raise classify_activity_error(Unauthorized("invalid api key"))
+
+    @activity.defn(name="resolve_route")
+    async def fake_resolve_route(input: ResolveRouteInput) -> str | None:
+        return None
+
+    workflow_input = SwarmWorkflowInput(
+        task="bad key",
+        agents=[_agent("solo")],
+        credential_kind="api_key",
+        api_key="wrong",
+    )
+
+    result = await _run(env, workflow_input, [fake_run_agent_step, fake_resolve_route])
+
+    assert attempts == 1
+    assert result.error is not None
+    assert result.error.startswith("solo:")
+
+
+async def test_transient_activity_error_is_retried(env: WorkflowEnvironment):
+    from temporalio import activity
+
+    attempts = 0
+
+    class RateLimited(Exception):
+        status_code = 429
+
+    @activity.defn(name="run_agent_step")
+    async def fake_run_agent_step(input: RunAgentStepInput) -> str:
+        nonlocal attempts
+        attempts += 1
+        if attempts < 3:
+            raise RateLimited("slow down")
+        return "made it"
+
+    @activity.defn(name="resolve_route")
+    async def fake_resolve_route(input: ResolveRouteInput) -> str | None:
+        return None
+
+    workflow_input = SwarmWorkflowInput(
+        task="rate limited twice",
+        agents=[_agent("solo")],
+        credential_kind="api_key",
+        api_key="k",
+    )
+
+    result = await _run(env, workflow_input, [fake_run_agent_step, fake_resolve_route])
+
+    assert attempts == 3
+    assert result.error is None
+    assert result.result == "made it"

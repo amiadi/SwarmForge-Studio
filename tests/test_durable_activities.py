@@ -1,6 +1,7 @@
 from unittest.mock import MagicMock, patch
 
 import pytest
+from temporalio.exceptions import ApplicationError
 from temporalio.testing import ActivityEnvironment
 
 from app.agents import register_router
@@ -170,7 +171,7 @@ async def test_run_agent_step_unregistered_tool_name_raises(mock_get_provider):
     mock_get_provider.return_value = MagicMock()
 
     env = ActivityEnvironment()
-    with pytest.raises(KeyError):
+    with pytest.raises(ApplicationError) as exc_info:
         await env.run(
             run_agent_step,
             RunAgentStepInput(
@@ -183,6 +184,10 @@ async def test_run_agent_step_unregistered_tool_name_raises(mock_get_provider):
                 tool_names=["no-such-tool"],
             ),
         )
+    # An unregistered tool fails the same way on every attempt, so it's
+    # raised as non-retryable instead of spending Temporal's retry budget.
+    assert exc_info.value.non_retryable is True
+    assert isinstance(exc_info.value.__cause__, KeyError)
 
 
 async def test_resolve_route_calls_registered_router_with_swarm_state_shape():
@@ -213,8 +218,60 @@ async def test_resolve_route_calls_registered_router_with_swarm_state_shape():
 
 async def test_resolve_route_unregistered_router_name_raises():
     env = ActivityEnvironment()
-    with pytest.raises(KeyError):
+    with pytest.raises(ApplicationError) as exc_info:
         await env.run(
             resolve_route,
             ResolveRouteInput(router_name="no-such-router", task="t", steps=[], step_count=1),
         )
+    assert exc_info.value.non_retryable is True
+    assert isinstance(exc_info.value.__cause__, KeyError)
+
+
+@patch("app.durable.activities.get_provider")
+async def test_run_agent_step_lets_transient_errors_retry(mock_get_provider):
+    class RateLimited(Exception):
+        status_code = 429
+
+    provider = MagicMock()
+    provider.complete.side_effect = RateLimited("slow down")
+    mock_get_provider.return_value = provider
+
+    env = ActivityEnvironment()
+    with pytest.raises(RateLimited):
+        await env.run(
+            run_agent_step,
+            RunAgentStepInput(
+                agent_name="a",
+                model="m",
+                system_prompt="s",
+                context="c",
+                credential_kind="api_key",
+                api_key="k",
+            ),
+        )
+
+
+@patch("app.durable.activities.get_provider")
+async def test_run_agent_step_marks_auth_failure_non_retryable(mock_get_provider):
+    class Unauthorized(Exception):
+        status_code = 401
+
+    provider = MagicMock()
+    provider.complete.side_effect = Unauthorized("invalid api key")
+    mock_get_provider.return_value = provider
+
+    env = ActivityEnvironment()
+    with pytest.raises(ApplicationError) as exc_info:
+        await env.run(
+            run_agent_step,
+            RunAgentStepInput(
+                agent_name="a",
+                model="m",
+                system_prompt="s",
+                context="c",
+                credential_kind="api_key",
+                api_key="k",
+            ),
+        )
+    assert exc_info.value.non_retryable is True
+    assert "invalid api key" in str(exc_info.value)
