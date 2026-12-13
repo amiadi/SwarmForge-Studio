@@ -21,7 +21,7 @@ One AI model answering one prompt is useful. A *team* of specialised agents, whe
 
 - **Define a swarm** of any number of agents, each with its own model, instructions and tools.
 - **Run agents in order, or let them decide.** By default each agent sees the task plus everything earlier agents produced and hands off to the next. An agent can also *route*: jump to any other agent or loop back (for example, "send it back to the writer until the reviewer approves"), with a step limit so a loop can never run forever.
-- **Let agents use tools.** An agent can call functions you provide, see the results and keep going, up to a set number of rounds. This works with API-key and self-hosted models; the ChatGPT-subscription path doesn't support tool calls yet.
+- **Let agents use tools.** An agent can call functions you provide, see the results and keep going, up to a set number of rounds. This works with API-key, self-hosted and ChatGPT-subscription models alike.
 - **Run it two ways:** in-process with LangGraph for quick experiments, or durably on Temporal for production. Routing logic you write once works unchanged on both.
 - **Use it over HTTP** through a versioned REST API (`/v1/swarms`, `/v1/runs`, `/v1/connections`, `/v1/webhooks/...`) secured with OIDC tokens.
 - **Trigger and report** from GitHub (on pull request opened/reopened), Slack (slash command in, result posted back), inbound webhooks, and outbound callbacks when a run finishes.

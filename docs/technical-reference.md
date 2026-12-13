@@ -66,8 +66,10 @@ bounds total agent turns so a routing bug (or an intentionally cyclic
 graph) can't run forever. A failed call, or a router naming an unknown
 agent, stops the run with `error` set rather than crashing and losing
 completed steps. An agent with `tools` (`app/tools/`) runs a bounded
-tool-calling loop (`app/agents/turn.py`) — only over BYOK today, since the
-OpenAI BYOS provider doesn't parse tool calls yet.
+tool-calling loop (`app/agents/turn.py`) — over BYOK, local models, and the
+OpenAI BYOS provider alike (the BYOS provider translates tools and tool
+calls to and from the Responses API's `function_call` /
+`function_call_output` items).
 
 `app/durable` is the same pipeline shape, including dynamic routing: each
 agent's turn (model calls and any tool calls, via the same `run_agent_turn`
