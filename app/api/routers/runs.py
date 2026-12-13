@@ -31,12 +31,15 @@ from app.api import service
 from app.api.auth import AuthContext, require_role
 from app.api.config import get_settings
 from app.api.db import get_session, get_session_factory
+from app.api.ratelimit import limit_api_requests
 from app.api.schemas import RunRead
 from app.api.service import NotFoundError
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/v1/runs", tags=["runs"])
+router = APIRouter(
+    prefix="/v1/runs", tags=["runs"], dependencies=[Depends(limit_api_requests)]
+)
 
 
 @router.get("/{run_id}", response_model=RunRead)

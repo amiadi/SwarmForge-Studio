@@ -4,10 +4,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api import service
 from app.api.auth import AuthContext, require_role
 from app.api.db import get_session
+from app.api.ratelimit import limit_api_requests
 from app.api.schemas import RunCreate, RunRead, SwarmDefinitionCreate, SwarmDefinitionRead
 from app.api.service import NotEntitledError, NotFoundError
 
-router = APIRouter(prefix="/v1/swarms", tags=["swarms"])
+router = APIRouter(
+    prefix="/v1/swarms", tags=["swarms"], dependencies=[Depends(limit_api_requests)]
+)
 
 # List endpoints page with `limit`/`offset` query parameters and report
 # the total number of matching rows in this header, so the response body

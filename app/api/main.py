@@ -17,6 +17,7 @@ authenticates itself instead.
 from fastapi import Depends, FastAPI
 
 from app.api.auth import AuthContext, get_current_user
+from app.api.ratelimit import limit_api_requests
 from app.api.routers import connections, runs, swarms, webhooks
 
 app = FastAPI(title="SwarmForge Studio API", version="0.1.0")
@@ -31,6 +32,6 @@ async def healthz() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@app.get("/v1/me")
+@app.get("/v1/me", dependencies=[Depends(limit_api_requests)])
 async def me(user: AuthContext = Depends(get_current_user)) -> dict[str, object]:
     return {"user_id": user.user_id, "org_id": user.org_id, "roles": sorted(user.roles)}

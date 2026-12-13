@@ -153,6 +153,16 @@ matching rows in an `X-Total-Count` response header; the body stays a
 plain JSON list. Fetch the next page with `offset=<offset + limit>` until
 you've seen `X-Total-Count` rows.
 
+Rate limits (`app/api/ratelimit.py`): every authenticated `/v1/*` call
+counts against the caller's org, `SWARMFORGE_API_RATE_LIMIT_PER_MINUTE`
+(default 300), and every inbound webhook call counts against the endpoint
+it hit (one trigger token, or one GitHub/Slack connection),
+`SWARMFORGE_WEBHOOK_RATE_LIMIT_PER_MINUTE` (default 60). Both are token
+buckets, so short bursts up to the limit are fine; over it, the response is
+`429 Too Many Requests` with a `Retry-After` header in seconds. `0` turns a
+limit off. Counters live in each API process's memory, so with several
+replicas or workers each one counts separately.
+
 Every endpoint above requires a bearer token and is scoped to the
 caller's organization — see "Auth & multi-tenancy" below.
 

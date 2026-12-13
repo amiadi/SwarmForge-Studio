@@ -8,7 +8,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.api import auth, db, secrets
+from app.api import auth, db, ratelimit, secrets
 from app.api.config import Settings, get_settings
 from app.api.db import Base
 from app.api.main import app
@@ -35,6 +35,16 @@ def _configured_secrets_key(monkeypatch):
     secrets._fernet.cache_clear()
     yield
     secrets._fernet.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_rate_limits():
+    """The rate limiter is process-wide state; without a reset, requests
+    from earlier tests would count toward later ones' limits.
+    """
+    ratelimit.limiter.reset()
+    yield
+    ratelimit.limiter.reset()
 
 
 @pytest_asyncio.fixture

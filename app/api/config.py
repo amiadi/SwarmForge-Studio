@@ -56,6 +56,12 @@ class Settings(BaseSettings):
     unlimited_org_id: str | None = None
     platform_api_keys: dict[str, str] = {}
 
+    # Requests per minute (token bucket, so short bursts up to this many
+    # are fine) per org for authenticated /v1/* calls, and per endpoint
+    # for inbound webhooks — see app/api/ratelimit.py. 0 turns one off.
+    api_rate_limit_per_minute: int = 300
+    webhook_rate_limit_per_minute: int = 60
+
     # GET /v1/runs/{id}/events (Server-Sent Events): how often an open
     # stream re-checks the run against Temporal, and how long it can go
     # without an event before sending a keep-alive comment so proxies

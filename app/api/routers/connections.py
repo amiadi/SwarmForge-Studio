@@ -4,10 +4,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api import service
 from app.api.auth import AuthContext, require_role
 from app.api.db import get_session
+from app.api.ratelimit import limit_api_requests
 from app.api.schemas import ConnectionCreate, ConnectionCreatedRead, ConnectionRead
 from app.api.service import NotFoundError
 
-router = APIRouter(prefix="/v1/connections", tags=["connections"])
+router = APIRouter(
+    prefix="/v1/connections", tags=["connections"], dependencies=[Depends(limit_api_requests)]
+)
 
 
 @router.post("", response_model=ConnectionCreatedRead, status_code=201)
