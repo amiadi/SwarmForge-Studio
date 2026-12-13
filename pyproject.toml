@@ -14,6 +14,12 @@ dependencies = [
     "httpx>=0.27",
     "langgraph>=1.0",
     "temporalio>=1.7",
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "sqlalchemy[asyncio]>=2.0",
+    "asyncpg>=0.29",
+    "alembic>=1.13",
+    "pydantic-settings>=2.4",
 ]
 
 [project.optional-dependencies]
@@ -23,6 +29,7 @@ dev = [
     "pytest-cov>=5.0",
     "ruff>=0.6",
     "mypy>=1.10",
+    "aiosqlite>=0.20",
 ]
 
 [tool.setuptools.packages.find]
@@ -34,12 +41,25 @@ addopts = "--cov=app --cov-report=term-missing"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 
+[tool.coverage.run]
+# SQLAlchemy's async ORM (app/api) bridges sync core code into async
+# callers via greenlet; without this, coverage silently drops the lines
+# right after such an `await` (a known coverage.py/greenlet interaction,
+# not a real gap — see SQLAlchemy's asyncio docs).
+concurrency = ["greenlet", "thread"]
+
 [tool.ruff]
 line-length = 100
 target-version = "py310"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.lint.per-file-ignores]
+# FastAPI's dependency-injection pattern is `Depends(...)` as a parameter
+# default; that's the idiomatic usage, not the mutable-default-argument bug
+# B008 is meant to catch.
+"app/api/routers/*.py" = ["B008"]
 
 [tool.mypy]
 # Pinned to 3.12 (not the 3.10 floor in requires-python above) so mypy can
