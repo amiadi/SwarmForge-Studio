@@ -55,7 +55,10 @@ jobs:
         run: |
           set -eux
           chart=deploy/helm/swarmforge
-          helm template t "$chart" > /dev/null
+          helm template t "$chart" > /tmp/default.yaml
+          # Helm turns big numbers into floats (15552000 -> 1.5552e+07),
+          # which the apps can't parse; no rendered value may look like that.
+          ! grep -nE '[0-9]e[+-][0-9]' /tmp/default.yaml
           helm template t "$chart" --set dns.enabled=true --set dns.targetIP=10.0.0.5 \
             --set ingress.tls.mode=letsencrypt --set ingress.tls.letsencrypt.email=ops@example.com > /dev/null
           helm template t "$chart" --set database.bundled=false --set database.host=db.example.com \

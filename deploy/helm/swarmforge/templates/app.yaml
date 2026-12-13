@@ -74,7 +74,7 @@ spec:
             - name: SWARMFORGE_ZITADEL_JWKS_URL
               value: http://zitadel:8080/oauth/v2/keys
             - name: SWARMFORGE_HSTS_MAX_AGE_SECONDS
-              value: {{ .Values.api.hstsMaxAgeSeconds | quote }}
+              value: {{ .Values.api.hstsMaxAgeSeconds | int64 | quote }}
             - name: SWARMFORGE_UNLIMITED_ORG_ID
               value: {{ .Values.api.unlimitedOrgId | quote }}
           ports:

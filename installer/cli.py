@@ -336,7 +336,10 @@ def run_install(args: argparse.Namespace) -> int:
         details = target.diagnostics() if not args.dry_run else ""
         if details:
             runner.log("diagnostics:\n" + details)
-            ui.say(runner.redact(details)[-4000:])
+            shown = runner.redact(details)
+            if len(shown) > 4000:  # keep the container table and the last log lines
+                shown = shown[:1500] + "\n...\n" + shown[-2500:]
+            ui.say(shown)
         target.rollback(previous)
         ui.fail(
             f"The install didn't finish; see {workdir.log_file}. Fix the cause and run it again "
