@@ -67,10 +67,11 @@ class StepResult:
 class SwarmWorkflowInput:
     task: str
     agents: list[SwarmAgentConfig]
-    credential_kind: str  # "api_key" | "subscription"
+    credential_kind: str  # "api_key" | "subscription" | "local"
     api_key: str | None = None
     subscription_provider: str | None = None
     access_token: str | None = None
+    api_base: str | None = None
     max_steps: int = DEFAULT_MAX_STEPS
 
 
@@ -139,6 +140,7 @@ class SwarmWorkflow:
                 api_key=input.api_key,
                 subscription_provider=input.subscription_provider,
                 access_token=input.access_token,
+                api_base=input.api_base,
                 tool_names=agent.tool_names,
                 max_tool_rounds=agent.max_tool_rounds,
             )

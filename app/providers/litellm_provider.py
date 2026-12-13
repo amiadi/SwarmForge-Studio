@@ -1,14 +1,21 @@
 import json
 
-from app.providers.auth import ApiKeyCredential, Credential
+from app.providers.auth import ApiKeyCredential, Credential, LocalCredential
 from app.providers.base import LLMMessage, LLMProvider, LLMResponse, ToolCall
+
+# Sent as the API key to a local server when the caller didn't give one.
+# Most OpenAI-compatible local servers (vLLM, LM Studio, llama.cpp) don't
+# check it; litellm requires some non-empty string be passed either way.
+_NO_KEY_NEEDED = "local-no-key-needed"
 
 
 class LiteLLMProvider(LLMProvider):
     """Routes completions through litellm, giving BYOK access to every
     frontier LLM provider litellm supports (Anthropic, OpenAI, Google, and
     more) through one interface, keyed by a `provider/model` string such as
-    `anthropic/claude-sonnet-5-5` or `openai/gpt-5`.
+    `anthropic/claude-sonnet-5-5` or `openai/gpt-5`. Also handles
+    `LocalCredential`, for a self-hosted OpenAI-compatible server (Ollama,
+    vLLM, LM Studio, ...) reached via `api_base` instead of a vendor.
     """
 
     def complete(
@@ -18,17 +25,26 @@ class LiteLLMProvider(LLMProvider):
         credential: Credential,
         **kwargs: object,
     ) -> LLMResponse:
-        if not isinstance(credential, ApiKeyCredential):
-            raise TypeError("LiteLLMProvider is BYOK-only: pass an ApiKeyCredential")
-        if not credential.api_key:
-            raise ValueError("api_key is required: SwarmForge never stores or reuses keys")
+        if not isinstance(credential, ApiKeyCredential | LocalCredential):
+            raise TypeError(
+                "LiteLLMProvider accepts an ApiKeyCredential (BYOK) or a "
+                "LocalCredential (self-hosted server)"
+            )
 
         import litellm
+
+        if isinstance(credential, LocalCredential):
+            kwargs.setdefault("api_base", credential.api_base)
+            api_key = credential.api_key or _NO_KEY_NEEDED
+        else:
+            if not credential.api_key:
+                raise ValueError("api_key is required: SwarmForge never stores or reuses keys")
+            api_key = credential.api_key
 
         response = litellm.completion(
             model=model,
             messages=[_to_litellm_message(m) for m in messages],
-            api_key=credential.api_key,
+            api_key=api_key,
             **kwargs,
         )
         message = response.choices[0].message

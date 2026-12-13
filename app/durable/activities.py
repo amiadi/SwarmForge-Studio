@@ -28,6 +28,7 @@ from app.agents.turn import run_agent_turn
 from app.providers import (
     ApiKeyCredential,
     Credential,
+    LocalCredential,
     SubscriptionCredential,
     get_provider,
 )
@@ -40,10 +41,11 @@ class RunAgentStepInput:
     model: str
     system_prompt: str
     context: str
-    credential_kind: str  # "api_key" | "subscription"
+    credential_kind: str  # "api_key" | "subscription" | "local"
     api_key: str | None = None
     subscription_provider: str | None = None
     access_token: str | None = None
+    api_base: str | None = None
     tool_names: list[str] = field(default_factory=list)
     max_tool_rounds: int = 5
 
@@ -61,6 +63,10 @@ class RunAgentStepInput:
             return SubscriptionCredential(
                 provider=self.subscription_provider, access_token=self.access_token
             )
+        if self.credential_kind == "local":
+            if not self.api_base:
+                raise ValueError("api_base is required when credential_kind='local'")
+            return LocalCredential(api_base=self.api_base, api_key=self.api_key)
         raise ValueError(f"Unknown credential_kind: {self.credential_kind!r}")
 
 

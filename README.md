@@ -46,6 +46,17 @@ BYOS (bring your own subscription) exists only for OpenAI today, via
 use of Claude.ai/Claude Code subscription tokens, and Google has no
 equivalent for Gemini Advanced, so BYOK is the only option for those two.
 
+Local models (self-hosted, no account or API key) work the same way via
+`LocalCredential(api_base=...)`, for any server speaking an
+OpenAI-compatible API — Ollama, vLLM, LM Studio, llama.cpp's server, etc.
+`model` still carries a litellm provider prefix matching the server's API
+shape, e.g.:
+- `ollama/llama3.1` against Ollama's native API (`api_base="http://localhost:11434"`)
+- `openai/<model-name>` against an OpenAI-compatible server like vLLM or LM Studio
+
+`api_key` is optional on `LocalCredential` — most local servers don't check
+one; pass it if yours does.
+
 ## Agent orchestration (`app/agents`, `app/durable`)
 
 `app/agents/graph.py` runs a sequence of `AgentSpec`s (name/model/
