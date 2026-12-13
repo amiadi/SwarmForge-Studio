@@ -178,5 +178,72 @@ SaaS platform for building and coordinating multi-agent swarms.
 ## Phase 7 — Productization
 - Billing/metering, usage dashboards, developer docs portal, onboarding flow
 
+## Phase 8 — Personal connections to third-party services (first slice done)
+Added at Ami's request and built ahead of Phases 5–7: every user — in an
+org or not — can connect their *own* accounts on services like Slack and
+Confluence with a simple "Connect to X" flow, and those services then
+become part of how the platform works for that user: their tools in the
+swarm runs the user starts, and the services' updates in the user's own
+inbox. Phase 4's org-level `Connection` (an admin-configured shared bot)
+stays as it is; this is a separate, per-person layer.
+
+- Done (this slice):
+  - Provider abstraction (`app/integrations/base.py`, `registry.py`):
+    a new service is one `IntegrationProvider` subclass — consent URL,
+    code exchange, refresh/revoke, the tools it offers, and optionally a
+    pull of recent activity. API, storage, refresh, tool resolution and
+    the inbox are provider-agnostic.
+  - OAuth "Connect to X" API (`app/api/routers/integrations.py`):
+    `POST /v1/me/integrations/{provider}/connect` returns the service's
+    consent URL; `GET /v1/integrations/{provider}/callback` finishes it
+    and optionally redirects back to an allow-listed frontend page;
+    `POST /v1/me/integrations/confirm` saves it, only for the user who
+    started it (stops someone linking a colleague's account to their own
+    user by sending them the consent link). Single-use, hashed, expiring
+    `state` and confirm token. List, disconnect (with
+    best-effort revoke), and a provider list showing what the server has
+    configured and what the user has connected. Needs a signed-in user
+    only, no org role; a token with no org gets a personal scope and no
+    roles (`app/api/auth.py`).
+  - Storage (`app/integrations/models.py`, migration `0004`): one
+    connection per user per service, keyed by Zitadel `sub`, tokens
+    encrypted with `SWARMFORGE_SECRETS_KEY`; automatic refresh before
+    expiry (Atlassian's rotating refresh tokens included).
+  - Slack (user token, acting as the user): post, list channels/DMs,
+    read a channel or thread, search. Updates pushed through the Slack
+    app's Events API (`POST /v1/integrations/slack/events`), routed to
+    the right user's inbox, deduplicated.
+  - Confluence (Atlassian OAuth 2.0 3LO): search (text or CQL), read,
+    create and update pages, list spaces. Updates pulled on request
+    (`POST /v1/me/integrations/{id}/sync`): content the user watches,
+    is mentioned in or contributed to — Atlassian doesn't allow 3LO
+    apps to register Confluence webhooks.
+  - Runs: an agent's `tool_names` can include `slack_post_message`,
+    `connected:confluence` or `connected:*`. Only the starting user's id
+    goes into the Temporal workflow input (`owner_user_id`); the
+    activity reads and refreshes that user's tokens itself, so tokens
+    never enter Temporal history. Missing/expired connections fail the
+    run immediately, without retries.
+  - Tested against mocked Slack/Atlassian HTTP (request shapes, token
+    handling, isolation between users, signatures, dedupe) — **not yet
+    against the real services**: needs a real Slack app and Atlassian
+    3LO app registered with the platform's redirect URI first.
+- Left for next slices:
+  - A UI ("Connect" buttons, connected-accounts page, inbox view) —
+    there's no frontend yet; today it's the API a frontend would call.
+  - Scheduled background sync for pull-based services (a Temporal
+    schedule per connection) instead of on-request `sync`; and acting on
+    updates — letting a user say "when X happens in Slack, run swarm Y".
+  - More providers: Jira (shares the Atlassian app), Google Drive /
+    Calendar, Microsoft Teams / Outlook, GitHub as the user, Notion,
+    Linear.
+  - Several accounts of the same service per user (e.g. two Slack
+    workspaces, several Confluence sites — only the first site is used
+    today); org-level policy to allow/deny which services members may
+    connect; Slack's token rotation, PKCE where providers support it.
+  - Pagination on `GET /v1/me/integrations` / `GET /v1/me/updates`
+    (bounded by `limit` today) and rate limiting on the Slack events
+    endpoint, in line with the rest of the API.
+
 Each phase after Phase 1 depends on the orchestration-core decision — confirm
 that before large builds start there.

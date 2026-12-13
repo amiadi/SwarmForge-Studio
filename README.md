@@ -15,6 +15,7 @@ One AI model answering one prompt is useful. A *team* of specialised agents, whe
 - **Self-hosted by design.** Temporal, Postgres and the identity provider ([Zitadel](https://zitadel.com)) all run on your own machines. One `docker compose up` brings up the whole stack.
 - **Built for teams and organisations.** Every swarm and run belongs to an organisation, organisations can't see each other's data, and users get `admin`, `editor` or `viewer` roles.
 - **Connected to where work happens.** A swarm can start from a GitHub pull request, a Slack slash command or any webhook, and report results back.
+- **Each person brings their own tools.** Any user can click "Connect to Slack" or "Connect to Confluence" and their swarms can then read, search and post there as them, with updates from those services collected in their own inbox.
 - **Extensible.** Give agents tools they can call, and ship new tools as ordinary pip packages, with no changes to the core.
 
 ## What you can do with it today
@@ -25,6 +26,7 @@ One AI model answering one prompt is useful. A *team* of specialised agents, whe
 - **Run it two ways:** in-process with LangGraph for quick experiments, or durably on Temporal for production. Routing logic you write once works unchanged on both.
 - **Use it over HTTP** through a versioned REST API (`/v1/swarms`, `/v1/runs`, `/v1/connections`, `/v1/webhooks/...`) secured with OIDC tokens.
 - **Trigger and report** from GitHub (on pull request opened/reopened), Slack (slash command in, result posted back), inbound webhooks, and outbound callbacks when a run finishes.
+- **Connect personal accounts** (`/v1/me/integrations`): every user, in an organisation or not, can link their own Slack and Confluence accounts through the services' own sign-in pages. Agents in the runs they start get tools for those services, and a personal updates inbox collects Slack events and recent Confluence activity. See [Personal service connections](docs/technical-reference.md#personal-service-connections-appintegrations-phase-8).
 
 ## How it works
 
@@ -133,6 +135,7 @@ This starts Postgres, Temporal, Zitadel (with its login UI), the API and a worke
 | 5. Security & compliance | Secrets management, audit logging, sandboxed execution, SOC 2 groundwork | 🔜 Next |
 | 6. CI/CD & observability | Deployment target, structured logging, tracing, metrics | 🔜 Planned |
 | 7. Productization | Billing and metering, usage dashboards, developer docs portal, onboarding | 🔜 Planned |
+| 8. Personal connections | "Connect to Slack / Confluence" for every user, their tools in their runs, an updates inbox | 🚧 First slice done |
 
 The full plan, with the reasoning and trade-offs behind each decision, is in [ROADMAP.md](ROADMAP.md).
 
@@ -146,6 +149,7 @@ Ways to help:
 - **Pick up a roadmap item.** Phases 5–7 in [ROADMAP.md](ROADMAP.md) are open. Open an issue first to discuss your approach.
 - **Build a tool plugin.** Agents can use tools from any separately installed package; see [Integrations](docs/technical-reference.md#integrations-appconnectors-apptoolspluginspy-phase-4) for the `swarmforge.tools` entry point.
 - **Add a connector.** GitHub, Slack and webhooks exist today; `app/connectors/` shows the pattern.
+- **Add a personal-connection provider.** Slack and Confluence exist today; a new service is one class in `app/integrations/` (Jira, Google Drive, GitHub as the user and Microsoft Teams are natural next ones).
 - **Improve the docs.** If something took you too long to understand, it's worth a pull request.
 
 To contribute code: fork the repository, create a branch, make your change with tests, make sure `ruff check .`, `mypy app` and `pytest` pass (CI runs them on Python 3.10 and 3.12 for every pull request), and open a pull request describing what changed and why.
@@ -160,6 +164,7 @@ To contribute code: fork the repository, create a branch, make your change with 
 | `app/tools/` | Tool definitions, registry and plugin discovery |
 | `app/api/` | FastAPI app, auth, database models, encrypted secrets, routes |
 | `app/connectors/` | GitHub, Slack and webhook connectors |
+| `app/integrations/` | Personal "Connect to X" connections (Slack, Confluence), their tools and updates |
 | `migrations/` | Alembic database migrations |
 | `deploy/` | Postgres init script and Zitadel seeding script |
 | `tests/` | Test suite |
@@ -167,7 +172,7 @@ To contribute code: fork the repository, create a branch, make your change with 
 
 ## Learn more
 
-- [Technical reference](docs/technical-reference.md): providers and credential types, orchestration internals, API endpoints, auth setup and configuration, connectors and plugins.
+- [Technical reference](docs/technical-reference.md): providers and credential types, orchestration internals, API endpoints, auth setup and configuration, connectors and plugins, personal service connections.
 - [Roadmap](ROADMAP.md): what's done, what's next, and why.
 
 ## License

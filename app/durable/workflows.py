@@ -85,6 +85,9 @@ class SwarmWorkflowInput:
     access_token: str | None = None
     api_base: str | None = None
     max_steps: int = DEFAULT_MAX_STEPS
+    # Phase 8: who started the run (a Zitadel user id, not a secret) —
+    # see RunAgentStepInput.owner_user_id.
+    owner_user_id: str | None = None
 
 
 @dataclass
@@ -155,6 +158,7 @@ class SwarmWorkflow:
                 api_base=input.api_base,
                 tool_names=agent.tool_names,
                 max_tool_rounds=agent.max_tool_rounds,
+                owner_user_id=input.owner_user_id,
             )
             try:
                 output = await workflow.execute_activity(

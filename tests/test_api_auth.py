@@ -64,9 +64,23 @@ def test_decode_access_token_extracts_org_and_roles(rsa_private_key):
     assert context.roles == frozenset({"admin"})
 
 
-def test_decode_access_token_missing_resourceowner_claim_raises(rsa_private_key):
+def test_decode_access_token_without_org_gets_personal_scope_and_no_roles(rsa_private_key):
+    # Phase 8: a user who isn't in any org can still sign in (to connect
+    # their own services), but gets a personal scope and no roles — even
+    # if the token carries a roles claim, since there's no org for those
+    # roles to apply to.
     claims = _base_claims()
     del claims[_RESOURCE_OWNER_CLAIM]
+    token = _sign(rsa_private_key, claims)
+
+    context = auth.decode_access_token(token)
+    assert context.org_id == auth.personal_org_id(claims["sub"])
+    assert context.roles == frozenset()
+
+
+def test_decode_access_token_missing_sub_raises(rsa_private_key):
+    claims = _base_claims()
+    del claims["sub"]
     token = _sign(rsa_private_key, claims)
 
     with pytest.raises(jwt.InvalidTokenError):

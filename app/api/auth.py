@@ -45,6 +45,14 @@ class AuthContext:
         return any(ROLE_RANK.get(role, -1) >= required for role in self.roles)
 
 
+PERSONAL_ORG_PREFIX = "personal:"
+
+
+def personal_org_id(user_id: str) -> str:
+    """The scope used as `org_id` for a user who belongs to no org."""
+    return f"{PERSONAL_ORG_PREFIX}{user_id}"
+
+
 @lru_cache(maxsize=1)
 def _jwks_client_for(jwks_url: str, host_header: str | None) -> jwt.PyJWKClient:
     headers = {"Host": host_header} if host_header else None
@@ -70,12 +78,21 @@ def decode_access_token(token: str) -> AuthContext:
         options={"verify_aud": settings.zitadel_audience is not None},
     )
 
+    user_id = claims.get("sub")
+    if not user_id:
+        raise jwt.InvalidTokenError("token is missing the 'sub' claim")
+
     org_id = claims.get(_RESOURCE_OWNER_CLAIM)
     if not org_id:
-        raise jwt.InvalidTokenError(f"token is missing the {_RESOURCE_OWNER_CLAIM!r} claim")
+        # Phase 8: a user who isn't part of any org can still sign in and
+        # use what needs no org role (their own service connections,
+        # app/api/routers/integrations.py). They get a personal scope of
+        # their own and no roles, so every org-scoped, role-checked
+        # endpoint still refuses them.
+        return AuthContext(user_id=user_id, org_id=personal_org_id(user_id), roles=frozenset())
 
     roles = frozenset((claims.get(_PROJECT_ROLES_CLAIM) or {}).keys())
-    return AuthContext(user_id=claims["sub"], org_id=org_id, roles=roles)
+    return AuthContext(user_id=user_id, org_id=org_id, roles=roles)
 
 
 async def get_current_user(
