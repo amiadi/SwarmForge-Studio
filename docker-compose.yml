@@ -180,6 +180,14 @@ services:
         condition: service_started
     environment:
       TEMPORAL_ADDRESS: temporal:7233
+      # Phase 8: a run whose agents use connected-service tools
+      # (`connected:slack`, ...) reads the starting user's tokens from
+      # Postgres inside the activity, so the worker needs the database
+      # too. Set SWARMFORGE_SECRETS_KEY to the API's value, and the
+      # SWARMFORGE_SLACK_*/SWARMFORGE_ATLASSIAN_* client settings, to use
+      # them — see docs/technical-reference.md, "Personal service
+      # connections".
+      SWARMFORGE_DATABASE_URL: postgresql+asyncpg://postgres:postgres@postgres:5432/swarmforge
 
 volumes:
   swarmforge-postgres:

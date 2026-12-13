@@ -26,6 +26,7 @@ from app.agents.router_registry import get_router
 from app.agents.spec import AgentSpec
 from app.agents.turn import run_agent_turn
 from app.durable.errors import classify_activity_error
+from app.integrations.runtime import resolve_agent_tools
 from app.providers import (
     ApiKeyCredential,
     Credential,
@@ -33,7 +34,6 @@ from app.providers import (
     SubscriptionCredential,
     get_provider,
 )
-from app.tools import get_tool
 
 
 @dataclass
@@ -49,6 +49,10 @@ class RunAgentStepInput:
     api_base: str | None = None
     tool_names: list[str] = field(default_factory=list)
     max_tool_rounds: int = 5
+    # Phase 8: the user who started the run, so `connected:*`-style
+    # tool names resolve to *their* connected services. An id only —
+    # their service tokens are read inside the activity, never passed in.
+    owner_user_id: str | None = None
 
     def to_credential(self) -> Credential:
         if self.credential_kind == "api_key":
@@ -85,7 +89,7 @@ async def run_agent_step(input: RunAgentStepInput) -> str:
             name=input.agent_name,
             model=input.model,
             system_prompt=input.system_prompt,
-            tools=tuple(get_tool(name) for name in input.tool_names),
+            tools=await resolve_agent_tools(input.tool_names, input.owner_user_id),
             max_tool_rounds=input.max_tool_rounds,
         )
         return run_agent_turn(provider, credential, agent, input.context)

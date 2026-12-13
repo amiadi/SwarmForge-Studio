@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from app.api.config import get_settings
 from app.api.db import Base, make_engine
 from app.api.models import Run, SwarmDefinition  # noqa: F401 - registers models on Base.metadata
+from app.integrations import models as _integration_models  # noqa: F401 - same, Phase 8
 
 config = context.config
 target_metadata = Base.metadata

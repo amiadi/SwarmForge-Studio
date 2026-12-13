@@ -28,6 +28,7 @@ from app.api.config import get_settings
 from app.api.db import get_session_factory
 from app.api.ratelimit import limit_api_requests
 from app.api.routers import connections, runs, swarms, webhooks
+from app.api.routers import integrations as integrations_router
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +40,8 @@ app.include_router(swarms.router)
 app.include_router(runs.router)
 app.include_router(connections.router)
 app.include_router(webhooks.router)
+app.include_router(integrations_router.router)
+app.include_router(integrations_router.public_router)
 
 
 @app.get("/healthz")

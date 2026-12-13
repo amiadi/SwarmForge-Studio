@@ -128,7 +128,10 @@ def _resolve_credential(org_id: str, credential: CredentialIn) -> CredentialIn:
 
 
 def _workflow_input(
-    swarm: SwarmDefinition, task: str, credential: CredentialIn
+    swarm: SwarmDefinition,
+    task: str,
+    credential: CredentialIn,
+    owner_user_id: str | None = None,
 ) -> SwarmWorkflowInput:
     return SwarmWorkflowInput(
         task=task,
@@ -139,11 +142,16 @@ def _workflow_input(
         access_token=credential.access_token,
         api_base=credential.api_base,
         max_steps=swarm.max_steps,
+        owner_user_id=owner_user_id,
     )
 
 
 async def start_run(
-    session: AsyncSession, swarm: SwarmDefinition, task: str, credential: CredentialIn
+    session: AsyncSession,
+    swarm: SwarmDefinition,
+    task: str,
+    credential: CredentialIn,
+    owner_user_id: str | None = None,
 ) -> Run:
     credential = _resolve_credential(swarm.org_id, credential)
     now = datetime.now(timezone.utc)
@@ -163,7 +171,7 @@ async def start_run(
     workflow_id = f"swarmforge-run-{run.id}-{uuid.uuid4().hex[:8]}"
     await client.start_workflow(
         SwarmWorkflow.run,
-        _workflow_input(swarm, task, credential),
+        _workflow_input(swarm, task, credential, owner_user_id),
         id=workflow_id,
         task_queue=TASK_QUEUE,
     )

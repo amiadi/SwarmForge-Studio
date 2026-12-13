@@ -68,7 +68,9 @@ async def start_run(
     except NotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     try:
-        run = await service.start_run(session, swarm, data.task, data.credential)
+        run = await service.start_run(
+            session, swarm, data.task, data.credential, owner_user_id=user.user_id
+        )
     except NotEntitledError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     return RunRead.model_validate(run)

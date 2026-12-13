@@ -1,0 +1,117 @@
+"""The provider abstraction every personal-connection service implements.
+
+A provider knows four things about its service: how to send a user to
+its consent screen (`authorize_url`), how to turn the code it sends back
+into tokens plus "whose account is this" (`exchange_code`), how to keep
+those tokens fresh (`refresh`), and which agent tools it offers once
+connected (`build_tools`). Updates are optional and come in two shapes,
+pick whichever the service supports: pushed events (`supports_events`,
+handled by a provider-specific inbound endpoint) or a pull of recent
+activity (`supports_sync`, `fetch_updates`).
+
+Providers never touch the database or decide whose tokens to use — that
+is `app/integrations/service.py`'s and `runtime.py`'s job — so a new
+provider is pure HTTP against its own service.
+"""
+
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import ClassVar
+
+from app.integrations.config import IntegrationSettings
+from app.tools import ToolSpec
+
+
+class OAuthExchangeError(Exception):
+    """The service refused a code exchange or token refresh, or answered
+    with something we can't use."""
+
+
+class ProviderNotConfiguredError(Exception):
+    """The platform's OAuth client id/secret for this provider isn't set."""
+
+
+@dataclass(frozen=True)
+class OAuthTokens:
+    access_token: str
+    refresh_token: str | None = None
+    expires_at: datetime | None = None
+    scopes: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class ConnectedAccount:
+    """Who the user is on the service: `account_id` is the service's own
+    stable id for them; `config` holds whatever non-secret detail the
+    provider needs later (a Slack team id, an Atlassian cloud id)."""
+
+    account_id: str
+    account_name: str
+    config: dict = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class IncomingUpdate:
+    """One item for a user's updates inbox. `external_id` must be stable
+    for the same underlying event, so a redelivery or a repeated pull is
+    stored once."""
+
+    external_id: str
+    event_type: str
+    summary: str
+    payload: dict = field(default_factory=dict)
+    occurred_at: datetime | None = None
+
+
+class IntegrationProvider(ABC):
+    name: ClassVar[str]
+    display_name: ClassVar[str]
+    # Every tool name `build_tools` returns. Used to route a bare tool
+    # name in a swarm's `tool_names` to the provider that offers it.
+    tool_names: ClassVar[tuple[str, ...]]
+    supports_events: ClassVar[bool] = False
+    supports_sync: ClassVar[bool] = False
+
+    def __init__(self, settings: IntegrationSettings) -> None:
+        self.settings = settings
+
+    @abstractmethod
+    def is_configured(self) -> bool: ...
+
+    @abstractmethod
+    def authorize_url(self, state: str, redirect_uri: str) -> str: ...
+
+    @abstractmethod
+    async def exchange_code(
+        self, code: str, redirect_uri: str
+    ) -> tuple[OAuthTokens, ConnectedAccount]: ...
+
+    async def refresh(self, refresh_token: str) -> OAuthTokens:
+        raise OAuthExchangeError(f"{self.display_name} tokens can't be refreshed")
+
+    async def revoke(self, access_token: str) -> None:  # noqa: B027 - optional hook
+        """Best-effort: tell the service the token is no longer wanted.
+        Providers without a revoke endpoint leave this as a no-op."""
+
+    @abstractmethod
+    def build_tools(self, access_token: str, account: ConnectedAccount) -> list[ToolSpec]: ...
+
+    async def fetch_updates(
+        self, access_token: str, account: ConnectedAccount, since: datetime | None
+    ) -> list[IncomingUpdate]:
+        raise NotImplementedError(f"{self.display_name} has no pull-based updates")
+
+    def _require_configured(self) -> None:
+        if not self.is_configured():
+            raise ProviderNotConfiguredError(
+                f"{self.display_name} isn't configured on this server (its OAuth client "
+                "id/secret are not set)"
+            )
+
+
+def truncate(text: str, limit: int = 8000) -> str:
+    """Tool results go back into a model's context; keep them bounded."""
+    if len(text) <= limit:
+        return text
+    return text[:limit] + f"\n... [truncated, {len(text) - limit} more characters]"

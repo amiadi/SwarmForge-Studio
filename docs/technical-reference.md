@@ -336,3 +336,122 @@ pointing at a `ToolSpec`, an iterable of them, or a zero-argument
 callable returning either — `app/durable/worker.py` discovers and
 registers every one automatically on startup, the same as a tool
 registered directly in this repo.
+
+## Personal service connections (`app/integrations`; Phase 8)
+
+Phase 4's connections belong to an **org** (one shared bot token, set up
+by an admin). Phase 8 adds connections that belong to **one user**: any
+signed-in user can link their own Slack or Confluence account with a
+standard OAuth "Connect to X" flow, and from then on swarm runs *they*
+start can use that service as them, and updates from it collect in
+their own inbox.
+
+**Who can connect.** Every route below needs a valid token and nothing
+more: no org role. A user with no role in their org can connect, and so
+can a user whose token carries no org at all — `app/api/auth.py` gives
+such a user a personal scope (`org_id = "personal:<sub>"`) and no roles,
+so every org-scoped, role-checked endpoint still refuses them.
+Connections are keyed by the user's Zitadel `sub`, not by org, so
+another user (even an admin of the same org) can neither see nor use
+them; a request for someone else's connection answers 404.
+
+**The flow** (there's no UI yet, so "the button" is two API calls a
+frontend makes):
+
+1. `POST /v1/me/integrations/{provider}/connect` with an optional
+   `{"redirect_after": "https://app.example.com/settings"}` returns
+   `{"authorize_url": ...}`. Send the browser there.
+2. The user approves on Slack's / Atlassian's own consent screen, and the
+   service redirects the browser to
+   `GET /v1/integrations/{provider}/callback?code=...&state=...`. The
+   `state` is random, single-use, stored only as a hash, and expires
+   after `SWARMFORGE_OAUTH_STATE_TTL_SECONDS` (default 600). The API
+   exchanges the code for tokens and holds them (encrypted with
+   `SWARMFORGE_SECRETS_KEY`) under a one-time `confirm_token`, then
+   either redirects to `redirect_after` with
+   `?integration=slack&status=confirm&confirm_token=...` (or
+   `status=error&error=...`) or, with no `redirect_after`, answers JSON.
+   `redirect_after` must be on an origin listed in
+   `SWARMFORGE_INTEGRATION_REDIRECT_ALLOWLIST`, so the callback can't be
+   used as an open redirect.
+3. The frontend, signed in as the same user, sends
+   `POST /v1/me/integrations/confirm {"confirm_token": ...}` and the
+   connection is saved. This step binds the approval to the person who
+   started it: without it, someone could start a connect, send the
+   consent link to a colleague, and end up with the colleague's Slack
+   account linked to their own user. The token is single-use and only
+   works for the user who started the connect.
+
+Other routes:
+
+| Route | What it does |
+| --- | --- |
+| `GET /v1/integrations/providers` | Every provider, whether the server has it configured, whether the caller has connected it, and its tool names |
+| `GET /v1/me/integrations` | The caller's connections (never any token) |
+| `DELETE /v1/me/integrations/{id}` | Disconnect: revokes the token at the service where it can (best-effort) and deletes it |
+| `POST /v1/me/integrations/{id}/sync` | Pull recent activity, for services that can't push (Confluence) |
+| `GET /v1/me/updates?provider=&limit=&offset=` | The caller's updates inbox, newest first; total in `X-Total-Count` like the other list endpoints |
+| `POST /v1/integrations/slack/events` | Slack's Events API endpoint (signed by the Slack app's signing secret) |
+
+The signed-in routes count against the caller's API rate limit like
+every other `/v1` route (a user with no org counts against their
+personal scope); the callback and the Slack events route count against
+the webhook limit, per path. Note that every Slack event shares one
+path, so on a busy Slack workspace `SWARMFORGE_WEBHOOK_RATE_LIMIT_PER_MINUTE`
+may need raising — Slack retries an event that gets a 429.
+
+Reconnecting a service replaces its stored tokens; there's one
+connection per user per service for now. Tokens that expire (Atlassian's
+last about an hour) are refreshed automatically shortly before use.
+
+### Providers
+
+| Provider | Acts as | Tools | Updates |
+| --- | --- | --- | --- |
+| Slack | The user's own *user token* (OAuth v2, `user_scope` only) | `slack_post_message`, `slack_list_channels`, `slack_read_channel`, `slack_read_thread`, `slack_search_messages` | Pushed: the Slack app's Events API subscription delivers events to `/v1/integrations/slack/events`; each lands in the inbox of the connected user it's addressed to (duplicates from Slack's retries are dropped) |
+| Confluence (Atlassian Cloud) | The user, via Atlassian OAuth 2.0 (3LO) with `offline_access` | `confluence_search`, `confluence_get_page`, `confluence_create_page`, `confluence_update_page`, `confluence_list_spaces` | Pulled: `sync` asks Confluence (CQL) for content the user watches, is mentioned in or contributed to that changed since the last sync. Atlassian doesn't let 3LO apps register Confluence webhooks |
+
+### Using connected services in a run
+
+An agent's `tool_names` can name connected-service tools alongside
+ordinary registered tools:
+
+- `"slack_post_message"` — one tool by name;
+- `"connected:confluence"` — every tool of that service;
+- `"connected:*"` — every tool of every service the run's owner has
+  connected (none connected is fine).
+
+The run's owner is the user who called `POST /v1/swarms/{id}/runs`. Only
+their user id travels in the Temporal workflow input
+(`SwarmWorkflowInput.owner_user_id`); the activity reads and, if needed,
+refreshes their tokens from the database itself, so tokens never sit in
+Temporal's history. The worker therefore needs
+`SWARMFORGE_DATABASE_URL` and `SWARMFORGE_SECRETS_KEY` (and the OAuth
+client settings below, to refresh tokens). A run that asks for a service
+its owner hasn't connected, or whose connection has expired, fails at
+once without retrying, with a message saying what to connect. A run
+with no owner (started by an inbound webhook) can't use these tools.
+
+### Configuration
+
+| Variable | Meaning |
+| --- | --- |
+| `SWARMFORGE_PUBLIC_BASE_URL` | The API's public URL. Each provider's redirect URI is `{this}/v1/integrations/{provider}/callback`; register it in the provider's app settings |
+| `SWARMFORGE_INTEGRATION_REDIRECT_ALLOWLIST` | JSON list of origins the browser may return to, e.g. `["https://app.example.com"]` |
+| `SWARMFORGE_SLACK_CLIENT_ID`, `SWARMFORGE_SLACK_CLIENT_SECRET` | The platform's Slack app (OAuth & Permissions → add the user token scopes listed in `app/integrations/slack.py`) |
+| `SWARMFORGE_SLACK_SIGNING_SECRET` | The same Slack app's signing secret, for its Events API (Event Subscriptions → request URL `{public base}/v1/integrations/slack/events`, subscribe to *events on behalf of users*, e.g. `message.im`, `message.channels`) |
+| `SWARMFORGE_ATLASSIAN_CLIENT_ID`, `SWARMFORGE_ATLASSIAN_CLIENT_SECRET` | The platform's Atlassian OAuth 2.0 (3LO) app, with the Confluence scopes listed in `app/integrations/confluence.py` |
+
+A provider whose client id/secret isn't set shows `"configured": false`
+and its connect route answers 503.
+
+### Adding a provider
+
+Subclass `IntegrationProvider` (`app/integrations/base.py`): its
+consent URL, code exchange (returning tokens plus who the account is),
+optional refresh/revoke, the tools it offers, and optionally
+`fetch_updates` for pull-based updates. Add the class to
+`PROVIDER_CLASSES` in `app/integrations/registry.py`. The API, token
+storage and refresh, tool resolution and the updates inbox need no
+change. Push-based updates need a small route of their own for that
+service's signature scheme, like `slack_events`.
