@@ -122,15 +122,22 @@ provider layer already follows.
 
 Endpoints:
 - `POST /v1/swarms` — define a reusable swarm (agents, `max_steps`)
-- `GET /v1/swarms`, `GET /v1/swarms/{id}` — list / fetch a definition
+- `GET /v1/swarms`, `GET /v1/swarms/{id}` — list (paged, see below) /
+  fetch a definition
 - `POST /v1/swarms/{id}/runs` — start a run; body is `{"task": "...",
   "credential": {"kind": "api_key" | "subscription" | "local", ...}}`
   (same three kinds `RunAgentStepInput.to_credential` understands)
-- `GET /v1/swarms/{id}/runs` — list a swarm's runs
+- `GET /v1/swarms/{id}/runs` — list a swarm's runs (paged, see below)
 - `GET /v1/runs/{id}` — fetch one run; if it's still `pending`/`running`,
   this is also what syncs its status/result from Temporal (write-through
   on read, not a background poller — the natural next step if callers
   need push updates instead of polling this)
+
+Both list endpoints take `limit` (1–500, default 100) and `offset`
+(default 0) query parameters, oldest first, and return the total number of
+matching rows in an `X-Total-Count` response header; the body stays a
+plain JSON list. Fetch the next page with `offset=<offset + limit>` until
+you've seen `X-Total-Count` rows.
 
 Every endpoint above requires a bearer token and is scoped to the
 caller's organization — see "Auth & multi-tenancy" below.

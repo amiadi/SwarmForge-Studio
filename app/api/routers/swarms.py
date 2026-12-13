@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api import service
@@ -8,6 +8,13 @@ from app.api.schemas import RunCreate, RunRead, SwarmDefinitionCreate, SwarmDefi
 from app.api.service import NotEntitledError, NotFoundError
 
 router = APIRouter(prefix="/v1/swarms", tags=["swarms"])
+
+# List endpoints page with `limit`/`offset` query parameters and report
+# the total number of matching rows in this header, so the response body
+# stays a plain JSON list (unchanged for existing callers).
+TOTAL_COUNT_HEADER = "X-Total-Count"
+DEFAULT_PAGE_SIZE = 100
+MAX_PAGE_SIZE = 500
 
 
 @router.post("", response_model=SwarmDefinitionRead, status_code=201)
@@ -22,10 +29,14 @@ async def create_swarm(
 
 @router.get("", response_model=list[SwarmDefinitionRead])
 async def list_swarms(
+    response: Response,
+    limit: int = Query(DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
+    offset: int = Query(0, ge=0),
     session: AsyncSession = Depends(get_session),
     user: AuthContext = Depends(require_role("viewer")),
 ) -> list[SwarmDefinitionRead]:
-    swarms = await service.list_swarms(session, user.org_id)
+    swarms = await service.list_swarms(session, user.org_id, limit=limit, offset=offset)
+    response.headers[TOTAL_COUNT_HEADER] = str(await service.count_swarms(session, user.org_id))
     return [SwarmDefinitionRead.model_validate(swarm) for swarm in swarms]
 
 
@@ -63,6 +74,9 @@ async def start_run(
 @router.get("/{swarm_id}/runs", response_model=list[RunRead])
 async def list_runs(
     swarm_id: str,
+    response: Response,
+    limit: int = Query(DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
+    offset: int = Query(0, ge=0),
     session: AsyncSession = Depends(get_session),
     user: AuthContext = Depends(require_role("viewer")),
 ) -> list[RunRead]:
@@ -70,5 +84,10 @@ async def list_runs(
         await service.get_swarm(session, user.org_id, swarm_id)
     except NotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    runs = await service.list_runs_for_swarm(session, user.org_id, swarm_id)
+    runs = await service.list_runs_for_swarm(
+        session, user.org_id, swarm_id, limit=limit, offset=offset
+    )
+    response.headers[TOTAL_COUNT_HEADER] = str(
+        await service.count_runs_for_swarm(session, user.org_id, swarm_id)
+    )
     return [RunRead.model_validate(run) for run in runs]

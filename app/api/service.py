@@ -16,7 +16,7 @@ import logging
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.client import Client, WorkflowExecutionStatus
 
@@ -67,13 +67,26 @@ async def create_swarm(
     return swarm
 
 
-async def list_swarms(session: AsyncSession, org_id: str) -> list[SwarmDefinition]:
+async def list_swarms(
+    session: AsyncSession, org_id: str, limit: int | None = None, offset: int = 0
+) -> list[SwarmDefinition]:
+    # Ordered by (created_at, id), not created_at alone, so paging stays
+    # stable when two rows share a timestamp.
     result = await session.scalars(
         select(SwarmDefinition)
         .where(SwarmDefinition.org_id == org_id)
-        .order_by(SwarmDefinition.created_at)
+        .order_by(SwarmDefinition.created_at, SwarmDefinition.id)
+        .limit(limit)
+        .offset(offset)
     )
     return list(result.all())
+
+
+async def count_swarms(session: AsyncSession, org_id: str) -> int:
+    total = await session.scalar(
+        select(func.count()).select_from(SwarmDefinition).where(SwarmDefinition.org_id == org_id)
+    )
+    return int(total or 0)
 
 
 async def get_swarm(session: AsyncSession, org_id: str, swarm_id: str) -> SwarmDefinition:
@@ -157,13 +170,30 @@ async def start_run(
     return run
 
 
-async def list_runs_for_swarm(session: AsyncSession, org_id: str, swarm_id: str) -> list[Run]:
+async def list_runs_for_swarm(
+    session: AsyncSession,
+    org_id: str,
+    swarm_id: str,
+    limit: int | None = None,
+    offset: int = 0,
+) -> list[Run]:
     result = await session.scalars(
         select(Run)
         .where(Run.swarm_id == swarm_id, Run.org_id == org_id)
-        .order_by(Run.created_at)
+        .order_by(Run.created_at, Run.id)
+        .limit(limit)
+        .offset(offset)
     )
     return list(result.all())
+
+
+async def count_runs_for_swarm(session: AsyncSession, org_id: str, swarm_id: str) -> int:
+    total = await session.scalar(
+        select(func.count())
+        .select_from(Run)
+        .where(Run.swarm_id == swarm_id, Run.org_id == org_id)
+    )
+    return int(total or 0)
 
 
 async def get_run(session: AsyncSession, org_id: str, run_id: str) -> Run:

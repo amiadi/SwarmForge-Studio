@@ -120,3 +120,33 @@ async def test_run_status_enum_round_trips_through_real_postgres(postgres_sessio
         assert fetched is not None
         assert fetched.status == RunStatus.succeeded
         assert fetched.result == "ok"
+
+
+async def test_swarm_paging_and_count_against_real_postgres(postgres_session_factory):
+    async with postgres_session_factory() as session:
+        for i in range(4):
+            await service.create_swarm(
+                session,
+                "org-pg-test",
+                SwarmDefinitionCreate(
+                    name=f"pg-page-{i}",
+                    agents=[AgentConfigIn(name="planner", model="m", system_prompt="s")],
+                ),
+            )
+        # Another org's rows must count toward neither the page nor the total.
+        await service.create_swarm(
+            session,
+            "org-pg-other",
+            SwarmDefinitionCreate(
+                name="other-org",
+                agents=[AgentConfigIn(name="planner", model="m", system_prompt="s")],
+            ),
+        )
+
+    async with postgres_session_factory() as session:
+        assert await service.count_swarms(session, "org-pg-test") == 4
+        first = await service.list_swarms(session, "org-pg-test", limit=3)
+        second = await service.list_swarms(session, "org-pg-test", limit=3, offset=3)
+        assert len(first) == 3
+        assert len(second) == 1
+        assert {s.id for s in first}.isdisjoint({s.id for s in second})
