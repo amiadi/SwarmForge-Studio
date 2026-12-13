@@ -10,6 +10,11 @@ COPY app ./app
 COPY migrations ./migrations
 COPY alembic.ini ./
 RUN pip install --no-cache-dir .
+# Phase 5: run as an unprivileged user, never root, and don't write
+# bytecode at runtime (docker-compose.yml mounts the filesystem read-only).
+RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin swarmforge
+ENV PYTHONDONTWRITEBYTECODE=1
+USER swarmforge
 
 FROM base AS api
 EXPOSE 8000

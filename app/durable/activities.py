@@ -34,6 +34,8 @@ from app.providers import (
     SubscriptionCredential,
     get_provider,
 )
+from app.security import tool_policy
+from app.security.sandbox import ExecutionLimits
 
 
 @dataclass
@@ -53,6 +55,10 @@ class RunAgentStepInput:
     # tool names resolve to *their* connected services. An id only —
     # their service tokens are read inside the activity, never passed in.
     owner_user_id: str | None = None
+    # Phase 5: the run's org tool policy as it was when the run started
+    # (app.security.tool_policy.ToolPolicy.to_dict()); None = unrestricted.
+    # Plain, non-secret data, so it's fine in Temporal history.
+    tool_policy: dict | None = None
 
     def to_credential(self) -> Credential:
         if self.credential_kind == "api_key":
@@ -78,21 +84,32 @@ class RunAgentStepInput:
 @activity.defn
 async def run_agent_step(input: RunAgentStepInput) -> str:
     """Permanent failures (an invalid key, an unknown model or tool, a
-    malformed request) are raised as non-retryable so Temporal doesn't
+    tool the org's policy doesn't allow, a malformed request) are raised
+    as non-retryable so Temporal doesn't
     spend its retry budget on them; transient ones (429, 5xx, timeouts)
     propagate unchanged and are retried — see app/durable/errors.py.
     """
     try:
         credential = input.to_credential()
         provider = get_provider(credential)
+        policy = (
+            tool_policy.ToolPolicy.from_dict(input.tool_policy)
+            if input.tool_policy is not None
+            else None
+        )
+        tools = await resolve_agent_tools(input.tool_names, input.owner_user_id)
         agent = AgentSpec(
             name=input.agent_name,
             model=input.model,
             system_prompt=input.system_prompt,
-            tools=await resolve_agent_tools(input.tool_names, input.owner_user_id),
+            tools=tool_policy.enforce(policy, input.tool_names, tools),
             max_tool_rounds=input.max_tool_rounds,
         )
-        return run_agent_turn(provider, credential, agent, input.context)
+        limits = ExecutionLimits.from_settings(
+            max_timeout_seconds=policy.max_timeout_seconds if policy else None,
+            max_output_chars=policy.max_output_chars if policy else None,
+        )
+        return run_agent_turn(provider, credential, agent, input.context, limits=limits)
     except Exception as exc:
         raise classify_activity_error(exc) from exc
 

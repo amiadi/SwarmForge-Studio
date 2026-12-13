@@ -21,6 +21,8 @@ from urllib.parse import urlencode
 
 from app.integrations import http
 from app.integrations.base import (
+    READ_PERMISSIONS,
+    WRITE_PERMISSIONS,
     ConnectedAccount,
     IncomingUpdate,
     IntegrationProvider,
@@ -278,6 +280,7 @@ class ConfluenceProvider(IntegrationProvider):
                     },
                 },
                 handler=search,
+                permissions=READ_PERMISSIONS,
             ),
             ToolSpec(
                 name="confluence_get_page",
@@ -288,6 +291,7 @@ class ConfluenceProvider(IntegrationProvider):
                     "required": ["page_id"],
                 },
                 handler=get_page,
+                permissions=READ_PERMISSIONS,
             ),
             ToolSpec(
                 name="confluence_create_page",
@@ -303,6 +307,7 @@ class ConfluenceProvider(IntegrationProvider):
                     "required": ["space_key", "title", "body"],
                 },
                 handler=create_page,
+                permissions=WRITE_PERMISSIONS,
             ),
             ToolSpec(
                 name="confluence_update_page",
@@ -317,6 +322,7 @@ class ConfluenceProvider(IntegrationProvider):
                     "required": ["page_id", "body"],
                 },
                 handler=update_page,
+                permissions=WRITE_PERMISSIONS,
             ),
             ToolSpec(
                 name="confluence_list_spaces",
@@ -326,6 +332,7 @@ class ConfluenceProvider(IntegrationProvider):
                     "properties": {"limit": {"type": "integer", "maximum": 100}},
                 },
                 handler=list_spaces,
+                permissions=READ_PERMISSIONS,
             ),
         ]
 

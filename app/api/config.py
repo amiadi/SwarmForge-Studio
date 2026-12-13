@@ -7,6 +7,7 @@ credentials always come from the caller, per request (see
 one from the environment or stores one.
 """
 
+from typing import Literal
 from urllib.parse import urlsplit
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -46,6 +47,30 @@ class Settings(BaseSettings):
     # `Fernet.generate_key()`; losing it makes every stored connector
     # credential unrecoverable, so back it up like any other secret.
     secrets_key: str | None = None
+    # Phase 5: a key ring for rotation — comma-separated keys, primary
+    # first (or the same list in a file, one per line). See
+    # app/api/secrets.py and docs/security/key-management.md.
+    secrets_keys: str | None = None
+    secrets_keys_file: str | None = None
+
+    # Phase 5: limits on every tool call an agent makes (app/security/
+    # sandbox.py). An org's tool policy can lower these for its own runs,
+    # never raise them. `plugin_tool_isolation="subprocess"` runs tools
+    # from pip-installed plugins (app/tools/plugins.py) in a separate,
+    # resource-limited process; "in_process" turns that off.
+    tool_timeout_seconds: float = 60.0
+    tool_max_output_chars: int = 20_000
+    tool_memory_mb: int = 1024
+    # Environment variables (comma-separated names) passed through to an
+    # isolated tool process; nothing else from the worker's environment is.
+    tool_env_passthrough: str = ""
+    plugin_tool_isolation: Literal["subprocess", "in_process"] = "subprocess"
+
+    # Phase 5: standard security headers on every API response
+    # (app/security/headers.py). HSTS is only sent when this is set,
+    # since it only makes sense behind HTTPS.
+    security_headers: bool = True
+    hsts_max_age_seconds: int = 0
 
     # The one org — created once via deploy/seed_admin_org.py for the
     # person named in SWARMFORGE_UNLIMITED_ORG_USER_EMAIL below — that

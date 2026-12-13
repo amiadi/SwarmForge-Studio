@@ -10,6 +10,8 @@ Contents:
 - [API / SaaS layer](#api--saas-layer-appapi)
 - [Auth & multi-tenancy](#auth--multi-tenancy-appapiauthpy)
 - [Integrations](#integrations-appconnectors-apptoolspluginspy-phase-4)
+- [Personal service connections](#personal-service-connections-appintegrations-phase-8)
+- [Security & compliance](#security--compliance-appsecurity-phase-5)
 
 ## LLM providers (`app/providers`)
 
@@ -295,7 +297,9 @@ credential has no per-request caller to supply it fresh, since the
 platform itself uses it later, unattended, to react to a webhook or post
 a message. `SWARMFORGE_SECRETS_KEY` (generate with
 `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`)
-has to be set before creating or reading one.
+has to be set before creating or reading one; since Phase 5 a rotatable
+key ring (`SWARMFORGE_SECRETS_KEYS`) can be used instead, see
+[Key management](security/key-management.md).
 
 `POST/GET/DELETE /v1/connections` manage them (`editor`+ to create,
 `admin`+ to delete). Four kinds:
@@ -455,3 +459,45 @@ optional refresh/revoke, the tools it offers, and optionally
 storage and refresh, tool resolution and the updates inbox need no
 change. Push-based updates need a small route of their own for that
 service's signature scheme, like `slack_events`.
+
+## Security & compliance (`app/security`; Phase 5)
+
+The full write-up, including what isn't covered, is in
+[docs/security](security/README.md). In short:
+
+- **Key ring and rotation**: `SWARMFORGE_SECRETS_KEYS` (primary first)
+  or `SWARMFORGE_SECRETS_KEYS_FILE` replaces the single key, which still
+  works. `python -m app.security.secrets_cli status` and `rotate
+  [--dry-run]` show and re-encrypt stored credentials.
+  [Key management](security/key-management.md).
+- **Redaction**: the API and worker install a log record factory that
+  scrubs token shapes and `key=value` secrets from every log line
+  (`app/security/redaction.py`).
+- **Audit log**: `audit_events`, append-only on Postgres, hash-chained
+  per org. `GET /v1/audit/events`, `GET /v1/audit/verify` (admin),
+  `GET /v1/me/audit/events` (any user). [Audit log](security/audit-log.md).
+- **Tool policy**: `GET/PUT/DELETE /v1/security/tool-policy` (read:
+  viewer, change: admin) with `allowed_tools`, `denied_tools`,
+  `denied_permissions`, `max_timeout_seconds`, `max_output_chars`.
+  Checked at swarm creation (403), run start (403) and in the worker
+  (non-retryable failure). [Tool execution](security/tool-execution.md).
+- **Tool sandboxing**: every call has a timeout and an output cap;
+  plugin tools run in a child process with a scrubbed environment and
+  resource limits.
+
+### Configuration
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `SWARMFORGE_SECRETS_KEYS` | unset | Key ring, comma or newline separated, primary first |
+| `SWARMFORGE_SECRETS_KEYS_FILE` | unset | File with one key per line, used when the above is unset |
+| `SWARMFORGE_TOOL_TIMEOUT_SECONDS` | `60` | Longest a tool call may run |
+| `SWARMFORGE_TOOL_MAX_OUTPUT_CHARS` | `20000` | Longest tool output passed back to the model |
+| `SWARMFORGE_TOOL_MEMORY_MB` | `1024` | Address-space limit for isolated tools |
+| `SWARMFORGE_TOOL_ENV_PASSTHROUGH` | empty | Comma-separated environment variables isolated tools may see |
+| `SWARMFORGE_PLUGIN_TOOL_ISOLATION` | `subprocess` | `in_process` runs plugin tools inside the worker, as before Phase 5 |
+| `SWARMFORGE_SECURITY_HEADERS` | `true` | Adds security response headers |
+| `SWARMFORGE_HSTS_MAX_AGE_SECONDS` | `0` | Sends `Strict-Transport-Security` when above 0; set it only behind TLS |
+
+The tool settings apply to the worker; the header settings to the API.
+Run `alembic upgrade head` to create the audit and tool-policy tables.

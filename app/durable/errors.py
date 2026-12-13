@@ -18,6 +18,7 @@ possibly transient, never silently given up on.
 from temporalio.exceptions import ApplicationError
 
 from app.agents.turn import MaxToolRoundsExceeded
+from app.security.tool_policy import ToolPolicyViolation
 
 PERMANENT_ERROR_TYPE = "PermanentActivityError"
 
@@ -39,7 +40,7 @@ def _http_status(exc: BaseException) -> int | None:
 def is_permanent_error(exc: BaseException) -> bool:
     if isinstance(exc, ApplicationError):
         return exc.non_retryable
-    if isinstance(exc, MaxToolRoundsExceeded):
+    if isinstance(exc, MaxToolRoundsExceeded | ToolPolicyViolation):
         return True
     status = _http_status(exc)
     if status is not None:

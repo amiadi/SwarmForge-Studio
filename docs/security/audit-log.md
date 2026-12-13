@@ -1,0 +1,67 @@
+# Audit log
+
+Security-relevant actions are written to the `audit_events` table
+(`app/security/audit.py`). Each event records when it happened, who
+did it (a user id, a webhook connection or the system), the org, the
+action, the outcome (`success`, `denied` or `failure`), the resource,
+the caller's IP address and user agent, and a details object.
+
+Secrets are never meant to be in an event. Values under names such as
+`token`, `secret`, `password` or `api_key` are replaced, and strings are
+passed through the same redaction as logs.
+
+## Recorded actions
+
+| Action | When |
+| --- | --- |
+| `swarm.create` | A swarm is created, or refused by the org's tool policy |
+| `run.start` | A run is started, or refused (records the credential kind, never the credential) |
+| `connection.create`, `connection.delete` | An org connector is added or removed |
+| `integration.connect_start`, `integration.connect`, `integration.disconnect` | A user starts, completes or removes a personal connection |
+| `webhook.run_start` | A webhook starts a run, or fails to |
+| `webhook.signature_invalid` | A GitHub or Slack request fails its signature check |
+| `tool_policy.update`, `tool_policy.delete` | An admin changes the org's tool policy (before and after are recorded) |
+| `authz.denied` | A signed-in user calls an endpoint their role doesn't allow |
+| `audit.read`, `audit.verify` | Someone reads or verifies the audit log |
+| `secrets.rotate` | Stored secrets are re-encrypted (platform chain) |
+
+## Reading it
+
+- `GET /v1/audit/events` (org admins): newest first, with filters
+  `action` (exact, or a prefix ending in `*`, such as `integration.*`),
+  `actor_id`, `outcome`, `resource_type`, `resource_id`, `since`,
+  `until`, and `limit`/`offset` paging. `X-Total-Count` gives the total.
+- `GET /v1/me/audit/events` (any signed-in user): the events you caused,
+  in any org, including your personal space.
+
+## Tamper evidence
+
+Every org has its own chain. Each event has a sequence number and a
+SHA-256 hash over its own fields and the previous event's hash. On
+Postgres, migration `0005` adds triggers that refuse `UPDATE`, `DELETE`
+and `TRUNCATE` on the table. Writers take a per-org advisory lock so the
+chain stays unbroken under concurrent requests.
+
+`GET /v1/audit/verify` walks the org's chain and returns whether it is
+intact, how many events it checked, and the head (`head_seq`,
+`head_hash`). A changed, removed or reordered event is reported with
+the first sequence number that fails.
+
+A database superuser can still drop the trigger and rewrite the whole
+chain consistently. To catch that, **record the chain head outside the
+system** on a schedule, for example a daily job that calls
+`/v1/audit/verify` and stores `head_seq` and `head_hash` in a separate,
+write-once location. A later verify whose chain no longer contains a
+recorded head proves the log was rewritten.
+
+## If a write fails
+
+An audit write never blocks or fails the request it describes. If it
+can't be written, the API logs `AUDIT WRITE FAILED` at ERROR level with
+the action and org. Alert on that message.
+
+## Retention
+
+Events are kept indefinitely. If you need to purge old events, export
+them first together with a verify result, and treat the purge as a
+reviewed change, since it means lifting the append-only trigger.

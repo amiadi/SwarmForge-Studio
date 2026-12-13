@@ -19,6 +19,8 @@ from urllib.parse import urlencode
 
 from app.integrations import http
 from app.integrations.base import (
+    READ_PERMISSIONS,
+    WRITE_PERMISSIONS,
     ConnectedAccount,
     IncomingUpdate,
     IntegrationProvider,
@@ -237,6 +239,7 @@ class SlackProvider(IntegrationProvider):
                     "required": ["channel", "text"],
                 },
                 handler=post_message,
+                permissions=WRITE_PERMISSIONS,
             ),
             ToolSpec(
                 name="slack_list_channels",
@@ -246,6 +249,7 @@ class SlackProvider(IntegrationProvider):
                     "properties": {"limit": {"type": "integer", "maximum": 200}},
                 },
                 handler=list_channels,
+                permissions=READ_PERMISSIONS,
             ),
             ToolSpec(
                 name="slack_read_channel",
@@ -259,6 +263,7 @@ class SlackProvider(IntegrationProvider):
                     "required": ["channel"],
                 },
                 handler=read_channel,
+                permissions=READ_PERMISSIONS,
             ),
             ToolSpec(
                 name="slack_read_thread",
@@ -272,6 +277,7 @@ class SlackProvider(IntegrationProvider):
                     "required": ["channel", "ts"],
                 },
                 handler=read_thread,
+                permissions=READ_PERMISSIONS,
             ),
             ToolSpec(
                 name="slack_search_messages",
@@ -285,6 +291,7 @@ class SlackProvider(IntegrationProvider):
                     "required": ["query"],
                 },
                 handler=search_messages,
+                permissions=READ_PERMISSIONS,
             ),
         ]
 

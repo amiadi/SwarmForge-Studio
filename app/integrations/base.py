@@ -22,6 +22,12 @@ from typing import ClassVar
 from app.integrations.config import IntegrationSettings
 from app.tools import ToolSpec
 
+# Phase 5: what a connected-service tool declares it does (see
+# app.security.tool_policy). Every one calls the service's API with the
+# user's stored token; the write ones also change something there.
+READ_PERMISSIONS = frozenset({"network", "credentials"})
+WRITE_PERMISSIONS = READ_PERMISSIONS | {"external_write"}
+
 
 class OAuthExchangeError(Exception):
     """The service refused a code exchange or token refresh, or answered

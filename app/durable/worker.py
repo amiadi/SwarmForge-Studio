@@ -25,6 +25,7 @@ from temporalio.worker import Worker
 
 from app.durable.activities import resolve_route, run_agent_step
 from app.durable.workflows import SwarmWorkflow
+from app.security.redaction import install_log_redaction
 from app.tools import load_tool_plugins
 
 logger = logging.getLogger(__name__)
@@ -33,6 +34,7 @@ TASK_QUEUE = "swarmforge-swarm"
 
 
 async def main() -> None:
+    install_log_redaction()
     plugin_tools = load_tool_plugins()
     if plugin_tools:
         logger.info("loaded tool plugins: %s", ", ".join(plugin_tools))

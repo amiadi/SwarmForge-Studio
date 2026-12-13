@@ -9,6 +9,7 @@ import logging
 
 from app.agents.spec import AgentSpec
 from app.providers import Credential, LLMMessage, LLMProvider
+from app.security.sandbox import ExecutionLimits, execute_tool
 from app.tools import to_openai_schema
 
 logger = logging.getLogger(__name__)
@@ -28,10 +29,17 @@ def run_agent_turn(
     credential: Credential,
     agent: AgentSpec,
     context: str,
+    limits: ExecutionLimits | None = None,
 ) -> str:
     """Calls the model, running any tool calls it asks for, until it gives
     a final text answer or `agent.max_tool_rounds` is exhausted.
+
+    Each tool call runs through `app.security.sandbox.execute_tool`
+    under `limits` (the platform's defaults when None): a timeout, an
+    output cap, redacted errors, and a separate process for tools marked
+    `isolate`.
     """
+    limits = limits or ExecutionLimits.from_settings()
     tools_by_name = {tool.name: tool for tool in agent.tools}
     tool_schemas = [to_openai_schema(tool) for tool in agent.tools] if agent.tools else None
 
@@ -58,11 +66,7 @@ def run_agent_turn(
             if tool is None:
                 result = f"Error: no such tool {call.name!r}"
             else:
-                try:
-                    result = tool.handler(call.arguments)
-                except Exception as exc:
-                    logger.exception("tool %r failed", call.name)
-                    result = f"Error: {exc}"
+                result = execute_tool(tool, call.arguments, limits)
             messages.append(
                 LLMMessage(role="tool", content=result, tool_call_id=call.id, name=call.name)
             )

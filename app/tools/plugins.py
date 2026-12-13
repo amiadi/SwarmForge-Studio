@@ -15,8 +15,18 @@ Nothing else in this app needs to know a given tool came from a
 third-party package instead of `app/tools/` itself — once registered,
 `app.tools.get_tool(name)` can't tell the difference, the same as any
 tool registered directly in `app/durable/worker.py`.
+
+Phase 5: a plugin is third-party code, so by default each of its tools is
+registered with `isolate=True` and every call runs in a separate,
+resource-limited process with a clean environment (app/security/
+sandbox.py). That needs the tool's handler to be a module-level function
+importable by name; one that isn't (a lambda, a closure) is still
+registered, with a warning, and refused when called. Set
+`SWARMFORGE_PLUGIN_TOOL_ISOLATION=in_process` to run plugins inside the
+worker instead.
 """
 
+import dataclasses
 import logging
 from collections.abc import Iterable
 from importlib.metadata import entry_points
@@ -49,11 +59,24 @@ def load_tool_plugins() -> list[str]:
     rest — one broken third-party package shouldn't stop the worker from
     starting at all.
     """
+    from app.api.config import get_settings
+    from app.security.sandbox import handler_reference
+
+    isolate = get_settings().plugin_tool_isolation == "subprocess"
     registered = []
     for entry_point in entry_points(group=ENTRY_POINT_GROUP):
         try:
             loaded = entry_point.load()
             for tool in _normalize(loaded):
+                if isolate:
+                    tool = dataclasses.replace(tool, isolate=True)
+                    if handler_reference(tool.handler) is None:
+                        logger.warning(
+                            "plugin tool %r (from %r) can't run isolated: its handler isn't a "
+                            "module-level function; calls to it will be refused",
+                            tool.name,
+                            entry_point.value,
+                        )
                 register_tool(tool)
                 registered.append(tool.name)
         except Exception:

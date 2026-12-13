@@ -37,6 +37,7 @@ from app.durable.workflows import (
     SwarmWorkflowInput,
     SwarmWorkflowResult,
 )
+from app.security import tool_policy_store
 
 logger = logging.getLogger(__name__)
 
@@ -54,15 +55,33 @@ class NotEntitledError(Exception):
     """
 
 
+class ToolPolicyRefused(NotEntitledError, ValueError):
+    """A swarm asks for tools its org's tool policy doesn't allow (Phase
+    5, app/security/tool_policy.py). A `NotEntitledError` (403 from the
+    user-facing routes) and a `ValueError` (a refused webhook-triggered
+    run is reported like any other bad request there).
+    """
+
+    def __init__(self, refusals: list[str]):
+        self.refusals = refusals
+        super().__init__("; ".join(refusals))
+
+
 async def create_swarm(
     session: AsyncSession, org_id: str, data: SwarmDefinitionCreate
 ) -> SwarmDefinition:
+    agents = [agent.model_dump() for agent in data.agents]
+    refusals = tool_policy_store.refusals_for_agents(
+        await tool_policy_store.get_policy(session, org_id), agents
+    )
+    if refusals:
+        raise ToolPolicyRefused(refusals)
     now = datetime.now(timezone.utc)
     swarm = SwarmDefinition(
         org_id=org_id,
         name=data.name,
         description=data.description,
-        agents=[agent.model_dump() for agent in data.agents],
+        agents=agents,
         max_steps=data.max_steps,
         created_at=now,
         updated_at=now,
@@ -132,6 +151,7 @@ def _workflow_input(
     task: str,
     credential: CredentialIn,
     owner_user_id: str | None = None,
+    tool_policy: dict | None = None,
 ) -> SwarmWorkflowInput:
     return SwarmWorkflowInput(
         task=task,
@@ -143,6 +163,7 @@ def _workflow_input(
         api_base=credential.api_base,
         max_steps=swarm.max_steps,
         owner_user_id=owner_user_id,
+        tool_policy=tool_policy,
     )
 
 
@@ -154,6 +175,12 @@ async def start_run(
     owner_user_id: str | None = None,
 ) -> Run:
     credential = _resolve_credential(swarm.org_id, credential)
+    # The policy as of now travels with the run (see RunAgentStepInput.
+    # tool_policy); refuse up front if it already rules this swarm out.
+    policy = await tool_policy_store.get_policy(session, swarm.org_id)
+    refusals = tool_policy_store.refusals_for_agents(policy, swarm.agents)
+    if refusals:
+        raise ToolPolicyRefused(refusals)
     now = datetime.now(timezone.utc)
     run = Run(
         org_id=swarm.org_id,
@@ -171,7 +198,9 @@ async def start_run(
     workflow_id = f"swarmforge-run-{run.id}-{uuid.uuid4().hex[:8]}"
     await client.start_workflow(
         SwarmWorkflow.run,
-        _workflow_input(swarm, task, credential, owner_user_id),
+        _workflow_input(
+            swarm, task, credential, owner_user_id, policy.to_dict() if policy else None
+        ),
         id=workflow_id,
         task_queue=TASK_QUEUE,
     )
