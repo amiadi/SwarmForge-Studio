@@ -33,6 +33,7 @@ class SwarmDefinitionCreate(BaseModel):
 
 class SwarmDefinitionRead(BaseModel):
     id: str
+    org_id: str
     name: str
     description: str | None
     agents: list[AgentConfigIn]
@@ -74,6 +75,7 @@ class RunCreate(BaseModel):
 
 class RunRead(BaseModel):
     id: str
+    org_id: str
     swarm_id: str
     task: str
     status: RunStatus

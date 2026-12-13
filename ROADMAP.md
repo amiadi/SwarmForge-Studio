@@ -95,10 +95,33 @@ SaaS platform for building and coordinating multi-agent swarms.
   rule.
 - Not done: GraphQL (REST only, by choice — no stated need for it yet).
 
-## Phase 3 — Auth & multi-tenancy
-- Workspace/org model, role-based access control
-- Auth provider (e.g. Auth0/Clerk) or self-hosted (OAuth2/OIDC)
-- Per-tenant isolation of data and agent runs
+## Phase 3 — Auth & multi-tenancy (done)
+- Self-hosted auth: [Zitadel](https://zitadel.com) (Ami's call, matching
+  the self-hosted-Temporal decision in Phase 1c rather than an external
+  vendor). `app/api/auth.py` verifies Zitadel-issued OIDC access tokens
+  (JWKS signature check); the API never handles a password or issues a
+  token itself.
+- Org model: Zitadel's own **Organization** is the tenant boundary (no
+  separate org table of ours) — a token's
+  `urn:zitadel:iam:user:resourceowner:id` claim names it. `org_id` on
+  `swarm_definitions`/`runs` (migration `0002_org_scoping`) scopes every
+  query; a resource in another org 404s rather than 403s, so its
+  existence isn't leaked.
+- RBAC: three roles — `admin` > `editor` > `viewer` — as a Zitadel
+  Project's own roles, assigned to users via Project role grants.
+  Enforced per-endpoint in `app/api/routers/*`.
+- Deployed as containerized microservices: `Dockerfile` (api/worker
+  targets) + a unified `docker-compose.yml` bringing up Postgres
+  (shared across this app/Temporal/Zitadel, one container), Temporal,
+  Zitadel (+ its login-v2 UI service), the API, and the worker — one
+  `docker compose up` for the whole stack, per Ami's requirement that
+  deploy/maintenance stay simple.
+- Verified against the real deployed stack: the actual browser login
+  flow (password auth through Zitadel's login UI, back to its console),
+  a real Project/roles/role-grant created through it, and the
+  auth/RBAC/org-isolation logic covered by automated tests signing and
+  verifying real JWTs (fake JWKS lookup only, no live Zitadel needed for
+  the test suite).
 
 ## Phase 4 — Integrations
 - GitHub, Slack, webhooks, plugin/tool SDK for third-party tool calls

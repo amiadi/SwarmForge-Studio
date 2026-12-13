@@ -1,0 +1,105 @@
+"""Authentication and RBAC for the API, backed by self-hosted Zitadel.
+
+Zitadel is the OIDC issuer; this module never handles a password or
+issues a token itself — it only verifies a bearer access token Zitadel
+already issued, the same way any OIDC resource server does: fetch
+Zitadel's JWKS, check the token's signature and standard claims, and read
+the org/role claims Zitadel puts on the token.
+
+Two Zitadel-specific claims carry what `app/api` needs:
+- `urn:zitadel:iam:user:resourceowner:id` — the id of the org (Zitadel
+  "Organization") the user belongs to. This is `AuthContext.org_id`, and
+  is what every swarm/run is scoped by for tenant isolation.
+- `urn:zitadel:iam:org:project:roles` — `{role_name: {org_id: org_name}}`
+  for every org-scoped role grant the user has, from this app's Zitadel
+  Project. This app defines three roles — admin > editor > viewer — set
+  up as Zitadel Project roles and granted to users per organization.
+"""
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from functools import lru_cache
+
+import jwt
+from fastapi import Depends, HTTPException
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+
+from app.api.config import get_settings
+
+_RESOURCE_OWNER_CLAIM = "urn:zitadel:iam:user:resourceowner:id"
+_PROJECT_ROLES_CLAIM = "urn:zitadel:iam:org:project:roles"
+
+ROLE_RANK = {"viewer": 0, "editor": 1, "admin": 2}
+
+_bearer = HTTPBearer(auto_error=False)
+
+
+@dataclass(frozen=True)
+class AuthContext:
+    user_id: str
+    org_id: str
+    roles: frozenset[str]
+
+    def has_role_at_least(self, minimum: str) -> bool:
+        required = ROLE_RANK[minimum]
+        return any(ROLE_RANK.get(role, -1) >= required for role in self.roles)
+
+
+@lru_cache(maxsize=1)
+def _jwks_client_for(jwks_url: str, host_header: str | None) -> jwt.PyJWKClient:
+    headers = {"Host": host_header} if host_header else None
+    return jwt.PyJWKClient(jwks_url, headers=headers)
+
+
+def decode_access_token(token: str) -> AuthContext:
+    """Verifies `token`'s signature against Zitadel's JWKS and pulls the
+    org/role claims out of it. Raises `jwt.InvalidTokenError` (or a
+    subclass) on anything wrong — expired, bad signature, wrong issuer,
+    missing claims.
+    """
+    settings = get_settings()
+    jwks_client = _jwks_client_for(settings.jwks_url(), settings.jwks_host_header())
+    signing_key = jwks_client.get_signing_key_from_jwt(token)
+
+    claims = jwt.decode(
+        token,
+        signing_key.key,
+        algorithms=["RS256"],
+        issuer=settings.zitadel_issuer,
+        audience=settings.zitadel_audience,
+        options={"verify_aud": settings.zitadel_audience is not None},
+    )
+
+    org_id = claims.get(_RESOURCE_OWNER_CLAIM)
+    if not org_id:
+        raise jwt.InvalidTokenError(f"token is missing the {_RESOURCE_OWNER_CLAIM!r} claim")
+
+    roles = frozenset((claims.get(_PROJECT_ROLES_CLAIM) or {}).keys())
+    return AuthContext(user_id=claims["sub"], org_id=org_id, roles=roles)
+
+
+async def get_current_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
+) -> AuthContext:
+    if credentials is None:
+        raise HTTPException(status_code=401, detail="missing bearer token")
+    try:
+        return decode_access_token(credentials.credentials)
+    except jwt.InvalidTokenError as exc:
+        raise HTTPException(status_code=401, detail=f"invalid token: {exc}") from exc
+
+
+def require_role(minimum: str) -> Callable[[AuthContext], AuthContext]:
+    """A FastAPI dependency factory: `Depends(require_role("editor"))`
+    resolves to the caller's `AuthContext` if they hold `minimum` role or
+    higher (admin > editor > viewer) for their org, else 403s.
+    """
+
+    def _check(user: AuthContext = Depends(get_current_user)) -> AuthContext:
+        if not user.has_role_at_least(minimum):
+            raise HTTPException(
+                status_code=403, detail=f"requires at least {minimum!r} role, has {user.roles!r}"
+            )
+        return user
+
+    return _check

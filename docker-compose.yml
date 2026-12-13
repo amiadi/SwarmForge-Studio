@@ -1,0 +1,173 @@
+# The whole SwarmForge Studio stack, as one set of containerized
+# microservices — `docker compose up -d` is the entire deploy. LOCAL
+# DEVELOPMENT ONLY: plaintext credentials, no TLS.
+#
+# Zitadel's current login UI (Login v2) runs as its own service
+# (`zitadel-login`), separate from the main `zitadel` API/console
+# service — that's Zitadel's own architecture, not a choice made here.
+# Zitadel's official quickstart puts a Traefik reverse proxy in front of
+# both so they share one origin; this skips Traefik (one less moving
+# part to deploy/maintain) by pointing `zitadel`'s login-redirect env
+# vars straight at `zitadel-login`'s own directly-published port instead
+# — simpler, at the cost of the two running on different ports instead
+# of one shared domain. Fine for local dev and small deployments; a
+# production rollout behind one public domain would still want a real
+# reverse proxy (Traefik, nginx, or whatever's already in front of the
+# rest of this stack) unifying them — see
+# https://zitadel.com/docs/self-hosting/manage/reverseproxy/nginx.
+#
+# Usage:
+#   docker compose up -d --build
+#   docker compose run --rm api alembic upgrade head   # once, after first startup
+# Then:
+#   API:             http://localhost:8000
+#   Temporal UI:      http://localhost:8080
+#   Zitadel console:  http://localhost:8081 (default login:
+#                     zitadel-admin@zitadel.localhost / Password1!)
+#   Zitadel login UI: http://localhost:3001 (what end users actually see)
+#
+# The two existing split-out compose files (docker-compose.api.yml,
+# docker-compose.temporal.yml) remain for running just one piece during
+# development; this file is for running the whole system at once.
+
+services:
+  postgres:
+    image: postgres:15
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: swarmforge
+    volumes:
+      - swarmforge-postgres:/var/lib/postgresql/data
+      - ./deploy/init-postgres-dbs.sh:/docker-entrypoint-initdb.d/init-postgres-dbs.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    ports:
+      - "5432:5432"
+
+  temporal:
+    image: temporalio/auto-setup:latest
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      - DB=postgres12
+      - DB_PORT=5432
+      - POSTGRES_USER=postgres
+      - POSTGRES_PWD=postgres
+      - POSTGRES_SEEDS=postgres
+      - DBNAME=temporal
+    ports:
+      - "7233:7233"
+
+  temporal-ui:
+    image: temporalio/ui:latest
+    depends_on:
+      - temporal
+    environment:
+      - TEMPORAL_ADDRESS=temporal:7233
+      - TEMPORAL_CORS_ORIGINS=http://localhost:3000
+    ports:
+      - "8080:8080"
+
+  zitadel:
+    image: ghcr.io/zitadel/zitadel:latest
+    command: >-
+      start-from-init
+      --masterkey "${ZITADEL_MASTERKEY:-MasterkeyNeedsToHave32Characters}"
+      --tlsMode disabled
+    user: "0"  # needs to write the login-client PAT to the shared bootstrap volume
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ZITADEL_DATABASE_POSTGRES_DSN: postgresql://postgres:postgres@postgres:5432/zitadel?sslmode=disable
+      ZITADEL_EXTERNALDOMAIN: localhost
+      ZITADEL_EXTERNALPORT: 8081
+      ZITADEL_EXTERNALSECURE: "false"
+      ZITADEL_TLS_ENABLED: "false"
+      # Point the login-redirect URLs zitadel-api hands out at
+      # zitadel-login's own port directly, instead of its own
+      # domain+port (which is what Traefik's path-based routing would
+      # otherwise be needed to split) — see the file header.
+      ZITADEL_DEFAULTINSTANCE_FEATURES_LOGINV2_BASEURI: http://localhost:3001/ui/v2/login/
+      ZITADEL_OIDC_DEFAULTLOGINURLV2: "http://localhost:3001/ui/v2/login/login?authRequest="
+      ZITADEL_OIDC_DEFAULTLOGOUTURLV2: "http://localhost:3001/ui/v2/login/logout?post_logout_redirect="
+      # Issues zitadel-login a machine-user access token on first start
+      # (ZITADEL_FIRSTINSTANCE_* only ever applies then) so it can call
+      # zitadel-api as itself — written to the shared `zitadel-bootstrap`
+      # volume below.
+      ZITADEL_FIRSTINSTANCE_LOGINCLIENTPATPATH: /zitadel/bootstrap/login-client.pat
+      ZITADEL_FIRSTINSTANCE_ORG_LOGINCLIENT_MACHINE_USERNAME: login-client
+      ZITADEL_FIRSTINSTANCE_ORG_LOGINCLIENT_MACHINE_NAME: Automatically Initialized IAM_LOGIN_CLIENT
+      ZITADEL_FIRSTINSTANCE_ORG_LOGINCLIENT_PAT_EXPIRATIONDATE: "2099-01-01T00:00:00Z"
+    healthcheck:
+      test: ["CMD", "/app/zitadel", "ready"]
+      interval: 10s
+      timeout: 30s
+      retries: 12
+      start_period: 20s
+    volumes:
+      - zitadel-bootstrap:/zitadel/bootstrap:rw
+    ports:
+      - "8081:8080"
+
+  zitadel-login:
+    image: ghcr.io/zitadel/zitadel-login:latest
+    user: "0"
+    depends_on:
+      zitadel:
+        condition: service_healthy
+    environment:
+      ZITADEL_API_URL: http://zitadel:8080
+      NEXT_PUBLIC_BASE_PATH: /ui/v2/login
+      ZITADEL_SERVICE_USER_TOKEN_FILE: /zitadel/bootstrap/login-client.pat
+      # Signs the login UI's session cookie; 32+ chars, dev-only value.
+      ZITADEL_SESSION_COOKIE_SECRET: "LoginSessionCookieSecretDevOnly32Ch"
+    volumes:
+      - zitadel-bootstrap:/zitadel/bootstrap:ro
+    ports:
+      - "3001:3000"
+
+  api:
+    build:
+      context: .
+      target: api
+    depends_on:
+      postgres:
+        condition: service_healthy
+      temporal:
+        condition: service_started
+      zitadel:
+        condition: service_healthy
+    environment:
+      SWARMFORGE_DATABASE_URL: postgresql+asyncpg://postgres:postgres@postgres:5432/swarmforge
+      SWARMFORGE_TEMPORAL_ADDRESS: temporal:7233
+      # The issuer must match the `iss` claim Zitadel puts on tokens
+      # (its externally-visible URL, from ZITADEL_EXTERNALDOMAIN/PORT
+      # above) — but fetching its JWKS from inside this container needs
+      # the internal docker-network address instead, since "localhost"
+      # from inside this container means itself, not the zitadel service.
+      SWARMFORGE_ZITADEL_ISSUER: http://localhost:8081
+      SWARMFORGE_ZITADEL_JWKS_URL: http://zitadel:8080/oauth/v2/keys
+    ports:
+      - "8000:8000"
+
+  worker:
+    build:
+      context: .
+      target: worker
+    depends_on:
+      postgres:
+        condition: service_healthy
+      temporal:
+        condition: service_started
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+
+volumes:
+  swarmforge-postgres:
+  zitadel-bootstrap:

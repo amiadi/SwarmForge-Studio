@@ -135,15 +135,83 @@ Endpoints:
   on read, not a background poller — the natural next step if callers
   need push updates instead of polling this)
 
-Auth/multi-tenancy is Phase 3; this layer has none yet.
+Every endpoint above requires a bearer token and is scoped to the
+caller's organization — see "Auth & multi-tenancy" below.
 
-For local development:
+For local development, running the whole stack at once (see that
+section for the single-container command) is simplest; to run just this
+layer against infra you already have:
 ```bash
 docker compose -f docker-compose.api.yml up -d   # Postgres for swarm/run metadata, on :5433
 alembic upgrade head                             # create swarm_definitions/runs tables
 docker compose -f docker-compose.temporal.yml up -d && python -m app.durable.worker  # Phase 1c, see above
 uvicorn app.api.main:app --reload
 ```
+
+## Auth & multi-tenancy (`app/api/auth.py`)
+
+Phase 3: every `/v1/*` endpoint requires a bearer access token, issued by
+a self-hosted [Zitadel](https://zitadel.com) instance — this app never
+handles a password or issues a token itself, only verifies one Zitadel
+already issued (standard OIDC resource-server role). A request's org and
+role come from two claims Zitadel puts on the token:
+- `urn:zitadel:iam:user:resourceowner:id` — the id of the Zitadel
+  **organization** the user belongs to. Every swarm and run is scoped by
+  this (`org_id` on both tables) — an org never sees another org's data;
+  fetching another org's swarm/run by id 404s, the same as a nonexistent
+  one, rather than leaking that it exists elsewhere.
+- `urn:zitadel:iam:org:project:roles` — role grants from this app's own
+  Zitadel **Project**, which defines three roles: `admin` > `editor` >
+  `viewer` (each implies the ones below it). Creating a swarm or starting
+  a run needs `editor`+; reading needs `viewer`+.
+
+**Why Zitadel, and why this topology:** self-hosted, to match the
+self-hosted-Temporal decision already made in Phase 1c rather than
+taking on an external auth vendor. Zitadel's current version splits its
+login UI into its own service (`zitadel-login`), separate from the
+main API/console (`zitadel`) — that's Zitadel's own architecture. Its
+official quickstart puts a Traefik reverse proxy in front of both so
+they share one origin; `docker-compose.yml` here skips Traefik (one
+less moving part to deploy/maintain) by pointing `zitadel`'s
+login-redirect URLs straight at `zitadel-login`'s own published port
+instead. Fine for local dev and small deployments; a production
+rollout behind one public domain would still want a real reverse proxy
+unifying them — see
+[Zitadel's nginx guide](https://zitadel.com/docs/self-hosting/manage/reverseproxy/nginx).
+
+### One-time setup, after first bringing the stack up
+
+1. Open the console at `http://localhost:8081/ui/console` and sign in
+   with the default admin (`zitadel-admin@zitadel.localhost` /
+   `Password1!`, prompted to change it on first login) — this is the
+   login UI at `http://localhost:3001` redirecting back to the console,
+   working the way an end user's login will too.
+2. **Projects → Create New Project** — name it anything (e.g.
+   "SwarmForge Studio API"). Note its Project ID.
+3. Inside the project, **Roles → New**, add three: `admin`, `editor`,
+   `viewer` (key = what the API checks; display name is cosmetic).
+4. **Role Assignments → New** — grant a user one of those roles for
+   their organization. Repeat per user; a user in a different Zitadel
+   organization is automatically isolated from this one's swarms/runs.
+5. Register an application in the project (native or web, with PKCE) for
+   whatever's calling the API, and have it request an access token via
+   Zitadel's standard OIDC Authorization Code flow — the resulting
+   token is what callers send as `Authorization: Bearer <token>`.
+
+### Configuration (`app/api/config.py`)
+
+- `SWARMFORGE_ZITADEL_ISSUER` — Zitadel's externally-visible URL; must
+  match the `iss` claim on its tokens exactly (Zitadel is multi-tenant
+  and resolves which instance a request is for from the request's own
+  `Host` header, not the URL — so this is also the `Host` header every
+  request to Zitadel, including the JWKS fetch below, must carry).
+- `SWARMFORGE_ZITADEL_JWKS_URL` — overrides *where* the JWKS is fetched
+  from, without changing the required `Host` header above. Needed in
+  Docker Compose: "localhost" (the issuer seen by browsers/API callers)
+  means something different from inside the `api` container than it
+  does on the host, so the JWKS has to be fetched from the `zitadel`
+  service's own docker-network address instead
+  (`docker-compose.yml` sets this already).
 
 ## Mission Objective
 The goal of this project is to automate the creation of a standard Python project structure, verify GitHub connectivity, and ensure baseline code quality through automated checks — and to grow into a platform for building and coordinating multi-agent swarms. See [ROADMAP.md](ROADMAP.md) for the phased plan.

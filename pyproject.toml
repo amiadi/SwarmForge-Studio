@@ -20,6 +20,7 @@ dependencies = [
     "asyncpg>=0.29",
     "alembic>=1.13",
     "pydantic-settings>=2.4",
+    "pyjwt[crypto]>=2.8",
 ]
 
 [project.optional-dependencies]
@@ -60,6 +61,8 @@ select = ["E", "F", "I", "UP", "B"]
 # default; that's the idiomatic usage, not the mutable-default-argument bug
 # B008 is meant to catch.
 "app/api/routers/*.py" = ["B008"]
+"app/api/auth.py" = ["B008"]
+"app/api/main.py" = ["B008"]
 
 [tool.mypy]
 # Pinned to 3.12 (not the 3.10 floor in requires-python above) so mypy can
