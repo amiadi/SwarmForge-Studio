@@ -11,6 +11,24 @@ jobs:
     strategy:
       matrix:
         python-version: ["3.10", "3.12"]
+    services:
+      # Backs tests/test_api_postgres_integration.py — a real Postgres,
+      # not SQLite, for the ORM mapping (JSON columns, the RunStatus enum,
+      # the swarm_definitions/runs foreign key) the app/api layer actually
+      # ships against.
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: swarmforge
+          POSTGRES_PASSWORD: swarmforge
+          POSTGRES_DB: swarmforge
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U swarmforge"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
 

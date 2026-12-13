@@ -1,0 +1,28 @@
+# Postgres for the API/SaaS layer's own metadata (swarm definitions, run
+# records) — separate from docker-compose.temporal.yml's Postgres, which
+# only backs Temporal's internal state. LOCAL DEVELOPMENT ONLY: plaintext
+# credentials, no auth hardening.
+#
+# Usage: docker compose -f docker-compose.api.yml up -d
+# Then:  alembic upgrade head
+#        uvicorn app.api.main:app --reload
+
+services:
+  api-postgres:
+    image: postgres:15
+    environment:
+      POSTGRES_USER: swarmforge
+      POSTGRES_PASSWORD: swarmforge
+      POSTGRES_DB: swarmforge
+    ports:
+      - "5433:5432"
+    volumes:
+      - swarmforge-api-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U swarmforge"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  swarmforge-api-postgres:

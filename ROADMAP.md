@@ -78,10 +78,22 @@ SaaS platform for building and coordinating multi-agent swarms.
     `input.agents` to a `while current_name is not None` loop driven by
     routing decisions, matching the LangGraph graph's control flow.
 
-## Phase 2 — API / SaaS layer
-- HTTP API (FastAPI) wrapping the orchestration core
-- Persistence (Postgres) + job queue (Redis/Celery or Temporal)
-- Versioned REST/GraphQL contract for programmatic swarm control
+## Phase 2 — API / SaaS layer (done)
+- HTTP API (FastAPI, `app/api/`) wrapping the orchestration core.
+  Versioned under `/v1`: `POST/GET /v1/swarms`, `POST/GET
+  /v1/swarms/{id}/runs`, `GET /v1/runs/{id}`.
+- Persistence: Postgres (`app/api/models.py`, Alembic migrations in
+  `migrations/`) for swarm definitions and run records.
+- Job queue: reused self-hosted Temporal (already decided in Phase 1c)
+  instead of standing up Redis/Celery for the same job — starting a run
+  only submits the workflow and returns; status/result sync from
+  Temporal happens lazily on `GET /v1/runs/{id}`, not via a background
+  poller (a natural next step if callers need push updates instead of
+  polling).
+- A run's credential is accepted on the request that starts it and never
+  persisted, matching the provider layer's existing no-stored-credentials
+  rule.
+- Not done: GraphQL (REST only, by choice — no stated need for it yet).
 
 ## Phase 3 — Auth & multi-tenancy
 - Workspace/org model, role-based access control

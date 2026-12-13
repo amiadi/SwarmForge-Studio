@@ -1,0 +1,119 @@
+"""Integration test against a real Postgres (docker-compose.api.yml), not
+SQLite — proves the ORM mapping (JSON columns, the RunStatus enum, the
+swarm_definitions/runs foreign key) actually works against the real
+database engine this app ships for, not just SQLite's looser typing.
+
+Skips if that Postgres isn't reachable, e.g. when
+`docker compose -f docker-compose.api.yml up -d` hasn't been run, or in
+an environment with no Docker — CI provides one as a service container
+(see .github/workflows/ci.yml) so it isn't skipped there.
+"""
+
+import os
+from datetime import datetime, timezone
+
+import pytest
+import pytest_asyncio
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from app.api import db, service
+from app.api.db import Base
+from app.api.models import Run, RunStatus
+from app.api.schemas import AgentConfigIn, SwarmDefinitionCreate
+
+DATABASE_URL = os.environ.get(
+    "SWARMFORGE_TEST_DATABASE_URL",
+    "postgresql+asyncpg://swarmforge:swarmforge@localhost:5433/swarmforge",
+)
+
+
+async def _postgres_reachable() -> bool:
+    try:
+        engine = create_async_engine(DATABASE_URL)
+        async with engine.connect() as conn:
+            await conn.execute(text("SELECT 1"))
+        await engine.dispose()
+        return True
+    except Exception:
+        return False
+
+
+@pytest_asyncio.fixture
+async def postgres_session_factory():
+    if not await _postgres_reachable():
+        pytest.skip(f"no Postgres reachable at {DATABASE_URL}; see docker-compose.api.yml")
+
+    engine = create_async_engine(DATABASE_URL)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.drop_all)
+        await conn.run_sync(Base.metadata.create_all)
+
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    db._session_factory = factory
+    db._engine = engine
+    try:
+        yield factory
+    finally:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.drop_all)
+        await engine.dispose()
+        db._session_factory = None
+        db._engine = None
+
+
+async def test_create_and_fetch_swarm_against_real_postgres(postgres_session_factory):
+    async with postgres_session_factory() as session:
+        swarm = await service.create_swarm(
+            session,
+            SwarmDefinitionCreate(
+                name="pg-swarm",
+                agents=[AgentConfigIn(name="planner", model="m", system_prompt="s")],
+            ),
+        )
+        assert swarm.id
+
+    async with postgres_session_factory() as session:
+        fetched = await service.get_swarm(session, swarm.id)
+        assert fetched.name == "pg-swarm"
+        assert fetched.agents == [
+            {
+                "name": "planner",
+                "model": "m",
+                "system_prompt": "s",
+                "tool_names": [],
+                "max_tool_rounds": 5,
+                "router_name": None,
+            }
+        ]
+
+
+async def test_run_status_enum_round_trips_through_real_postgres(postgres_session_factory):
+    async with postgres_session_factory() as session:
+        swarm = await service.create_swarm(
+            session,
+            SwarmDefinitionCreate(
+                name="pg-run-swarm",
+                agents=[AgentConfigIn(name="planner", model="m", system_prompt="s")],
+            ),
+        )
+
+    async with postgres_session_factory() as session:
+        run = Run(
+            swarm_id=swarm.id,
+            task="t",
+            status=RunStatus.succeeded,
+            result="ok",
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
+        )
+        session.add(run)
+        await session.commit()
+        await session.refresh(run)
+        run_id = run.id
+
+    async with postgres_session_factory() as session:
+        fetched = await session.get(Run, run_id)
+        assert fetched is not None
+        assert fetched.status == RunStatus.succeeded
+        assert fetched.result == "ok"

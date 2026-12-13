@@ -109,5 +109,41 @@ result = await submit_swarm_run(
 )
 ```
 
+## API / SaaS layer (`app/api`)
+
+Phase 2: a FastAPI HTTP API wrapping the orchestration core, so a swarm
+can be defined and run over HTTP instead of only from Python. Temporal
+(already the durable-execution engine from Phase 1c) also serves as the
+job queue here — `POST /v1/swarms/{id}/runs` starts a `SwarmWorkflow` run
+and returns immediately with the Temporal workflow id, instead of
+standing up a second queue (Redis/Celery) for the same job. A swarm
+definition and its runs are persisted in Postgres (`app/api/models.py`);
+a run's credential (`api_key`/`api_base`/etc.) is accepted on the request
+that starts it and handed straight to `SwarmWorkflowInput` — never
+written to the database, matching the no-stored-credentials rule the
+provider layer already follows.
+
+Endpoints:
+- `POST /v1/swarms` — define a reusable swarm (agents, `max_steps`)
+- `GET /v1/swarms`, `GET /v1/swarms/{id}` — list / fetch a definition
+- `POST /v1/swarms/{id}/runs` — start a run; body is `{"task": "...",
+  "credential": {"kind": "api_key" | "subscription" | "local", ...}}`
+  (same three kinds `RunAgentStepInput.to_credential` understands)
+- `GET /v1/swarms/{id}/runs` — list a swarm's runs
+- `GET /v1/runs/{id}` — fetch one run; if it's still `pending`/`running`,
+  this is also what syncs its status/result from Temporal (write-through
+  on read, not a background poller — the natural next step if callers
+  need push updates instead of polling this)
+
+Auth/multi-tenancy is Phase 3; this layer has none yet.
+
+For local development:
+```bash
+docker compose -f docker-compose.api.yml up -d   # Postgres for swarm/run metadata, on :5433
+alembic upgrade head                             # create swarm_definitions/runs tables
+docker compose -f docker-compose.temporal.yml up -d && python -m app.durable.worker  # Phase 1c, see above
+uvicorn app.api.main:app --reload
+```
+
 ## Mission Objective
 The goal of this project is to automate the creation of a standard Python project structure, verify GitHub connectivity, and ensure baseline code quality through automated checks — and to grow into a platform for building and coordinating multi-agent swarms. See [ROADMAP.md](ROADMAP.md) for the phased plan.
