@@ -3,7 +3,13 @@ from unittest.mock import MagicMock, patch
 import pytest
 from temporalio.testing import ActivityEnvironment
 
-from app.durable.activities import RunAgentStepInput, run_agent_step
+from app.agents import register_router
+from app.durable.activities import (
+    ResolveRouteInput,
+    RunAgentStepInput,
+    resolve_route,
+    run_agent_step,
+)
 from app.providers import ApiKeyCredential, LLMResponse, SubscriptionCredential, ToolCall
 from app.tools import ToolSpec, register_tool
 
@@ -135,4 +141,39 @@ async def test_run_agent_step_unregistered_tool_name_raises(mock_get_provider):
                 api_key="k",
                 tool_names=["no-such-tool"],
             ),
+        )
+
+
+async def test_resolve_route_calls_registered_router_with_swarm_state_shape():
+    seen_state = {}
+
+    def router(state):
+        seen_state.update(state)
+        return "next-agent" if state["step_count"] < 2 else None
+
+    register_router("durable_test_router", router)
+
+    env = ActivityEnvironment()
+    result = await env.run(
+        resolve_route,
+        ResolveRouteInput(
+            router_name="durable_test_router",
+            task="ship it",
+            steps=[{"agent": "a", "output": "out"}],
+            step_count=1,
+        ),
+    )
+
+    assert result == "next-agent"
+    assert seen_state["task"] == "ship it"
+    assert seen_state["steps"] == [{"agent": "a", "output": "out"}]
+    assert seen_state["step_count"] == 1
+
+
+async def test_resolve_route_unregistered_router_name_raises():
+    env = ActivityEnvironment()
+    with pytest.raises(KeyError):
+        await env.run(
+            resolve_route,
+            ResolveRouteInput(router_name="no-such-router", task="t", steps=[], step_count=1),
         )

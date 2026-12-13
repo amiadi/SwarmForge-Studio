@@ -61,18 +61,24 @@ completed steps. An agent with `tools` (`app/tools/`) runs a bounded
 tool-calling loop (`app/agents/turn.py`) — only over BYOK today, since the
 OpenAI BYOS provider doesn't parse tool calls yet.
 
-`app/durable` is the same pipeline shape, but each agent's turn (model
-calls and any tool calls, via the same `run_agent_turn` loop) runs as a
-retried Temporal activity, and the run survives a worker crash/restart —
-self-hosted Temporal only (no Temporal Cloud). Agents are described as
-`SwarmAgentConfig` (`tool_names`, not `ToolSpec`s — a tool's handler is a
-Python callable and can't cross Temporal's serialization boundary, and for
-the same reason there's no `router` equivalent here, so this side stays a
-linear sequence); call `app.tools.register_tool(...)` for each tool before
+`app/durable` is the same pipeline shape, including dynamic routing: each
+agent's turn (model calls and any tool calls, via the same `run_agent_turn`
+loop) runs as a retried Temporal activity, and the run survives a worker
+crash/restart — self-hosted Temporal only (no Temporal Cloud). Agents are
+described as `SwarmAgentConfig` (`tool_names`, not `ToolSpec`s — a tool's
+handler is a Python callable and can't cross Temporal's serialization
+boundary); call `app.tools.register_tool(...)` for each tool before
 starting the worker so the activity can resolve a name back to its
-handler. `app/durable/client.py`'s `submit_swarm_run(...)` starts a
-`SwarmWorkflow` run and awaits its result — the client half of the worker
-below. For local development:
+handler. `SwarmAgentConfig.router_name` is the Temporal counterpart to the
+LangGraph side's `AgentSpec.router`: it names a routing callable registered
+with `app.agents.register_router(...)`, resolved by a `resolve_route`
+activity that builds the same state-dict shape as the LangGraph graph's
+`SwarmState` — **write one router function and register it once; it works
+unchanged on both executors**. `SwarmWorkflowInput.max_steps` (default 50)
+bounds total turns the same way `build_swarm_graph`'s `max_steps` does.
+`app/durable/client.py`'s `submit_swarm_run(...)` starts a `SwarmWorkflow`
+run and awaits its result — the client half of the worker below. For local
+development:
 ```bash
 docker compose -f docker-compose.temporal.yml up   # Temporal server + UI on :8080
 python -m app.durable.worker                       # worker, reads TEMPORAL_ADDRESS (default localhost:7233)

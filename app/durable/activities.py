@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 
 from temporalio import activity
 
+from app.agents.router_registry import get_router
 from app.agents.spec import AgentSpec
 from app.agents.turn import run_agent_turn
 from app.providers import (
@@ -75,3 +76,35 @@ async def run_agent_step(input: RunAgentStepInput) -> str:
         max_tool_rounds=input.max_tool_rounds,
     )
     return run_agent_turn(provider, credential, agent, input.context)
+
+
+@dataclass
+class ResolveRouteInput:
+    """Input for `resolve_route`.
+
+    `steps` is a list of plain `{"agent", "output"}` dicts (not
+    `app.durable.workflows.StepResult` dataclasses) so the state dict built
+    here matches `app.agents.state.SwarmState`'s shape exactly — the same
+    router callable can be registered once and used by both the LangGraph
+    graph (called directly, in-process) and this activity (resolved by name
+    from the worker-local registry, same reasoning as `get_tool`).
+    """
+
+    router_name: str
+    task: str
+    steps: list[dict[str, str]]
+    step_count: int
+
+
+@activity.defn
+async def resolve_route(input: ResolveRouteInput) -> str | None:
+    router = get_router(input.router_name)
+    state = {
+        "task": input.task,
+        "steps": input.steps,
+        "result": "",
+        "error": None,
+        "step_count": input.step_count,
+        "next_node": "",
+    }
+    return router(state)

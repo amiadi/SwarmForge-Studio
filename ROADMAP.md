@@ -62,9 +62,21 @@ SaaS platform for building and coordinating multi-agent swarms.
   always handing off positionally; `build_swarm_graph`'s new `max_steps`
   (default 50) bounds total agent turns so a routing bug or an
   intentionally cyclic graph can't run forever — hitting it is reported as
-  an `error`, same as an agent failure. LangGraph-only: like `tools[*]`'s
-  handler, `router` is a Python callable and has no Temporal equivalent
-  (`SwarmAgentConfig` stays linear-sequence-only for now).
+  an `error`, same as an agent failure.
+  - Now also on the Temporal side: `SwarmAgentConfig.router_name` names a
+    routing callable registered with `app.agents.register_router` (the
+    same registry pattern as `tool_names`/`register_tool`, for the same
+    reason — a Python callable can't cross the workflow/activity
+    serialization boundary). A new activity, `resolve_route`
+    (`app/durable/activities.py`), resolves the name and calls it with a
+    state dict built to match `app.agents.state.SwarmState`'s shape
+    exactly, so **one router function, registered once, works unchanged on
+    both executors** — write it against `SwarmState` for the LangGraph
+    graph, register it by name for the Temporal workflow.
+    `SwarmWorkflowInput.max_steps` (default 50) bounds Temporal runs the
+    same way. `SwarmWorkflow.run` was rewritten from a `for` loop over
+    `input.agents` to a `while current_name is not None` loop driven by
+    routing decisions, matching the LangGraph graph's control flow.
 
 ## Phase 2 — API / SaaS layer
 - HTTP API (FastAPI) wrapping the orchestration core
