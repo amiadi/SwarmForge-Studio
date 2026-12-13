@@ -9,9 +9,10 @@ import json
 import logging
 import secrets
 from datetime import datetime, timedelta, timezone
+from typing import Any
 from urllib.parse import urlsplit
 
-from sqlalchemy import delete, select
+from sqlalchemy import Select, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.secrets import decrypt_secret, encrypt_secret
@@ -369,16 +370,32 @@ async def record_updates(
     return added
 
 
-async def list_updates(
-    session: AsyncSession, user_id: str, provider: str | None = None, limit: int = 50
-) -> list[IntegrationUpdate]:
+def _updates_query(user_id: str, provider: str | None) -> Select[Any]:
     query = select(IntegrationUpdate).where(IntegrationUpdate.user_id == user_id)
     if provider:
         query = query.where(IntegrationUpdate.provider == provider)
+    return query
+
+
+async def list_updates(
+    session: AsyncSession,
+    user_id: str,
+    provider: str | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> list[IntegrationUpdate]:
     result = await session.scalars(
-        query.order_by(IntegrationUpdate.received_at.desc()).limit(limit)
+        _updates_query(user_id, provider)
+        .order_by(IntegrationUpdate.received_at.desc(), IntegrationUpdate.id)
+        .limit(limit)
+        .offset(offset)
     )
     return list(result.all())
+
+
+async def count_updates(session: AsyncSession, user_id: str, provider: str | None = None) -> int:
+    subquery = _updates_query(user_id, provider).subquery()
+    return int(await session.scalar(select(func.count()).select_from(subquery)) or 0)
 
 
 async def sync_connection(session: AsyncSession, user_id: str, connection_id: str) -> int:

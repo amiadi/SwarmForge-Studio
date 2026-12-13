@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth import AuthContext, get_current_user
 from app.api.db import get_session
+from app.api.ratelimit import limit_api_requests, limit_webhook_requests
 from app.connectors import verify_slack_signature
 from app.integrations import service
 from app.integrations.base import OAuthExchangeError, ProviderNotConfiguredError
@@ -41,7 +42,14 @@ from app.integrations.schemas import (
     UserConnectionRead,
 )
 
-router = APIRouter(tags=["integrations"])
+# Signed-in routes count against the caller's rate limit like every other
+# /v1 route (an org-less user counts against their personal scope); the
+# two routes the services call count against the webhook limit instead.
+router = APIRouter(tags=["integrations"], dependencies=[Depends(limit_api_requests)])
+public_router = APIRouter(tags=["integrations"], dependencies=[Depends(limit_webhook_requests)])
+
+# Same paging convention as the other list endpoints (app/api/routers/swarms.py).
+TOTAL_COUNT_HEADER = "X-Total-Count"
 
 
 def _provider_or_404(name: str) -> None:
@@ -99,7 +107,7 @@ def _finish(redirect_after: str | None, payload: dict, status_code: int) -> Resp
     return JSONResponse(payload, status_code=status_code)
 
 
-@router.get("/v1/integrations/{provider}/callback")
+@public_router.get("/v1/integrations/{provider}/callback")
 async def oauth_callback(
     provider: str,
     state: str = Query(...),
@@ -181,16 +189,21 @@ async def sync(
 
 @router.get("/v1/me/updates", response_model=list[IntegrationUpdateRead])
 async def list_my_updates(
+    response: Response,
     provider: str | None = None,
     limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
     session: AsyncSession = Depends(get_session),
     user: AuthContext = Depends(get_current_user),
 ) -> list[IntegrationUpdateRead]:
-    updates = await service.list_updates(session, user.user_id, provider, limit)
+    updates = await service.list_updates(session, user.user_id, provider, limit, offset)
+    response.headers[TOTAL_COUNT_HEADER] = str(
+        await service.count_updates(session, user.user_id, provider)
+    )
     return [IntegrationUpdateRead.model_validate(u) for u in updates]
 
 
-@router.post("/v1/integrations/slack/events")
+@public_router.post("/v1/integrations/slack/events")
 async def slack_events(request: Request, session: AsyncSession = Depends(get_session)) -> Response:
     signing_secret = get_integration_settings().slack_signing_secret
     if not signing_secret:

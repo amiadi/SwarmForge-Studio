@@ -390,8 +390,15 @@ Other routes:
 | `GET /v1/me/integrations` | The caller's connections (never any token) |
 | `DELETE /v1/me/integrations/{id}` | Disconnect: revokes the token at the service where it can (best-effort) and deletes it |
 | `POST /v1/me/integrations/{id}/sync` | Pull recent activity, for services that can't push (Confluence) |
-| `GET /v1/me/updates?provider=&limit=` | The caller's updates inbox, newest first |
+| `GET /v1/me/updates?provider=&limit=&offset=` | The caller's updates inbox, newest first; total in `X-Total-Count` like the other list endpoints |
 | `POST /v1/integrations/slack/events` | Slack's Events API endpoint (signed by the Slack app's signing secret) |
+
+The signed-in routes count against the caller's API rate limit like
+every other `/v1` route (a user with no org counts against their
+personal scope); the callback and the Slack events route count against
+the webhook limit, per path. Note that every Slack event shares one
+path, so on a busy Slack workspace `SWARMFORGE_WEBHOOK_RATE_LIMIT_PER_MINUTE`
+may need raising — Slack retries an event that gets a 429.
 
 Reconnecting a service replaces its stored tokens; there's one
 connection per user per service for now. Tokens that expire (Atlassian's

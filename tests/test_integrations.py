@@ -23,7 +23,7 @@ from temporalio.exceptions import ApplicationError
 from app.api import db
 from app.integrations import http as integrations_http
 from app.integrations import service
-from app.integrations.base import ConnectedAccount, OAuthTokens
+from app.integrations.base import ConnectedAccount, IncomingUpdate, OAuthTokens
 from app.integrations.models import UserConnection
 from app.integrations.runtime import resolve_agent_tools
 from app.tools import ToolSpec, register_tool
@@ -783,3 +783,53 @@ async def test_someone_else_cannot_link_their_consent_to_your_user(
     assert resp.status_code == 404
     for who in (attacker, victim):
         assert (await api_client.get("/v1/me/integrations", headers=who)).json() == []
+
+
+# --- rate limits and paging, same as the other /v1 routes ---------------------------
+
+
+@pytest.fixture
+def small_limits(monkeypatch):
+    from app.api import ratelimit
+    from app.api.config import Settings
+
+    monkeypatch.setattr(
+        ratelimit,
+        "get_settings",
+        lambda: Settings(api_rate_limit_per_minute=2, webhook_rate_limit_per_minute=2),
+    )
+
+
+async def test_signed_in_integration_routes_are_rate_limited(api_client, small_limits):
+    for _ in range(2):
+        assert (await api_client.get("/v1/me/integrations")).status_code == 200
+    assert (await api_client.get("/v1/integrations/providers")).status_code == 429
+
+
+async def test_service_called_routes_use_the_webhook_limit(api_client, small_limits):
+    for _ in range(2):
+        resp = await api_client.get(
+            "/v1/integrations/slack/callback", params={"code": "c", "state": "nope"}
+        )
+        assert resp.status_code == 400
+    resp = await api_client.get(
+        "/v1/integrations/slack/callback", params={"code": "c", "state": "nope"}
+    )
+    assert resp.status_code == 429
+
+
+async def test_updates_page_with_limit_offset_and_a_total(
+    api_client, fake_services, sqlite_session_factory
+):
+    await _connect_slack(api_client, fake_services)
+    async with sqlite_session_factory() as session:
+        connection = (await service.list_connections(session, "user-test"))[0]
+        await service.record_updates(
+            session,
+            connection,
+            [IncomingUpdate(f"ev{i}", "message", f"update {i}") for i in range(5)],
+        )
+    page = await api_client.get("/v1/me/updates", params={"limit": 2, "offset": 2})
+    assert page.status_code == 200
+    assert page.headers["X-Total-Count"] == "5"
+    assert len(page.json()) == 2

@@ -200,7 +200,8 @@ stays as it is; this is a separate, per-person layer.
     `POST /v1/me/integrations/confirm` saves it, only for the user who
     started it (stops someone linking a colleague's account to their own
     user by sending them the consent link). Single-use, hashed, expiring
-    `state` and confirm token. List, disconnect (with
+    `state` and confirm token. Rate-limited and paged like the other
+    `/v1` routes (the same limiter and `limit`/`offset` paging). List, disconnect (with
     best-effort revoke), and a provider list showing what the server has
     configured and what the user has connected. Needs a signed-in user
     only, no org role; a token with no org gets a personal scope and no
@@ -241,9 +242,8 @@ stays as it is; this is a separate, per-person layer.
     workspaces, several Confluence sites — only the first site is used
     today); org-level policy to allow/deny which services members may
     connect; Slack's token rotation, PKCE where providers support it.
-  - Pagination on `GET /v1/me/integrations` / `GET /v1/me/updates`
-    (bounded by `limit` today) and rate limiting on the Slack events
-    endpoint, in line with the rest of the API.
+  - A rate-limit key for Slack events that's finer than "the whole
+    path" (today every user's Slack events share one webhook bucket).
 
 Each phase after Phase 1 depends on the orchestration-core decision — confirm
 that before large builds start there.

@@ -41,6 +41,7 @@ app.include_router(runs.router)
 app.include_router(connections.router)
 app.include_router(webhooks.router)
 app.include_router(integrations_router.router)
+app.include_router(integrations_router.public_router)
 
 
 @app.get("/healthz")
