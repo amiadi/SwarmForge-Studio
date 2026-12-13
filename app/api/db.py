@@ -48,3 +48,15 @@ async def get_session() -> AsyncIterator[AsyncSession]:
     assert _session_factory is not None
     async with _session_factory() as session:
         yield session
+
+
+def get_session_factory() -> async_sessionmaker[AsyncSession]:
+    """For a handler that needs its own session later — a background
+    task outliving the request, e.g. the Slack webhook's deferred
+    run-and-post (see app/api/routers/webhooks.py) — not one scoped to
+    this request like `get_session`'s.
+    """
+    if _session_factory is None:
+        configure()
+    assert _session_factory is not None
+    return _session_factory

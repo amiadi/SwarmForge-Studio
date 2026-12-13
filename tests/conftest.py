@@ -3,12 +3,13 @@ from unittest.mock import MagicMock
 import jwt
 import pytest
 import pytest_asyncio
+from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives.asymmetric import rsa
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.api import auth, db
-from app.api.config import get_settings
+from app.api import auth, db, secrets
+from app.api.config import Settings, get_settings
 from app.api.db import Base
 from app.api.main import app
 
@@ -16,6 +17,24 @@ _RESOURCE_OWNER_CLAIM = "urn:zitadel:iam:user:resourceowner:id"
 _PROJECT_ROLES_CLAIM = "urn:zitadel:iam:org:project:roles"
 
 DEFAULT_TEST_ORG = "org-test"
+
+
+@pytest.fixture(autouse=True)
+def _configured_secrets_key(monkeypatch):
+    """Every test gets a working SWARMFORGE_SECRETS_KEY by default, so
+    app.api.secrets works out of the box wherever a test touches a
+    connector credential — individual tests override `get_settings`
+    further (e.g. for org/platform-key behavior) without needing to
+    re-supply this. `_fernet()` is an argument-less lru_cache, so it's
+    cleared before and after every test regardless of file, or a stale
+    Fernet instance from one test's key would leak into the next.
+    """
+    monkeypatch.setattr(
+        secrets, "get_settings", lambda: Settings(secrets_key=Fernet.generate_key().decode())
+    )
+    secrets._fernet.cache_clear()
+    yield
+    secrets._fernet.cache_clear()
 
 
 @pytest_asyncio.fixture

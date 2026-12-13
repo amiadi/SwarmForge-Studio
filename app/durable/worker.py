@@ -11,10 +11,13 @@ If any swarm run uses tools, call `app.tools.register_tool(...)` for each
 one before `main()` runs — a `SwarmAgentConfig.tool_names` entry the
 registry doesn't have raises when the activity tries to resolve it. Same
 for dynamic routing: call `app.agents.register_router(...)` for each
-`SwarmAgentConfig.router_name` a run might use.
+`SwarmAgentConfig.router_name` a run might use. A pip-installed
+third-party tool package registers itself automatically instead, via a
+`swarmforge.tools` entry point — see app/tools/plugins.py.
 """
 
 import asyncio
+import logging
 import os
 
 from temporalio.client import Client
@@ -22,11 +25,18 @@ from temporalio.worker import Worker
 
 from app.durable.activities import resolve_route, run_agent_step
 from app.durable.workflows import SwarmWorkflow
+from app.tools import load_tool_plugins
+
+logger = logging.getLogger(__name__)
 
 TASK_QUEUE = "swarmforge-swarm"
 
 
 async def main() -> None:
+    plugin_tools = load_tool_plugins()
+    if plugin_tools:
+        logger.info("loaded tool plugins: %s", ", ".join(plugin_tools))
+
     address = os.environ.get("TEMPORAL_ADDRESS", "localhost:7233")
     client = await Client.connect(address)
     worker = Worker(

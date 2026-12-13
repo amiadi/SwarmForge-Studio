@@ -153,6 +153,19 @@ services:
       # from inside this container means itself, not the zitadel service.
       SWARMFORGE_ZITADEL_ISSUER: http://localhost:8081
       SWARMFORGE_ZITADEL_JWKS_URL: http://zitadel:8080/oauth/v2/keys
+      # Phase 4, both optional: SWARMFORGE_SECRETS_KEY encrypts
+      # connector credentials (GitHub/Slack tokens) at rest — generate
+      # with `python -c "from cryptography.fernet import Fernet;
+      # print(Fernet.generate_key().decode())"`; required before
+      # creating or reading a Connection, not before anything else.
+      # SWARMFORGE_UNLIMITED_ORG_ID + SWARMFORGE_PLATFORM_API_KEYS give
+      # one specific org the platform's own keys for the free-tier LLM
+      # connectors (Qwen/GLM/OpenRouter) instead of needing its own —
+      # see README.md's "LLM providers" and "Integrations" sections, and
+      # deploy/seed_admin_org.py for provisioning that org.
+      # SWARMFORGE_SECRETS_KEY: ""
+      # SWARMFORGE_UNLIMITED_ORG_ID: ""
+      # SWARMFORGE_PLATFORM_API_KEYS: '{"qwencloud": "", "zai": "", "openrouter": ""}'
     ports:
       - "8000:8000"
 

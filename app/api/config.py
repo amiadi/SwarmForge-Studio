@@ -36,6 +36,26 @@ class Settings(BaseSettings):
     zitadel_jwks_url: str | None = None
     zitadel_audience: str | None = None
 
+    # Phase 4: connector credentials (a GitHub token, a Slack bot token,
+    # ...) are different from an LLM run credential — nothing calls them
+    # per-request on a caller's behalf; the platform holds them to act as
+    # that org's integration in the background (reacting to a webhook,
+    # posting to Slack later). They're genuinely stored, encrypted at
+    # rest with this key, unlike LLM credentials (see this file's
+    # docstring) which are never stored at all. Generate with
+    # `Fernet.generate_key()`; losing it makes every stored connector
+    # credential unrecoverable, so back it up like any other secret.
+    secrets_key: str | None = None
+
+    # The one org — created once via deploy/seed_admin_org.py for the
+    # person named in SWARMFORGE_UNLIMITED_ORG_USER_EMAIL below — that
+    # gets the platform's own keys for the free-tier connectors
+    # (Qwen/GLM/OpenRouter) instead of needing to bring its own. Every
+    # other org must BYOK for those providers the same as any other
+    # vendor (see app/providers). Unset means no org gets platform keys.
+    unlimited_org_id: str | None = None
+    platform_api_keys: dict[str, str] = {}
+
     def jwks_url(self) -> str:
         return self.zitadel_jwks_url or f"{self.zitadel_issuer}/oauth/v2/keys"
 
@@ -47,6 +67,16 @@ class Settings(BaseSettings):
         if self.zitadel_jwks_url is None:
             return None
         return urlsplit(self.zitadel_issuer).netloc
+
+    def platform_api_key_for(self, org_id: str, provider: str) -> str | None:
+        """Returns the platform's own key for `provider` (e.g.
+        "qwencloud", "zai", "openrouter") if `org_id` is the designated
+        unlimited org and a key for that provider is configured — else
+        None, meaning the caller must bring their own.
+        """
+        if not self.unlimited_org_id or org_id != self.unlimited_org_id:
+            return None
+        return self.platform_api_keys.get(provider)
 
 
 def get_settings() -> Settings:
