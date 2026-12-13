@@ -10,7 +10,7 @@ an environment with no Docker — CI provides one as a service container
 """
 
 import os
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 
 import pytest
 import pytest_asyncio
@@ -104,8 +104,8 @@ async def test_run_status_enum_round_trips_through_real_postgres(postgres_sessio
             task="t",
             status=RunStatus.succeeded,
             result="ok",
-            created_at=datetime.now(UTC),
-            updated_at=datetime.now(UTC),
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
         )
         session.add(run)
         await session.commit()

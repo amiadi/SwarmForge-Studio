@@ -12,7 +12,7 @@ SSE) instead of polling `GET /v1/runs/{id}`.
 """
 
 import uuid
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -36,7 +36,7 @@ class NotFoundError(Exception):
 
 
 async def create_swarm(session: AsyncSession, data: SwarmDefinitionCreate) -> SwarmDefinition:
-    now = datetime.now(UTC)
+    now = datetime.now(timezone.utc)
     swarm = SwarmDefinition(
         name=data.name,
         description=data.description,
@@ -85,7 +85,7 @@ def _workflow_input(
 async def start_run(
     session: AsyncSession, swarm: SwarmDefinition, task: str, credential: CredentialIn
 ) -> Run:
-    now = datetime.now(UTC)
+    now = datetime.now(timezone.utc)
     run = Run(
         swarm_id=swarm.id, task=task, status=RunStatus.pending, created_at=now, updated_at=now
     )
@@ -104,7 +104,7 @@ async def start_run(
 
     run.temporal_workflow_id = workflow_id
     run.status = RunStatus.running
-    run.updated_at = datetime.now(UTC)
+    run.updated_at = datetime.now(timezone.utc)
     await session.commit()
     await session.refresh(run)
     return run
@@ -142,7 +142,7 @@ async def _sync_run_from_temporal(session: AsyncSession, run: Run) -> None:
         run.result = workflow_result.result
         run.error = workflow_result.error
         run.status = RunStatus.failed if workflow_result.error else RunStatus.succeeded
-        run.updated_at = datetime.now(UTC)
+        run.updated_at = datetime.now(timezone.utc)
         await session.commit()
         await session.refresh(run)
     elif description.status in (
@@ -153,6 +153,6 @@ async def _sync_run_from_temporal(session: AsyncSession, run: Run) -> None:
     ):
         run.status = RunStatus.failed
         run.error = f"workflow ended with status {description.status.name}"
-        run.updated_at = datetime.now(UTC)
+        run.updated_at = datetime.now(timezone.utc)
         await session.commit()
         await session.refresh(run)
