@@ -26,8 +26,36 @@ from app.api.models import ConnectionKind
 from app.api.ratelimit import limit_webhook_requests
 from app.api.schemas import CredentialIn
 from app.connectors import SlackConnector, verify_github_signature, verify_slack_signature
+from app.security.audit import ACTOR_WEBHOOK, OUTCOME_DENIED, record_event, request_origin
 
 logger = logging.getLogger(__name__)
+
+
+async def _audit_webhook(
+    request: Request,
+    connection: service.Connection,
+    action: str,
+    outcome: str = "success",
+    resource_type: str | None = "connection",
+    resource_id: str | None = None,
+    details: dict | None = None,
+) -> None:
+    """Webhook callers aren't users: the actor is the connection whose
+    credential (trigger token or signing secret) the request used.
+    """
+    ip, user_agent = request_origin(request)
+    await record_event(
+        org_id=connection.org_id,
+        action=action,
+        outcome=outcome,
+        actor_type=ACTOR_WEBHOOK,
+        actor_id=f"connection:{connection.id}",
+        resource_type=resource_type,
+        resource_id=resource_id or connection.id,
+        ip_address=ip,
+        user_agent=user_agent,
+        details={"kind": connection.kind.value, **(details or {})},
+    )
 
 router = APIRouter(
     prefix="/v1/webhooks", tags=["webhooks"], dependencies=[Depends(limit_webhook_requests)]
@@ -51,7 +79,13 @@ async def trigger_webhook(
     try:
         run = await service.trigger_run_from_webhook(session, connection, task, credential)
     except ValueError as exc:
+        await _audit_webhook(
+            request, connection, "webhook.run_start", "failure", details={"reason": str(exc)}
+        )
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await _audit_webhook(
+        request, connection, "webhook.run_start", resource_type="run", resource_id=run.id
+    )
     return {"run_id": run.id, "status": run.status.value}
 
 
@@ -72,6 +106,7 @@ async def github_webhook(
     if not webhook_secret or not verify_github_signature(
         body, request.headers.get("X-Hub-Signature-256"), webhook_secret
     ):
+        await _audit_webhook(request, connection, "webhook.signature_invalid", OUTCOME_DENIED)
         raise HTTPException(status_code=401, detail="invalid signature")
 
     event = request.headers.get("X-GitHub-Event", "")
@@ -84,7 +119,13 @@ async def github_webhook(
             run = await service.trigger_run_from_webhook(session, connection, task, None)
         except ValueError as exc:
             logger.warning("github webhook %s: %s", connection_id, exc)
+            await _audit_webhook(
+                request, connection, "webhook.run_start", "failure", details={"reason": str(exc)}
+            )
             return {"status": "ignored", "reason": str(exc)}
+        await _audit_webhook(
+            request, connection, "webhook.run_start", resource_type="run", resource_id=run.id
+        )
         return {"status": "triggered", "run_id": run.id}
 
     return {"status": "ignored", "event": event}
@@ -110,6 +151,7 @@ async def slack_webhook(
         request.headers.get("X-Slack-Signature"),
         signing_secret,
     ):
+        await _audit_webhook(request, connection, "webhook.signature_invalid", OUTCOME_DENIED)
         raise HTTPException(status_code=401, detail="invalid signature")
 
     form = await request.form()

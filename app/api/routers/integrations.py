@@ -41,6 +41,7 @@ from app.integrations.schemas import (
     SyncResult,
     UserConnectionRead,
 )
+from app.security.audit import audit_user_action
 
 # Signed-in routes count against the caller's rate limit like every other
 # /v1 route (an org-less user counts against their personal scope); the
@@ -82,6 +83,7 @@ async def list_providers(
 @router.post("/v1/me/integrations/{provider}/connect", response_model=ConnectStarted)
 async def start_connect(
     provider: str,
+    request: Request,
     data: ConnectStart | None = None,
     session: AsyncSession = Depends(get_session),
     user: AuthContext = Depends(get_current_user),
@@ -96,6 +98,13 @@ async def start_connect(
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except service.RedirectNotAllowedError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await audit_user_action(
+        request,
+        user,
+        "integration.connect_start",
+        resource_type="integration",
+        resource_id=provider,
+    )
     return ConnectStarted(provider=provider, authorize_url=authorize_url, expires_at=expires_at)
 
 
@@ -139,6 +148,7 @@ async def oauth_callback(
 @router.post("/v1/me/integrations/confirm", response_model=UserConnectionRead)
 async def confirm_connect(
     data: ConnectConfirm,
+    request: Request,
     session: AsyncSession = Depends(get_session),
     user: AuthContext = Depends(get_current_user),
 ) -> UserConnectionRead:
@@ -146,6 +156,14 @@ async def confirm_connect(
         connection = await service.confirm_connect(session, user.user_id, data.confirm_token)
     except service.ConnectionNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    await audit_user_action(
+        request,
+        user,
+        "integration.connect",
+        resource_type="integration",
+        resource_id=connection.id,
+        details={"provider": connection.provider, "scopes": list(connection.scopes or [])},
+    )
     return UserConnectionRead.model_validate(connection)
 
 
@@ -161,6 +179,7 @@ async def list_my_connections(
 @router.delete("/v1/me/integrations/{connection_id}", status_code=204)
 async def disconnect(
     connection_id: str,
+    request: Request,
     session: AsyncSession = Depends(get_session),
     user: AuthContext = Depends(get_current_user),
 ) -> None:
@@ -168,6 +187,13 @@ async def disconnect(
         await service.delete_connection(session, user.user_id, connection_id)
     except service.ConnectionNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    await audit_user_action(
+        request,
+        user,
+        "integration.disconnect",
+        resource_type="integration",
+        resource_id=connection_id,
+    )
 
 
 @router.post("/v1/me/integrations/{connection_id}/sync", response_model=SyncResult)

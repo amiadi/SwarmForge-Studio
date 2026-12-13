@@ -148,3 +148,67 @@ class RunRead(BaseModel):
     updated_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+# --- Phase 5: security -------------------------------------------------------
+
+
+class ToolPolicyIn(BaseModel):
+    """An org's tool policy — see app/security/tool_policy.py for what
+    each rule means. Patterns are shell-style (`slack_*`).
+    """
+
+    allowed_tools: list[str] | None = Field(default=None, max_length=500)
+    denied_tools: list[str] = Field(default_factory=list, max_length=500)
+    denied_permissions: list[str] = Field(default_factory=list)
+    max_timeout_seconds: float | None = Field(default=None, gt=0, le=3600)
+    max_output_chars: int | None = Field(default=None, ge=100, le=1_000_000)
+
+    @model_validator(mode="after")
+    def _check_values(self) -> "ToolPolicyIn":
+        from app.security.tool_policy import KNOWN_PERMISSIONS
+
+        for pattern in [*(self.allowed_tools or []), *self.denied_tools]:
+            if not pattern.strip() or len(pattern) > 200:
+                raise ValueError("tool patterns must be non-empty and at most 200 characters")
+        unknown = sorted(set(self.denied_permissions) - KNOWN_PERMISSIONS)
+        if unknown:
+            raise ValueError(
+                f"unknown permissions {unknown}; known: {sorted(KNOWN_PERMISSIONS)}"
+            )
+        return self
+
+
+class ToolPolicyRead(ToolPolicyIn):
+    org_id: str
+    updated_at: datetime | None = None
+    updated_by: str | None = None
+
+
+class AuditEventRead(BaseModel):
+    id: str
+    org_id: str
+    seq: int
+    created_at: datetime
+    actor_type: str
+    actor_id: str | None
+    action: str
+    outcome: str
+    resource_type: str | None
+    resource_id: str | None
+    ip_address: str | None
+    user_agent: str | None
+    details: dict
+    prev_hash: str
+    hash: str
+
+    model_config = {"from_attributes": True}
+
+
+class AuditChainRead(BaseModel):
+    ok: bool
+    events_checked: int
+    head_seq: int
+    head_hash: str
+    first_invalid_seq: int | None = None
+    reason: str | None = None

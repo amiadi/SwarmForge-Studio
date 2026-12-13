@@ -88,6 +88,9 @@ class SwarmWorkflowInput:
     # Phase 8: who started the run (a Zitadel user id, not a secret) —
     # see RunAgentStepInput.owner_user_id.
     owner_user_id: str | None = None
+    # Phase 5: snapshot of the org's tool policy when the run started —
+    # see RunAgentStepInput.tool_policy.
+    tool_policy: dict | None = None
 
 
 @dataclass
@@ -159,6 +162,7 @@ class SwarmWorkflow:
                 tool_names=agent.tool_names,
                 max_tool_rounds=agent.max_tool_rounds,
                 owner_user_id=input.owner_user_id,
+                tool_policy=input.tool_policy,
             )
             try:
                 output = await workflow.execute_activity(

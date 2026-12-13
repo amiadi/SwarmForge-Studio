@@ -16,12 +16,12 @@ Two Zitadel-specific claims carry what `app/api` needs:
   up as Zitadel Project roles and granted to users per organization.
 """
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from functools import lru_cache
 
 import jwt
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.api.config import get_settings
@@ -106,14 +106,26 @@ async def get_current_user(
         raise HTTPException(status_code=401, detail=f"invalid token: {exc}") from exc
 
 
-def require_role(minimum: str) -> Callable[[AuthContext], AuthContext]:
+def require_role(minimum: str) -> Callable[..., Awaitable[AuthContext]]:
     """A FastAPI dependency factory: `Depends(require_role("editor"))`
     resolves to the caller's `AuthContext` if they hold `minimum` role or
-    higher (admin > editor > viewer) for their org, else 403s.
+    higher (admin > editor > viewer) for their org, else 403s. A refusal
+    is written to the audit log (Phase 5) as `authz.denied`.
     """
 
-    def _check(user: AuthContext = Depends(get_current_user)) -> AuthContext:
+    async def _check(
+        request: Request, user: AuthContext = Depends(get_current_user)
+    ) -> AuthContext:
         if not user.has_role_at_least(minimum):
+            from app.security.audit import OUTCOME_DENIED, audit_user_action
+
+            await audit_user_action(
+                request,
+                user,
+                "authz.denied",
+                outcome=OUTCOME_DENIED,
+                details={"method": request.method, "path": request.url.path, "required": minimum},
+            )
             raise HTTPException(
                 status_code=403, detail=f"requires at least {minimum!r} role, has {user.roles!r}"
             )

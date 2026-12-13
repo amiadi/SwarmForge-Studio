@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api import service
@@ -6,7 +6,8 @@ from app.api.auth import AuthContext, require_role
 from app.api.db import get_session
 from app.api.ratelimit import limit_api_requests
 from app.api.schemas import RunCreate, RunRead, SwarmDefinitionCreate, SwarmDefinitionRead
-from app.api.service import NotEntitledError, NotFoundError
+from app.api.service import NotEntitledError, NotFoundError, ToolPolicyRefused
+from app.security.audit import OUTCOME_DENIED, audit_user_action
 
 router = APIRouter(
     prefix="/v1/swarms", tags=["swarms"], dependencies=[Depends(limit_api_requests)]
@@ -23,10 +24,31 @@ MAX_PAGE_SIZE = 500
 @router.post("", response_model=SwarmDefinitionRead, status_code=201)
 async def create_swarm(
     data: SwarmDefinitionCreate,
+    request: Request,
     session: AsyncSession = Depends(get_session),
     user: AuthContext = Depends(require_role("editor")),
 ) -> SwarmDefinitionRead:
-    swarm = await service.create_swarm(session, user.org_id, data)
+    tool_names = sorted({name for agent in data.agents for name in agent.tool_names})
+    try:
+        swarm = await service.create_swarm(session, user.org_id, data)
+    except ToolPolicyRefused as exc:
+        await audit_user_action(
+            request,
+            user,
+            "swarm.create",
+            outcome=OUTCOME_DENIED,
+            resource_type="swarm",
+            details={"name": data.name, "tool_names": tool_names, "refusals": exc.refusals},
+        )
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    await audit_user_action(
+        request,
+        user,
+        "swarm.create",
+        resource_type="swarm",
+        resource_id=swarm.id,
+        details={"name": swarm.name, "tool_names": tool_names},
+    )
     return SwarmDefinitionRead.model_validate(swarm)
 
 
@@ -60,6 +82,7 @@ async def get_swarm(
 async def start_run(
     swarm_id: str,
     data: RunCreate,
+    request: Request,
     session: AsyncSession = Depends(get_session),
     user: AuthContext = Depends(require_role("editor")),
 ) -> RunRead:
@@ -72,7 +95,25 @@ async def start_run(
             session, swarm, data.task, data.credential, owner_user_id=user.user_id
         )
     except NotEntitledError as exc:
+        await audit_user_action(
+            request,
+            user,
+            "run.start",
+            outcome=OUTCOME_DENIED,
+            resource_type="swarm",
+            resource_id=swarm_id,
+            details={"credential_kind": data.credential.kind, "reason": str(exc)},
+        )
         raise HTTPException(status_code=403, detail=str(exc)) from exc
+    # Never the credential itself — only which kind was used.
+    await audit_user_action(
+        request,
+        user,
+        "run.start",
+        resource_type="run",
+        resource_id=run.id,
+        details={"swarm_id": swarm_id, "credential_kind": data.credential.kind},
+    )
     return RunRead.model_validate(run)
 
 
