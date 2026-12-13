@@ -1,309 +1,175 @@
-# SwarmForge-Studio
+# SwarmForge Studio
 
-This is a demonstration project for the SwarmForge Studio environment. It contains a simple Python "Hello World" application designed to validate project structure initialization and GitHub integration.
+**Build teams of AI agents that work together, and run them reliably, on your own infrastructure, with any model you choose.**
 
-## Project Structure
+One AI model answering one prompt is useful. A *team* of specialised agents, where one plans, one researches, one writes and one reviews, handing work to each other until the job is done, is far more capable. SwarmForge Studio is an open-source platform for building and running these multi-agent teams ("swarms") the way real software should run: durably, securely, for many organisations at once, and without locking you into a single AI vendor.
 
-- `app/`: Contains the main application logic.
-- `tests/`: Contains unit tests for the application.
-- `requirements.txt`: Lists Python dependencies.
-- `.gitignore`: Specifies files to be ignored by Git.
+> **Status:** early and moving fast. The backend engine, HTTP API, authentication and first integrations are built and tested. There is no graphical interface yet. This is a great moment to get involved and help shape what comes next.
 
-## Development
+---
 
-Install dev dependencies:
+## Why SwarmForge?
+
+- **Any model, your choice.** Bring your own API key for any provider that [litellm](https://github.com/BerriAI/litellm) supports (Anthropic, OpenAI, OpenRouter, Qwen, GLM and many more), sign in with a ChatGPT subscription, or point it at models you host yourself (vLLM, Ollama, LM Studio, llama.cpp). Each agent in a swarm can use a different model, so a cheaper model can triage while a stronger one does the heavy lifting.
+- **Runs survive crashes.** Swarm runs can execute on [Temporal](https://temporal.io), so if a worker crashes or restarts mid-run, the run picks up where it left off instead of starting over.
+- **Self-hosted by design.** Temporal, Postgres and the identity provider ([Zitadel](https://zitadel.com)) all run on your own machines. One `docker compose up` brings up the whole stack.
+- **Built for teams and organisations.** Every swarm and run belongs to an organisation, organisations can't see each other's data, and users get `admin`, `editor` or `viewer` roles.
+- **Connected to where work happens.** A swarm can start from a GitHub pull request, a Slack slash command or any webhook, and report results back.
+- **Extensible.** Give agents tools they can call, and ship new tools as ordinary pip packages, with no changes to the core.
+
+## What you can do with it today
+
+- **Define a swarm** of any number of agents, each with its own model, instructions and tools.
+- **Run agents in order, or let them decide.** By default each agent sees the task plus everything earlier agents produced and hands off to the next. An agent can also *route*: jump to any other agent or loop back (for example, "send it back to the writer until the reviewer approves"), with a step limit so a loop can never run forever.
+- **Let agents use tools.** An agent can call functions you provide, see the results and keep going, up to a set number of rounds. This works with API-key and self-hosted models; the ChatGPT-subscription path doesn't support tool calls yet.
+- **Run it two ways:** in-process with LangGraph for quick experiments, or durably on Temporal for production. Routing logic you write once works unchanged on both.
+- **Use it over HTTP** through a versioned REST API (`/v1/swarms`, `/v1/runs`, `/v1/connections`, `/v1/webhooks/...`) secured with OIDC tokens.
+- **Trigger and report** from GitHub (on pull request opened/reopened), Slack (slash command in, result posted back), inbound webhooks, and outbound callbacks when a run finishes.
+
+## How it works
+
+```mermaid
+flowchart LR
+    subgraph Triggers
+        U[Your app or script]
+        GH[GitHub pull request]
+        SL[Slack slash command]
+        WH[Inbound webhook]
+    end
+
+    U -->|REST + bearer token| API
+    GH --> API
+    SL --> API
+    WH --> API
+
+    API[SwarmForge API<br/>FastAPI] -->|verify token, org and role| Z[Zitadel<br/>identity]
+    API -->|swarms, runs, connections| PG[(Postgres)]
+    API -->|start run| T[Temporal<br/>durable execution]
+    T --> W[Worker]
+
+    subgraph Swarm["A swarm run"]
+        A1[Agent: planner] --> A2[Agent: researcher] --> A3[Agent: writer]
+        A3 -.->|router can loop back| A2
+    end
+
+    W --> Swarm
+    Swarm -->|any model| M[Cloud APIs, ChatGPT subscription<br/>or self-hosted models]
+    Swarm -->|tool calls| TL[Tools and plugins]
+    W -->|result| CB[Slack reply or<br/>outbound webhook]
+```
+
+In plain words: something asks for a run (your code, a pull request, a Slack command). The API checks who is asking and which organisation they belong to, saves the request, and hands the run to Temporal. A worker then runs the agents one after another (or wherever the routing sends them), each calling its own model and tools. If a worker dies, Temporal resumes the run. When it finishes, the result is stored and, if configured, sent back to Slack or to your callback URL.
+
+A run's model credentials are passed with the request and are never stored. Connector credentials (GitHub and Slack tokens, webhook secrets) are stored encrypted, because the platform needs them later to react on its own.
+
+## Quick start
+
+You need Python 3.10+ and, for the full stack, Docker.
+
+### 1. Get the code and run the tests
+
 ```bash
+git clone https://github.com/amiadi/SwarmForge-Studio.git
+cd SwarmForge-Studio
 pip install -e ".[dev]"
+
+ruff check .   # lint
+mypy app       # type check
+pytest         # tests
 ```
 
-Run the application:
-```bash
-python app/main.py
-```
+### 2. Try a swarm in a few lines of Python
 
-Run lint, type check, and tests:
-```bash
-ruff check .
-mypy app
-pytest
-```
+The in-process LangGraph runner needs nothing but a model credential:
 
-CI runs all of the above on every pull request (see `.github/workflows/ci.yml`).
-
-## LLM providers (`app/providers`)
-
-BYOK (bring your own API key) works for any vendor litellm supports, via an
-`ApiKeyCredential(api_key=...)` and a `vendor/model` string, e.g.:
-- `anthropic/claude-sonnet-5-5`
-- `openai/gpt-5`
-- `openrouter/<any model OpenRouter lists>`
-- `zai/glm-4.6` (Z.AI / Zhipu GLM)
-- `qwencloud/qwen-max` or `dashscope/qwen-max` (Qwen)
-
-BYOS (bring your own subscription) exists only for OpenAI today, via
-`SubscriptionCredential(provider="openai", access_token=...)` — see
-`app/subscriptions/openai_chatgpt.py`. Anthropic's terms forbid third-party
-use of Claude.ai/Claude Code subscription tokens, and Google has no
-equivalent for Gemini Advanced, so BYOK is the only option for those two.
-
-Local models (self-hosted, often no account or API key needed) work the
-same way via `LocalCredential(api_base=...)`, for any server speaking an
-OpenAI-compatible API — Ollama, vLLM, LM Studio, llama.cpp's server, etc.
-`model` still carries a litellm provider prefix matching the server's API
-shape, e.g.:
-- `ollama/llama3.1` against Ollama's native API (`api_base="http://localhost:11434"`)
-- `openai/<model-name>` against an OpenAI-compatible server like vLLM or LM Studio
-
-`api_key` on `LocalCredential` is optional — most local servers don't check
-one — but pass it when yours does, e.g. a vLLM server started with
-`--api-key <key>`: `LocalCredential(api_base="http://localhost:8000/v1", api_key="<key>")`
-sends it as the `Authorization: Bearer <key>` header vLLM checks.
-
-A fourth kind, `kind="platform"` (Phase 4, `app/api/schemas.py`'s
-`CredentialIn`), lets the API layer use its own key for a named
-free-tier provider (`qwencloud`, `zai`, `openrouter`) instead of the
-caller's — but only for the one org named in `SWARMFORGE_UNLIMITED_ORG_ID`
-(see "Auth & multi-tenancy" below); every other org gets a 403 and must
-bring its own key for that provider, same as any other BYOK vendor. This
-is deliberately *not* "free for everyone": these providers' free tiers
-carry rate limits that would be shared across every org on the platform,
-and some providers' terms restrict serving third-party traffic through
-one account's key — worth re-checking before relying on one in
-production. `SWARMFORGE_PLATFORM_API_KEYS` (a JSON object, e.g.
-`{"qwencloud": "sk-..."}`) supplies the actual keys; unset, "platform"
-credentials are accepted syntactically but entitled to nothing.
-
-## Agent orchestration (`app/agents`, `app/durable`)
-
-`app/agents/graph.py` runs a sequence of `AgentSpec`s (name/model/
-system_prompt, optional `tools`) as a LangGraph `StateGraph`, in-process.
-By default each agent sees the task plus every prior agent's output and
-hands off to the next; an agent can also set `router(state) -> name | None`
-to jump to any other agent or loop back instead, turning the pipeline into
-a dynamic/supervisor-style graph. `build_swarm_graph(..., max_steps=50)`
-bounds total agent turns so a routing bug (or an intentionally cyclic
-graph) can't run forever. A failed call, or a router naming an unknown
-agent, stops the run with `error` set rather than crashing and losing
-completed steps. An agent with `tools` (`app/tools/`) runs a bounded
-tool-calling loop (`app/agents/turn.py`) — only over BYOK today, since the
-OpenAI BYOS provider doesn't parse tool calls yet.
-
-`app/durable` is the same pipeline shape, including dynamic routing: each
-agent's turn (model calls and any tool calls, via the same `run_agent_turn`
-loop) runs as a retried Temporal activity, and the run survives a worker
-crash/restart — self-hosted Temporal only (no Temporal Cloud). Agents are
-described as `SwarmAgentConfig` (`tool_names`, not `ToolSpec`s — a tool's
-handler is a Python callable and can't cross Temporal's serialization
-boundary); call `app.tools.register_tool(...)` for each tool before
-starting the worker so the activity can resolve a name back to its
-handler. `SwarmAgentConfig.router_name` is the Temporal counterpart to the
-LangGraph side's `AgentSpec.router`: it names a routing callable registered
-with `app.agents.register_router(...)`, resolved by a `resolve_route`
-activity that builds the same state-dict shape as the LangGraph graph's
-`SwarmState` — **write one router function and register it once; it works
-unchanged on both executors**. `SwarmWorkflowInput.max_steps` (default 50)
-bounds total turns the same way `build_swarm_graph`'s `max_steps` does.
-`app/durable/client.py`'s `submit_swarm_run(...)` starts a `SwarmWorkflow`
-run and awaits its result — the client half of the worker below. For local
-development:
-```bash
-docker compose -f docker-compose.temporal.yml up   # Temporal server + UI on :8080
-python -m app.durable.worker                       # worker, reads TEMPORAL_ADDRESS (default localhost:7233)
-```
 ```python
-from app.durable import SwarmAgentConfig, SwarmWorkflowInput, submit_swarm_run
+from app.agents import AgentSpec, build_swarm_graph
+from app.providers import ApiKeyCredential
 
-result = await submit_swarm_run(
-    SwarmWorkflowInput(
-        task="...",
-        agents=[SwarmAgentConfig(name="planner", model="gpt-5", system_prompt="...")],
-        credential_kind="api_key",
-        api_key="...",
-    )
-)
+agents = [
+    AgentSpec(name="planner", model="openai/gpt-5-mini",
+              system_prompt="Break the task into clear steps."),
+    AgentSpec(name="writer", model="openai/gpt-5",
+              system_prompt="Follow the plan and write the final answer."),
+]
+
+graph = build_swarm_graph(ApiKeyCredential(api_key="sk-..."), agents)
+state = graph.invoke({
+    "task": "Write a one-page onboarding guide for new contributors.",
+    "steps": [], "result": "", "error": None, "step_count": 0, "next_node": "",
+})
+print(state["error"] or state["result"])
 ```
 
-## API / SaaS layer (`app/api`)
+All agents in one graph share a credential, and each `model` is a litellm `vendor/model` string. To use a model you host yourself, swap in `LocalCredential(api_base="http://localhost:8000/v1")` with `model="openai/<model-name>"` for an OpenAI-compatible server such as vLLM, or `ollama/<model>` for Ollama.
 
-Phase 2: a FastAPI HTTP API wrapping the orchestration core, so a swarm
-can be defined and run over HTTP instead of only from Python. Temporal
-(already the durable-execution engine from Phase 1c) also serves as the
-job queue here — `POST /v1/swarms/{id}/runs` starts a `SwarmWorkflow` run
-and returns immediately with the Temporal workflow id, instead of
-standing up a second queue (Redis/Celery) for the same job. A swarm
-definition and its runs are persisted in Postgres (`app/api/models.py`);
-a run's credential (`api_key`/`api_base`/etc.) is accepted on the request
-that starts it and handed straight to `SwarmWorkflowInput` — never
-written to the database, matching the no-stored-credentials rule the
-provider layer already follows.
-
-Endpoints:
-- `POST /v1/swarms` — define a reusable swarm (agents, `max_steps`)
-- `GET /v1/swarms`, `GET /v1/swarms/{id}` — list / fetch a definition
-- `POST /v1/swarms/{id}/runs` — start a run; body is `{"task": "...",
-  "credential": {"kind": "api_key" | "subscription" | "local", ...}}`
-  (same three kinds `RunAgentStepInput.to_credential` understands)
-- `GET /v1/swarms/{id}/runs` — list a swarm's runs
-- `GET /v1/runs/{id}` — fetch one run; if it's still `pending`/`running`,
-  this is also what syncs its status/result from Temporal (write-through
-  on read, not a background poller — the natural next step if callers
-  need push updates instead of polling this)
-
-Every endpoint above requires a bearer token and is scoped to the
-caller's organization — see "Auth & multi-tenancy" below.
-
-For local development, running the whole stack at once (see that
-section for the single-container command) is simplest; to run just this
-layer against infra you already have:
-```bash
-docker compose -f docker-compose.api.yml up -d   # Postgres for swarm/run metadata, on :5433
-alembic upgrade head                             # create swarm_definitions/runs tables
-docker compose -f docker-compose.temporal.yml up -d && python -m app.durable.worker  # Phase 1c, see above
-uvicorn app.api.main:app --reload
-```
-
-## Auth & multi-tenancy (`app/api/auth.py`)
-
-Phase 3: every `/v1/*` endpoint requires a bearer access token, issued by
-a self-hosted [Zitadel](https://zitadel.com) instance — this app never
-handles a password or issues a token itself, only verifies one Zitadel
-already issued (standard OIDC resource-server role). A request's org and
-role come from two claims Zitadel puts on the token:
-- `urn:zitadel:iam:user:resourceowner:id` — the id of the Zitadel
-  **organization** the user belongs to. Every swarm and run is scoped by
-  this (`org_id` on both tables) — an org never sees another org's data;
-  fetching another org's swarm/run by id 404s, the same as a nonexistent
-  one, rather than leaking that it exists elsewhere.
-- `urn:zitadel:iam:org:project:roles` — role grants from this app's own
-  Zitadel **Project**, which defines three roles: `admin` > `editor` >
-  `viewer` (each implies the ones below it). Creating a swarm or starting
-  a run needs `editor`+; reading needs `viewer`+.
-
-**Why Zitadel, and why this topology:** self-hosted, to match the
-self-hosted-Temporal decision already made in Phase 1c rather than
-taking on an external auth vendor. Zitadel's current version splits its
-login UI into its own service (`zitadel-login`), separate from the
-main API/console (`zitadel`) — that's Zitadel's own architecture. Its
-official quickstart puts a Traefik reverse proxy in front of both so
-they share one origin; `docker-compose.yml` here skips Traefik (one
-less moving part to deploy/maintain) by pointing `zitadel`'s
-login-redirect URLs straight at `zitadel-login`'s own published port
-instead. Fine for local dev and small deployments; a production
-rollout behind one public domain would still want a real reverse proxy
-unifying them — see
-[Zitadel's nginx guide](https://zitadel.com/docs/self-hosting/manage/reverseproxy/nginx).
-
-### One-time setup, after first bringing the stack up
-
-1. Open the console at `http://localhost:8081/ui/console` and sign in
-   with the default admin (`zitadel-admin@zitadel.localhost` /
-   `Password1!`, prompted to change it on first login) — this is the
-   login UI at `http://localhost:3001` redirecting back to the console,
-   working the way an end user's login will too.
-2. **Projects → Create New Project** — name it anything (e.g.
-   "SwarmForge Studio API"). Note its Project ID.
-3. Inside the project, **Roles → New**, add three: `admin`, `editor`,
-   `viewer` (key = what the API checks; display name is cosmetic).
-4. **Role Assignments → New** — grant a user one of those roles for
-   their organization. Repeat per user; a user in a different Zitadel
-   organization is automatically isolated from this one's swarms/runs.
-5. Register an application in the project (native or web, with PKCE) for
-   whatever's calling the API, and have it request an access token via
-   Zitadel's standard OIDC Authorization Code flow — the resulting
-   token is what callers send as `Authorization: Bearer <token>`.
-
-### A ready-to-use environment out of the box
-
-`deploy/seed_admin_org.py` automates steps 2–4 above (and creates the
-org and an admin user too), so there's a working org/project/roles/admin
-immediately instead of starting from zero. It needs a Zitadel
-service-account Personal Access Token with the `IAM_OWNER` role first —
-Zitadel has no bootstrap-time way to hand one out itself, so that part
-is a one-time manual step (console → Users → Service Accounts → New →
-its own Personal Access Tokens → New; then Instance Settings → add it as
-an `Iam Owner`) spelled out in full in the script's own docstring. Then:
+### 3. Run the whole platform
 
 ```bash
-ZITADEL_SEED_PAT=<token> python -m deploy.seed_admin_org
+docker compose up -d --build
+docker compose run --rm api alembic upgrade head   # once, after first startup
 ```
 
-By default this creates an org ("SwarmForge Platform"), the
-"SwarmForge Studio API" project with its three roles, and an admin user
-for `amiadi29@gmail.com` (username `AMIADI`) holding the `admin` role —
-with a freshly generated password, printed once (never hardcoded,
-never stored) and required to change on first login. Pass `--org-name`,
-`--user-email`, `--username`, or `--role` to seed something else. Set
-`SWARMFORGE_UNLIMITED_ORG_ID` (see the credentials section above) to the
-org id it prints, to also give that org the platform's own keys for the
-free-tier connectors.
+This starts Postgres, Temporal, Zitadel (with its login UI), the API and a worker:
 
-### Configuration (`app/api/config.py`)
+| Service | Address |
+| --- | --- |
+| API | http://localhost:8000 (health check: `/healthz`) |
+| Temporal UI | http://localhost:8080 |
+| Zitadel console | http://localhost:8081 |
+| Zitadel login UI | http://localhost:3001 |
 
-- `SWARMFORGE_ZITADEL_ISSUER` — Zitadel's externally-visible URL; must
-  match the `iss` claim on its tokens exactly (Zitadel is multi-tenant
-  and resolves which instance a request is for from the request's own
-  `Host` header, not the URL — so this is also the `Host` header every
-  request to Zitadel, including the JWKS fetch below, must carry).
-- `SWARMFORGE_ZITADEL_JWKS_URL` — overrides *where* the JWKS is fetched
-  from, without changing the required `Host` header above. Needed in
-  Docker Compose: "localhost" (the issuer seen by browsers/API callers)
-  means something different from inside the `api` container than it
-  does on the host, so the JWKS has to be fetched from the `zitadel`
-  service's own docker-network address instead
-  (`docker-compose.yml` sets this already).
+`docker-compose.yml` is meant for local development (plain-text default passwords, no TLS). To get a ready-to-use organisation, project, roles and admin user in Zitadel, follow [Auth & multi-tenancy](docs/technical-reference.md#auth--multi-tenancy-appapiauthpy) in the technical reference, which also covers the `deploy/seed_admin_org.py` script that automates most of it.
 
-## Integrations (`app/connectors`, `app/tools/plugins.py`; Phase 4)
+## Project status and roadmap
 
-An org's connection to an external system — a GitHub token, a Slack bot
-token, a webhook — is stored (encrypted at rest, `app/api/secrets.py`)
-as a `Connection` (`app/api/models.py`), scoped by `org_id` the same way
-a swarm or run is. This is a deliberately different rule than an LLM run
-credential (never stored — see "LLM providers" above): a connector
-credential has no per-request caller to supply it fresh, since the
-platform itself uses it later, unattended, to react to a webhook or post
-a message. `SWARMFORGE_SECRETS_KEY` (generate with
-`python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`)
-has to be set before creating or reading one.
+| Phase | What it covers | Status |
+| --- | --- | --- |
+| 0. Foundations | Packaging, lint, type checking, tests, CI on every pull request | ✅ Done |
+| 1. Orchestration core | Model providers, LangGraph swarms, tool calling, Temporal durable runs, dynamic routing | ✅ Done |
+| 2. API layer | FastAPI REST API, Postgres storage, Temporal as the job queue | ✅ Done |
+| 3. Auth & multi-tenancy | Self-hosted Zitadel, organisation isolation, admin/editor/viewer roles, full Docker Compose stack | ✅ Done |
+| 4. Integrations | GitHub, Slack and webhook connectors, encrypted connector secrets, pip-installable tool plugins | ✅ Done |
+| 5. Security & compliance | Secrets management, audit logging, sandboxed execution, SOC 2 groundwork | 🔜 Next |
+| 6. CI/CD & observability | Deployment target, structured logging, tracing, metrics | 🔜 Planned |
+| 7. Productization | Billing and metering, usage dashboards, developer docs portal, onboarding | 🔜 Planned |
 
-`POST/GET/DELETE /v1/connections` manage them (`editor`+ to create,
-`admin`+ to delete). Four kinds:
-- **`github`**: `secret.token` (a PAT or GitHub App installation token)
-  for `app.connectors.github.GitHubConnector`'s API calls (create an
-  issue, comment on a PR, read a file); `secret.webhook_secret` to
-  verify `POST /v1/webhooks/github/{connection_id}`'s
-  `X-Hub-Signature-256` HMAC. `config.swarm_id` + `secret.run_credential`
-  (shaped like `RunCreate.credential`) make a `pull_request`
-  opened/reopened event trigger a run automatically.
-- **`slack`**: `secret.bot_token` + `secret.signing_secret`, the same
-  pattern — `POST /v1/webhooks/slack/{connection_id}` verifies Slack's
-  `X-Slack-Signature`/`X-Slack-Request-Timestamp` HMAC on a slash
-  command, acks within Slack's 3-second window, and posts the run's
-  result back to the channel once it finishes (polling in the
-  background — see `app/api/routers/webhooks.py`'s
-  `_run_and_post_to_slack`).
-- **`webhook_inbound`**: for anything else that isn't a human with a
-  Zitadel login (a CI job, another SaaS) — `POST
-  /v1/webhooks/trigger/{token}` with `{"task": "...", "credential":
-  {...}}` (the credential's optional if the connection already has a
-  stored `run_credential`) starts a run. The token is generated
-  server-side and shown exactly once at creation; only its sha256 is
-  stored, so losing it means creating a new connection.
-- **`webhook_outbound`**: `config.callback_url` — every run belonging to
-  the org that completes gets POSTed there (`{run_id, swarm_id, status,
-  result, error}`), best-effort; a broken callback is logged, never
-  fails the run itself.
+The full plan, with the reasoning and trade-offs behind each decision, is in [ROADMAP.md](ROADMAP.md).
 
-Third-party tools (`app/tools/plugins.py`) don't need core-repo changes:
-a separately pip-installed package declares a `swarmforge.tools` entry
-point in its own `pyproject.toml`,
-```toml
-[project.entry-points."swarmforge.tools"]
-my_tools = "my_package.tools:get_tools"
-```
-pointing at a `ToolSpec`, an iterable of them, or a zero-argument
-callable returning either — `app/durable/worker.py` discovers and
-registers every one automatically on startup, the same as a tool
-registered directly in this repo.
+## Get involved
 
-## Mission Objective
-The goal of this project is to automate the creation of a standard Python project structure, verify GitHub connectivity, and ensure baseline code quality through automated checks — and to grow into a platform for building and coordinating multi-agent swarms. See [ROADMAP.md](ROADMAP.md) for the phased plan.
+SwarmForge is at the stage where a single contributor can shape a whole part of the platform. Security, observability, a user interface, more connectors, more tools, better docs: most of the road ahead is still open.
+
+Ways to help:
+
+- **Try it and tell us what broke.** Run the quick start and [open an issue](https://github.com/amiadi/SwarmForge-Studio/issues) with anything confusing, missing or wrong.
+- **Pick up a roadmap item.** Phases 5–7 in [ROADMAP.md](ROADMAP.md) are open. Open an issue first to discuss your approach.
+- **Build a tool plugin.** Agents can use tools from any separately installed package; see [Integrations](docs/technical-reference.md#integrations-appconnectors-apptoolspluginspy-phase-4) for the `swarmforge.tools` entry point.
+- **Add a connector.** GitHub, Slack and webhooks exist today; `app/connectors/` shows the pattern.
+- **Improve the docs.** If something took you too long to understand, it's worth a pull request.
+
+To contribute code: fork the repository, create a branch, make your change with tests, make sure `ruff check .`, `mypy app` and `pytest` pass (CI runs them on Python 3.10 and 3.12 for every pull request), and open a pull request describing what changed and why.
+
+## Repository map
+
+| Path | What's inside |
+| --- | --- |
+| `app/providers/`, `app/subscriptions/` | Model access: API keys, ChatGPT subscription sign-in, self-hosted models |
+| `app/agents/` | Agent definitions, the LangGraph swarm, routing, the tool-calling loop |
+| `app/durable/` | Temporal workflow, activities, worker and client |
+| `app/tools/` | Tool definitions, registry and plugin discovery |
+| `app/api/` | FastAPI app, auth, database models, encrypted secrets, routes |
+| `app/connectors/` | GitHub, Slack and webhook connectors |
+| `migrations/` | Alembic database migrations |
+| `deploy/` | Postgres init script and Zitadel seeding script |
+| `tests/` | Test suite |
+| `docs/technical-reference.md` | In-depth reference for every layer and setting |
+
+## Learn more
+
+- [Technical reference](docs/technical-reference.md): providers and credential types, orchestration internals, API endpoints, auth setup and configuration, connectors and plugins.
+- [Roadmap](ROADMAP.md): what's done, what's next, and why.
+
+## License
+
+The package metadata (`pyproject.toml`) declares the MIT license.
