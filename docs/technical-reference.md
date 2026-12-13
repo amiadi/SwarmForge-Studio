@@ -74,7 +74,14 @@ calls to and from the Responses API's `function_call` /
 `app/durable` is the same pipeline shape, including dynamic routing: each
 agent's turn (model calls and any tool calls, via the same `run_agent_turn`
 loop) runs as a retried Temporal activity, and the run survives a worker
-crash/restart — self-hosted Temporal only (no Temporal Cloud). Agents are
+crash/restart — self-hosted Temporal only (no Temporal Cloud). Only
+transient failures are retried (a provider's 429 or 5xx, timeouts,
+dropped connections): up to 5 attempts with exponential backoff (1s, 2s,
+4s, 8s). Permanent ones — an invalid or revoked key, an unknown model, a
+malformed request, a missing credential field, an unregistered tool or
+router, `max_tool_rounds` exhausted — are raised as non-retryable
+(`app/durable/errors.py`), so the run reports them on the first attempt
+instead of after the whole retry budget. Agents are
 described as `SwarmAgentConfig` (`tool_names`, not `ToolSpec`s — a tool's
 handler is a Python callable and can't cross Temporal's serialization
 boundary); call `app.tools.register_tool(...)` for each tool before
