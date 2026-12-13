@@ -25,6 +25,7 @@ from temporalio import activity
 from app.agents.router_registry import get_router
 from app.agents.spec import AgentSpec
 from app.agents.turn import run_agent_turn
+from app.durable.errors import classify_activity_error
 from app.providers import (
     ApiKeyCredential,
     Credential,
@@ -72,16 +73,24 @@ class RunAgentStepInput:
 
 @activity.defn
 async def run_agent_step(input: RunAgentStepInput) -> str:
-    credential = input.to_credential()
-    provider = get_provider(credential)
-    agent = AgentSpec(
-        name=input.agent_name,
-        model=input.model,
-        system_prompt=input.system_prompt,
-        tools=tuple(get_tool(name) for name in input.tool_names),
-        max_tool_rounds=input.max_tool_rounds,
-    )
-    return run_agent_turn(provider, credential, agent, input.context)
+    """Permanent failures (an invalid key, an unknown model or tool, a
+    malformed request) are raised as non-retryable so Temporal doesn't
+    spend its retry budget on them; transient ones (429, 5xx, timeouts)
+    propagate unchanged and are retried — see app/durable/errors.py.
+    """
+    try:
+        credential = input.to_credential()
+        provider = get_provider(credential)
+        agent = AgentSpec(
+            name=input.agent_name,
+            model=input.model,
+            system_prompt=input.system_prompt,
+            tools=tuple(get_tool(name) for name in input.tool_names),
+            max_tool_rounds=input.max_tool_rounds,
+        )
+        return run_agent_turn(provider, credential, agent, input.context)
+    except Exception as exc:
+        raise classify_activity_error(exc) from exc
 
 
 @dataclass
@@ -104,7 +113,10 @@ class ResolveRouteInput:
 
 @activity.defn
 async def resolve_route(input: ResolveRouteInput) -> str | None:
-    router = get_router(input.router_name)
+    try:
+        router = get_router(input.router_name)
+    except Exception as exc:
+        raise classify_activity_error(exc) from exc
     state = {
         "task": input.task,
         "steps": input.steps,

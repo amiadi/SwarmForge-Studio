@@ -21,7 +21,7 @@ One AI model answering one prompt is useful. A *team* of specialised agents, whe
 
 - **Define a swarm** of any number of agents, each with its own model, instructions and tools.
 - **Run agents in order, or let them decide.** By default each agent sees the task plus everything earlier agents produced and hands off to the next. An agent can also *route*: jump to any other agent or loop back (for example, "send it back to the writer until the reviewer approves"), with a step limit so a loop can never run forever.
-- **Let agents use tools.** An agent can call functions you provide, see the results and keep going, up to a set number of rounds. This works with API-key and self-hosted models; the ChatGPT-subscription path doesn't support tool calls yet.
+- **Let agents use tools.** An agent can call functions you provide, see the results and keep going, up to a set number of rounds. This works with API-key, self-hosted and ChatGPT-subscription models alike.
 - **Run it two ways:** in-process with LangGraph for quick experiments, or durably on Temporal for production. Routing logic you write once works unchanged on both.
 - **Use it over HTTP** through a versioned REST API (`/v1/swarms`, `/v1/runs`, `/v1/connections`, `/v1/webhooks/...`) secured with OIDC tokens.
 - **Trigger and report** from GitHub (on pull request opened/reopened), Slack (slash command in, result posted back), inbound webhooks, and outbound callbacks when a run finishes.
@@ -114,7 +114,7 @@ This starts Postgres, Temporal, Zitadel (with its login UI), the API and a worke
 
 | Service | Address |
 | --- | --- |
-| API | http://localhost:8000 (health check: `/healthz`) |
+| API | http://localhost:8000 (liveness: `/healthz`, readiness incl. Postgres and Temporal: `/readyz`) |
 | Temporal UI | http://localhost:8080 |
 | Zitadel console | http://localhost:8081 |
 | Zitadel login UI | http://localhost:3001 |
@@ -172,4 +172,4 @@ To contribute code: fork the repository, create a branch, make your change with 
 
 ## License
 
-The package metadata (`pyproject.toml`) declares the MIT license.
+MIT. See [LICENSE](LICENSE).

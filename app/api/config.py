@@ -56,6 +56,19 @@ class Settings(BaseSettings):
     unlimited_org_id: str | None = None
     platform_api_keys: dict[str, str] = {}
 
+    # Requests per minute (token bucket, so short bursts up to this many
+    # are fine) per org for authenticated /v1/* calls, and per endpoint
+    # for inbound webhooks — see app/api/ratelimit.py. 0 turns one off.
+    api_rate_limit_per_minute: int = 300
+    webhook_rate_limit_per_minute: int = 60
+
+    # GET /v1/runs/{id}/events (Server-Sent Events): how often an open
+    # stream re-checks the run against Temporal, and how long it can go
+    # without an event before sending a keep-alive comment so proxies
+    # and load balancers don't close an idle connection.
+    run_events_poll_seconds: float = 2.0
+    run_events_heartbeat_seconds: float = 15.0
+
     def jwks_url(self) -> str:
         return self.zitadel_jwks_url or f"{self.zitadel_issuer}/oauth/v2/keys"
 

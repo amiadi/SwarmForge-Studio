@@ -6,17 +6,23 @@ for durable execution; reusing it here avoids standing up a second queue
 workflow (`client.start_workflow`, not awaited) and returns; a run's
 status/result is synced from Temporal lazily, the first time it's read
 after the workflow could plausibly be done, rather than through a
-separate poller process. That keeps this slice simple; a background
-syncer is the natural next step if callers need push updates (webhooks,
-SSE) instead of polling `GET /v1/runs/{id}`.
+separate poller process. That keeps this slice simple. Callers that want
+push updates instead of polling `GET /v1/runs/{id}` can hold open
+`GET /v1/runs/{id}/events` (Server-Sent Events, app/api/routers/runs.py),
+which does that same lazy sync on a short interval for as long as it's
+open. Moving a run to its final status is a conditional UPDATE (only from
+pending/running), so when several readers sync the same run at once —
+an SSE stream and a GET, or two API replicas — exactly one of them wins
+and fires the outbound webhooks; the rest just read the result.
 """
 
 import json
 import logging
 import uuid
 from datetime import datetime, timezone
+from typing import cast
 
-from sqlalchemy import select
+from sqlalchemy import CursorResult, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.client import Client, WorkflowExecutionStatus
 
@@ -67,13 +73,26 @@ async def create_swarm(
     return swarm
 
 
-async def list_swarms(session: AsyncSession, org_id: str) -> list[SwarmDefinition]:
+async def list_swarms(
+    session: AsyncSession, org_id: str, limit: int | None = None, offset: int = 0
+) -> list[SwarmDefinition]:
+    # Ordered by (created_at, id), not created_at alone, so paging stays
+    # stable when two rows share a timestamp.
     result = await session.scalars(
         select(SwarmDefinition)
         .where(SwarmDefinition.org_id == org_id)
-        .order_by(SwarmDefinition.created_at)
+        .order_by(SwarmDefinition.created_at, SwarmDefinition.id)
+        .limit(limit)
+        .offset(offset)
     )
     return list(result.all())
+
+
+async def count_swarms(session: AsyncSession, org_id: str) -> int:
+    total = await session.scalar(
+        select(func.count()).select_from(SwarmDefinition).where(SwarmDefinition.org_id == org_id)
+    )
+    return int(total or 0)
 
 
 async def get_swarm(session: AsyncSession, org_id: str, swarm_id: str) -> SwarmDefinition:
@@ -157,13 +176,30 @@ async def start_run(
     return run
 
 
-async def list_runs_for_swarm(session: AsyncSession, org_id: str, swarm_id: str) -> list[Run]:
+async def list_runs_for_swarm(
+    session: AsyncSession,
+    org_id: str,
+    swarm_id: str,
+    limit: int | None = None,
+    offset: int = 0,
+) -> list[Run]:
     result = await session.scalars(
         select(Run)
         .where(Run.swarm_id == swarm_id, Run.org_id == org_id)
-        .order_by(Run.created_at)
+        .order_by(Run.created_at, Run.id)
+        .limit(limit)
+        .offset(offset)
     )
     return list(result.all())
+
+
+async def count_runs_for_swarm(session: AsyncSession, org_id: str, swarm_id: str) -> int:
+    total = await session.scalar(
+        select(func.count())
+        .select_from(Run)
+        .where(Run.swarm_id == swarm_id, Run.org_id == org_id)
+    )
+    return int(total or 0)
 
 
 async def get_run(session: AsyncSession, org_id: str, run_id: str) -> Run:
@@ -188,25 +224,54 @@ async def _sync_run_from_temporal(session: AsyncSession, run: Run) -> None:
 
     if description.status == WorkflowExecutionStatus.COMPLETED:
         workflow_result = await handle.result()
-        run.result = workflow_result.result
-        run.error = workflow_result.error
-        run.status = RunStatus.failed if workflow_result.error else RunStatus.succeeded
-        run.updated_at = datetime.now(timezone.utc)
-        await session.commit()
-        await session.refresh(run)
-        await _notify_outbound_webhooks(session, run)
+        finished = await _finish_run(
+            session,
+            run,
+            status=RunStatus.failed if workflow_result.error else RunStatus.succeeded,
+            result=workflow_result.result,
+            error=workflow_result.error,
+        )
     elif description.status in (
         WorkflowExecutionStatus.FAILED,
         WorkflowExecutionStatus.TERMINATED,
         WorkflowExecutionStatus.CANCELED,
         WorkflowExecutionStatus.TIMED_OUT,
     ):
-        run.status = RunStatus.failed
-        run.error = f"workflow ended with status {description.status.name}"
-        run.updated_at = datetime.now(timezone.utc)
-        await session.commit()
-        await session.refresh(run)
+        finished = await _finish_run(
+            session,
+            run,
+            status=RunStatus.failed,
+            result=run.result,
+            error=f"workflow ended with status {description.status.name}",
+        )
+    else:
+        return
+    if finished:
         await _notify_outbound_webhooks(session, run)
+
+
+async def _finish_run(
+    session: AsyncSession,
+    run: Run,
+    status: RunStatus,
+    result: str | None,
+    error: str | None,
+) -> bool:
+    """Moves `run` to its final status, but only if it's still
+    pending/running in the database. Returns whether this call made the
+    change — False means another reader already finished it, and `run`
+    is refreshed to that reader's result instead. Only the winner fires
+    the outbound webhooks, so concurrent syncs never deliver twice.
+    """
+    outcome = await session.execute(
+        update(Run)
+        .where(Run.id == run.id, Run.status.in_([RunStatus.pending, RunStatus.running]))
+        .values(status=status, result=result, error=error, updated_at=datetime.now(timezone.utc))
+        .execution_options(synchronize_session=False)
+    )
+    await session.commit()
+    await session.refresh(run)
+    return cast(CursorResult, outcome).rowcount == 1
 
 
 async def _notify_outbound_webhooks(session: AsyncSession, run: Run) -> None:

@@ -23,12 +23,15 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.api import service
 from app.api.db import get_session, get_session_factory
 from app.api.models import ConnectionKind
+from app.api.ratelimit import limit_webhook_requests
 from app.api.schemas import CredentialIn
 from app.connectors import SlackConnector, verify_github_signature, verify_slack_signature
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/v1/webhooks", tags=["webhooks"])
+router = APIRouter(
+    prefix="/v1/webhooks", tags=["webhooks"], dependencies=[Depends(limit_webhook_requests)]
+)
 
 
 @router.post("/trigger/{token}", status_code=202)

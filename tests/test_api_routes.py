@@ -269,3 +269,89 @@ async def test_same_swarm_name_allowed_in_different_orgs(api_client, make_token)
     )
     assert resp_a.status_code == 201
     assert resp_b.status_code == 201
+
+
+async def test_list_swarms_pages_with_limit_offset_and_total_header(api_client):
+    for i in range(5):
+        await api_client.post("/v1/swarms", json=_make_swarm_payload(name=f"s{i}"))
+
+    first = await api_client.get("/v1/swarms", params={"limit": 2})
+    assert first.status_code == 200
+    assert first.headers["X-Total-Count"] == "5"
+    assert len(first.json()) == 2
+
+    rest = await api_client.get("/v1/swarms", params={"limit": 10, "offset": 2})
+    assert rest.headers["X-Total-Count"] == "5"
+    assert len(rest.json()) == 3
+
+    all_ids = [s["id"] for s in first.json()] + [s["id"] for s in rest.json()]
+    assert len(set(all_ids)) == 5  # no row repeated or skipped across pages
+
+
+@pytest.mark.parametrize("params", [{"limit": 0}, {"limit": 501}, {"offset": -1}])
+async def test_list_swarms_rejects_out_of_range_paging(api_client, params):
+    resp = await api_client.get("/v1/swarms", params=params)
+    assert resp.status_code == 422
+
+
+@patch("app.api.service.Client")
+async def test_list_runs_pages_with_limit_offset_and_total_header(mock_client_cls, api_client):
+    mock_client = AsyncMock()
+    mock_client.start_workflow = AsyncMock(return_value=MagicMock())
+    mock_client_cls.connect = AsyncMock(return_value=mock_client)
+
+    swarm_id = (await api_client.post("/v1/swarms", json=_make_swarm_payload())).json()["id"]
+    for i in range(3):
+        await api_client.post(
+            f"/v1/swarms/{swarm_id}/runs",
+            json={"task": f"t{i}", "credential": {"kind": "api_key", "api_key": "k"}},
+        )
+
+    page = await api_client.get(f"/v1/swarms/{swarm_id}/runs", params={"limit": 2, "offset": 1})
+    assert page.status_code == 200
+    assert page.headers["X-Total-Count"] == "3"
+    assert len(page.json()) == 2
+
+
+async def test_readyz_ok_when_postgres_and_temporal_answer(api_client):
+    temporal = MagicMock()
+    temporal.service_client.check_health = AsyncMock(return_value=True)
+    with patch("app.api.main.Client.connect", AsyncMock(return_value=temporal)):
+        resp = await api_client.get("/readyz")
+    assert resp.status_code == 200
+    assert resp.json() == {"status": "ok", "checks": {"postgres": "ok", "temporal": "ok"}}
+
+
+async def test_readyz_503_names_the_dependency_that_is_down(api_client):
+    with patch(
+        "app.api.main.Client.connect", AsyncMock(side_effect=RuntimeError("connection refused"))
+    ):
+        resp = await api_client.get("/readyz")
+    assert resp.status_code == 503
+    body = resp.json()
+    assert body == {
+        "status": "unavailable",
+        "checks": {"postgres": "ok", "temporal": "unavailable"},
+    }
+    assert "connection refused" not in resp.text  # unauthenticated: no error details
+
+
+async def test_readyz_treats_a_hanging_dependency_as_unavailable(api_client, monkeypatch):
+    import asyncio
+
+    from app.api import main
+
+    async def hang() -> None:
+        await asyncio.sleep(10)
+
+    monkeypatch.setattr(main, "READINESS_TIMEOUT_SECONDS", 0.01)
+    monkeypatch.setitem(main.READINESS_CHECKS, "temporal", hang)
+    resp = await api_client.get("/readyz")
+    assert resp.status_code == 503
+    assert resp.json()["checks"]["temporal"] == "unavailable"
+
+
+async def test_healthz_stays_up_when_dependencies_are_down(api_client):
+    with patch("app.api.main.Client.connect", AsyncMock(side_effect=RuntimeError("down"))):
+        resp = await api_client.get("/healthz")
+    assert resp.status_code == 200

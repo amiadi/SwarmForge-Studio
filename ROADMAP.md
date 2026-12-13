@@ -27,8 +27,10 @@ SaaS platform for building and coordinating multi-agent swarms.
   already done. Each agent can carry its own `tools` (`app/tools/`,
   `app/agents/turn.py`): a bounded tool-calling loop runs the model, executes
   any tool calls it requests, and feeds the results back, up to
-  `max_tool_rounds`. Tool calling only works through BYOK (litellm) today —
-  the OpenAI BYOS Responses-API path (1a) doesn't parse tool calls yet.
+  `max_tool_rounds`. Tool calling works through BYOK (litellm), local
+  models, and the OpenAI BYOS Responses-API path (1a), which maps tools and
+  calls onto the Responses API's own `function_call` /
+  `function_call_output` items.
 - 1c (done, self-hosted only — Ami's call, no Temporal Cloud for now): a
   Temporal counterpart to the same pipeline (`app/durable/`). Each agent's
   turn is a retried Temporal activity (`activities.py`) that calls the same

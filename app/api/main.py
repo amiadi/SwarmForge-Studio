@@ -14,10 +14,25 @@ a human with a login; see that module's own docstring for how each kind
 authenticates itself instead.
 """
 
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable
+
 from fastapi import Depends, FastAPI
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
+from temporalio.client import Client
 
 from app.api.auth import AuthContext, get_current_user
+from app.api.config import get_settings
+from app.api.db import get_session_factory
+from app.api.ratelimit import limit_api_requests
 from app.api.routers import connections, runs, swarms, webhooks
+
+logger = logging.getLogger(__name__)
+
+# How long /readyz waits on each dependency before calling it unavailable.
+READINESS_TIMEOUT_SECONDS = 3.0
 
 app = FastAPI(title="SwarmForge Studio API", version="0.1.0")
 app.include_router(swarms.router)
@@ -28,9 +43,60 @@ app.include_router(webhooks.router)
 
 @app.get("/healthz")
 async def healthz() -> dict[str, str]:
+    """Liveness: the process is up and serving. Deliberately touches no
+    dependency, so a Postgres or Temporal outage never gets the API
+    process itself restarted — that's what /readyz is for.
+    """
     return {"status": "ok"}
 
 
-@app.get("/v1/me")
+async def _check_postgres() -> None:
+    async with get_session_factory()() as session:
+        await session.execute(text("SELECT 1"))
+
+
+async def _check_temporal() -> None:
+    client = await Client.connect(get_settings().temporal_address)
+    if not await client.service_client.check_health():
+        raise RuntimeError("Temporal reported itself unhealthy")
+
+
+READINESS_CHECKS: dict[str, Callable[[], Awaitable[None]]] = {
+    "postgres": _check_postgres,
+    "temporal": _check_temporal,
+}
+
+
+async def _run_check(name: str, check: Callable[[], Awaitable[None]]) -> bool:
+    try:
+        await asyncio.wait_for(check(), timeout=READINESS_TIMEOUT_SECONDS)
+        return True
+    except Exception:
+        # Logged, not returned: this endpoint is unauthenticated, so the
+        # response says only which dependency is down, never why.
+        logger.exception("readiness check %r failed", name)
+        return False
+
+
+@app.get("/readyz")
+async def readyz() -> JSONResponse:
+    """Readiness: can this instance actually serve requests right now?
+    Checks Postgres and Temporal in parallel; 200 if both answer, 503
+    (with which one didn't) otherwise — for a load balancer or
+    orchestrator to stop sending traffic until they're back.
+    """
+    names = list(READINESS_CHECKS)
+    results = await asyncio.gather(*(_run_check(n, READINESS_CHECKS[n]) for n in names))
+    checks = {
+        name: "ok" if ok else "unavailable" for name, ok in zip(names, results, strict=True)
+    }
+    ready = all(results)
+    return JSONResponse(
+        status_code=200 if ready else 503,
+        content={"status": "ok" if ready else "unavailable", "checks": checks},
+    )
+
+
+@app.get("/v1/me", dependencies=[Depends(limit_api_requests)])
 async def me(user: AuthContext = Depends(get_current_user)) -> dict[str, object]:
     return {"user_id": user.user_id, "org_id": user.org_id, "roles": sorted(user.roles)}

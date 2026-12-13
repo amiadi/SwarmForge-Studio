@@ -66,13 +66,22 @@ bounds total agent turns so a routing bug (or an intentionally cyclic
 graph) can't run forever. A failed call, or a router naming an unknown
 agent, stops the run with `error` set rather than crashing and losing
 completed steps. An agent with `tools` (`app/tools/`) runs a bounded
-tool-calling loop (`app/agents/turn.py`) — only over BYOK today, since the
-OpenAI BYOS provider doesn't parse tool calls yet.
+tool-calling loop (`app/agents/turn.py`) — over BYOK, local models, and the
+OpenAI BYOS provider alike (the BYOS provider translates tools and tool
+calls to and from the Responses API's `function_call` /
+`function_call_output` items).
 
 `app/durable` is the same pipeline shape, including dynamic routing: each
 agent's turn (model calls and any tool calls, via the same `run_agent_turn`
 loop) runs as a retried Temporal activity, and the run survives a worker
-crash/restart — self-hosted Temporal only (no Temporal Cloud). Agents are
+crash/restart — self-hosted Temporal only (no Temporal Cloud). Only
+transient failures are retried (a provider's 429 or 5xx, timeouts,
+dropped connections): up to 5 attempts with exponential backoff (1s, 2s,
+4s, 8s). Permanent ones — an invalid or revoked key, an unknown model, a
+malformed request, a missing credential field, an unregistered tool or
+router, `max_tool_rounds` exhausted — are raised as non-retryable
+(`app/durable/errors.py`), so the run reports them on the first attempt
+instead of after the whole retry budget. Agents are
 described as `SwarmAgentConfig` (`tool_names`, not `ToolSpec`s — a tool's
 handler is a Python callable and can't cross Temporal's serialization
 boundary); call `app.tools.register_tool(...)` for each tool before
@@ -120,15 +129,55 @@ provider layer already follows.
 
 Endpoints:
 - `POST /v1/swarms` — define a reusable swarm (agents, `max_steps`)
-- `GET /v1/swarms`, `GET /v1/swarms/{id}` — list / fetch a definition
+- `GET /v1/swarms`, `GET /v1/swarms/{id}` — list (paged, see below) /
+  fetch a definition
 - `POST /v1/swarms/{id}/runs` — start a run; body is `{"task": "...",
   "credential": {"kind": "api_key" | "subscription" | "local", ...}}`
   (same three kinds `RunAgentStepInput.to_credential` understands)
-- `GET /v1/swarms/{id}/runs` — list a swarm's runs
+- `GET /v1/swarms/{id}/runs` — list a swarm's runs (paged, see below)
 - `GET /v1/runs/{id}` — fetch one run; if it's still `pending`/`running`,
   this is also what syncs its status/result from Temporal (write-through
-  on read, not a background poller — the natural next step if callers
-  need push updates instead of polling this)
+  on read, not a background poller)
+- `GET /v1/runs/{id}/events` — follow one run live, as Server-Sent Events
+  (`text/event-stream`): an `event: run` with the same JSON as
+  `GET /v1/runs/{id}` right away, another on every status change, then the
+  stream closes once the run is `succeeded` or `failed`. A `: keep-alive`
+  comment goes out while nothing changes. The open stream re-syncs from
+  Temporal every `SWARMFORGE_RUN_EVENTS_POLL_SECONDS` (default 2), keep-alives
+  every `SWARMFORGE_RUN_EVENTS_HEARTBEAT_SECONDS` (default 15). Browsers'
+  built-in `EventSource` can't send the bearer token, so read it with
+  `fetch()` or an SSE client that supports headers.
+
+A run's final status is written with a conditional update (only from
+`pending`/`running`), so however many readers sync the same run at once,
+its outbound webhooks fire exactly once. Note that those webhooks still
+fire when a run is first read after it finishes (a `GET`, or an open
+event stream), not on their own.
+
+Both list endpoints take `limit` (1–500, default 100) and `offset`
+(default 0) query parameters, oldest first, and return the total number of
+matching rows in an `X-Total-Count` response header; the body stays a
+plain JSON list. Fetch the next page with `offset=<offset + limit>` until
+you've seen `X-Total-Count` rows.
+
+Rate limits (`app/api/ratelimit.py`): every authenticated `/v1/*` call
+counts against the caller's org, `SWARMFORGE_API_RATE_LIMIT_PER_MINUTE`
+(default 300), and every inbound webhook call counts against the endpoint
+it hit (one trigger token, or one GitHub/Slack connection),
+`SWARMFORGE_WEBHOOK_RATE_LIMIT_PER_MINUTE` (default 60). Both are token
+buckets, so short bursts up to the limit are fine; over it, the response is
+`429 Too Many Requests` with a `Retry-After` header in seconds. `0` turns a
+limit off. Counters live in each API process's memory, so with several
+replicas or workers each one counts separately.
+
+Health checks (no auth, no rate limit): `GET /healthz` is liveness only
+(the process is up) and touches no dependency, so a database outage never
+gets the API container restarted. `GET /readyz` is readiness: it checks
+Postgres (`SELECT 1`) and Temporal (its gRPC health check) in parallel,
+3 seconds each, and returns 200 `{"status": "ok", "checks": {...}}` or 503
+naming which one is `unavailable` (details go to the log, not the
+response). Point a load balancer's or orchestrator's readiness probe at
+`/readyz` and its liveness probe at `/healthz`.
 
 Every endpoint above requires a bearer token and is scoped to the
 caller's organization — see "Auth & multi-tenancy" below.

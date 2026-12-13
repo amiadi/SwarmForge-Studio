@@ -14,6 +14,15 @@ from app.tools import to_openai_schema
 logger = logging.getLogger(__name__)
 
 
+class MaxToolRoundsExceeded(RuntimeError):
+    """An agent's tool-calling loop hit `max_tool_rounds` without a final
+    answer. A `RuntimeError` subclass, so existing callers that catch
+    `RuntimeError` keep working; the Temporal activity treats it as
+    permanent (see app/durable/errors.py) because a retry replays the
+    whole turn, tool calls included, against the same limit.
+    """
+
+
 def run_agent_turn(
     provider: LLMProvider,
     credential: Credential,
@@ -58,7 +67,7 @@ def run_agent_turn(
                 LLMMessage(role="tool", content=result, tool_call_id=call.id, name=call.name)
             )
 
-    raise RuntimeError(
+    raise MaxToolRoundsExceeded(
         f"agent {agent.name!r} exceeded max_tool_rounds={agent.max_tool_rounds} "
         "without a final answer"
     )
