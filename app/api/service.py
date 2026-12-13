@@ -35,9 +35,12 @@ class NotFoundError(Exception):
     pass
 
 
-async def create_swarm(session: AsyncSession, data: SwarmDefinitionCreate) -> SwarmDefinition:
+async def create_swarm(
+    session: AsyncSession, org_id: str, data: SwarmDefinitionCreate
+) -> SwarmDefinition:
     now = datetime.now(timezone.utc)
     swarm = SwarmDefinition(
+        org_id=org_id,
         name=data.name,
         description=data.description,
         agents=[agent.model_dump() for agent in data.agents],
@@ -51,14 +54,20 @@ async def create_swarm(session: AsyncSession, data: SwarmDefinitionCreate) -> Sw
     return swarm
 
 
-async def list_swarms(session: AsyncSession) -> list[SwarmDefinition]:
-    result = await session.scalars(select(SwarmDefinition).order_by(SwarmDefinition.created_at))
+async def list_swarms(session: AsyncSession, org_id: str) -> list[SwarmDefinition]:
+    result = await session.scalars(
+        select(SwarmDefinition)
+        .where(SwarmDefinition.org_id == org_id)
+        .order_by(SwarmDefinition.created_at)
+    )
     return list(result.all())
 
 
-async def get_swarm(session: AsyncSession, swarm_id: str) -> SwarmDefinition:
+async def get_swarm(session: AsyncSession, org_id: str, swarm_id: str) -> SwarmDefinition:
     swarm = await session.get(SwarmDefinition, swarm_id)
-    if swarm is None:
+    # Same 404 whether the swarm doesn't exist or belongs to another org —
+    # never reveal that a resource exists in an org the caller can't see.
+    if swarm is None or swarm.org_id != org_id:
         raise NotFoundError(f"no swarm definition with id {swarm_id!r}")
     return swarm
 
@@ -87,7 +96,12 @@ async def start_run(
 ) -> Run:
     now = datetime.now(timezone.utc)
     run = Run(
-        swarm_id=swarm.id, task=task, status=RunStatus.pending, created_at=now, updated_at=now
+        org_id=swarm.org_id,
+        swarm_id=swarm.id,
+        task=task,
+        status=RunStatus.pending,
+        created_at=now,
+        updated_at=now,
     )
     session.add(run)
     await session.commit()
@@ -110,16 +124,18 @@ async def start_run(
     return run
 
 
-async def list_runs_for_swarm(session: AsyncSession, swarm_id: str) -> list[Run]:
+async def list_runs_for_swarm(session: AsyncSession, org_id: str, swarm_id: str) -> list[Run]:
     result = await session.scalars(
-        select(Run).where(Run.swarm_id == swarm_id).order_by(Run.created_at)
+        select(Run)
+        .where(Run.swarm_id == swarm_id, Run.org_id == org_id)
+        .order_by(Run.created_at)
     )
     return list(result.all())
 
 
-async def get_run(session: AsyncSession, run_id: str) -> Run:
+async def get_run(session: AsyncSession, org_id: str, run_id: str) -> Run:
     run = await session.get(Run, run_id)
-    if run is None:
+    if run is None or run.org_id != org_id:
         raise NotFoundError(f"no run with id {run_id!r}")
     if run.status in (RunStatus.pending, RunStatus.running) and run.temporal_workflow_id:
         await _sync_run_from_temporal(session, run)

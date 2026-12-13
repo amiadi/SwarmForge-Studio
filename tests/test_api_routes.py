@@ -183,3 +183,89 @@ async def test_healthz(api_client):
     resp = await api_client.get("/healthz")
     assert resp.status_code == 200
     assert resp.json() == {"status": "ok"}
+
+
+async def test_me_reports_caller_identity(api_client):
+    resp = await api_client.get("/v1/me")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["user_id"] == "user-test"
+    assert body["org_id"] == "org-test"
+    assert body["roles"] == ["admin"]
+
+
+async def test_no_bearer_token_is_401(api_client):
+    resp = await api_client.get("/v1/swarms", headers={"Authorization": ""})
+    assert resp.status_code == 401
+
+
+async def test_malformed_bearer_token_is_401(api_client):
+    resp = await api_client.get(
+        "/v1/swarms", headers={"Authorization": "Bearer not-a-real-jwt"}
+    )
+    assert resp.status_code == 401
+
+
+async def test_viewer_role_cannot_create_swarm(api_client, make_token):
+    viewer_token = make_token(roles=("viewer",))
+    resp = await api_client.post(
+        "/v1/swarms",
+        json=_make_swarm_payload(),
+        headers={"Authorization": f"Bearer {viewer_token}"},
+    )
+    assert resp.status_code == 403
+
+
+async def test_viewer_role_can_list_swarms(api_client, make_token):
+    viewer_token = make_token(roles=("viewer",))
+    resp = await api_client.get("/v1/swarms", headers={"Authorization": f"Bearer {viewer_token}"})
+    assert resp.status_code == 200
+
+
+async def test_swarms_are_isolated_between_orgs(api_client, make_token):
+    org_a_token = make_token(org_id="org-a")
+    org_b_token = make_token(org_id="org-b")
+
+    create_resp = await api_client.post(
+        "/v1/swarms",
+        json=_make_swarm_payload(name="org-a-swarm"),
+        headers={"Authorization": f"Bearer {org_a_token}"},
+    )
+    swarm_id = create_resp.json()["id"]
+
+    # org-b can't see it at all...
+    list_resp = await api_client.get(
+        "/v1/swarms", headers={"Authorization": f"Bearer {org_b_token}"}
+    )
+    assert list_resp.json() == []
+
+    # ...and a direct fetch by id is a 404, not a 403 — org-b shouldn't
+    # learn that a swarm with this id exists in some other org.
+    get_resp = await api_client.get(
+        f"/v1/swarms/{swarm_id}", headers={"Authorization": f"Bearer {org_b_token}"}
+    )
+    assert get_resp.status_code == 404
+
+    # org-a can still see its own.
+    own_get_resp = await api_client.get(
+        f"/v1/swarms/{swarm_id}", headers={"Authorization": f"Bearer {org_a_token}"}
+    )
+    assert own_get_resp.status_code == 200
+
+
+async def test_same_swarm_name_allowed_in_different_orgs(api_client, make_token):
+    org_a_token = make_token(org_id="org-a")
+    org_b_token = make_token(org_id="org-b")
+
+    resp_a = await api_client.post(
+        "/v1/swarms",
+        json=_make_swarm_payload(name="shared-name"),
+        headers={"Authorization": f"Bearer {org_a_token}"},
+    )
+    resp_b = await api_client.post(
+        "/v1/swarms",
+        json=_make_swarm_payload(name="shared-name"),
+        headers={"Authorization": f"Bearer {org_b_token}"},
+    )
+    assert resp_a.status_code == 201
+    assert resp_b.status_code == 201

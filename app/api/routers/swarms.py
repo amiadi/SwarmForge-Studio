@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api import service
+from app.api.auth import AuthContext, require_role
 from app.api.db import get_session
 from app.api.schemas import RunCreate, RunRead, SwarmDefinitionCreate, SwarmDefinitionRead
 from app.api.service import NotFoundError
@@ -11,24 +12,31 @@ router = APIRouter(prefix="/v1/swarms", tags=["swarms"])
 
 @router.post("", response_model=SwarmDefinitionRead, status_code=201)
 async def create_swarm(
-    data: SwarmDefinitionCreate, session: AsyncSession = Depends(get_session)
+    data: SwarmDefinitionCreate,
+    session: AsyncSession = Depends(get_session),
+    user: AuthContext = Depends(require_role("editor")),
 ) -> SwarmDefinitionRead:
-    swarm = await service.create_swarm(session, data)
+    swarm = await service.create_swarm(session, user.org_id, data)
     return SwarmDefinitionRead.model_validate(swarm)
 
 
 @router.get("", response_model=list[SwarmDefinitionRead])
-async def list_swarms(session: AsyncSession = Depends(get_session)) -> list[SwarmDefinitionRead]:
-    swarms = await service.list_swarms(session)
+async def list_swarms(
+    session: AsyncSession = Depends(get_session),
+    user: AuthContext = Depends(require_role("viewer")),
+) -> list[SwarmDefinitionRead]:
+    swarms = await service.list_swarms(session, user.org_id)
     return [SwarmDefinitionRead.model_validate(swarm) for swarm in swarms]
 
 
 @router.get("/{swarm_id}", response_model=SwarmDefinitionRead)
 async def get_swarm(
-    swarm_id: str, session: AsyncSession = Depends(get_session)
+    swarm_id: str,
+    session: AsyncSession = Depends(get_session),
+    user: AuthContext = Depends(require_role("viewer")),
 ) -> SwarmDefinitionRead:
     try:
-        swarm = await service.get_swarm(session, swarm_id)
+        swarm = await service.get_swarm(session, user.org_id, swarm_id)
     except NotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return SwarmDefinitionRead.model_validate(swarm)
@@ -36,10 +44,13 @@ async def get_swarm(
 
 @router.post("/{swarm_id}/runs", response_model=RunRead, status_code=201)
 async def start_run(
-    swarm_id: str, data: RunCreate, session: AsyncSession = Depends(get_session)
+    swarm_id: str,
+    data: RunCreate,
+    session: AsyncSession = Depends(get_session),
+    user: AuthContext = Depends(require_role("editor")),
 ) -> RunRead:
     try:
-        swarm = await service.get_swarm(session, swarm_id)
+        swarm = await service.get_swarm(session, user.org_id, swarm_id)
     except NotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     run = await service.start_run(session, swarm, data.task, data.credential)
@@ -48,11 +59,13 @@ async def start_run(
 
 @router.get("/{swarm_id}/runs", response_model=list[RunRead])
 async def list_runs(
-    swarm_id: str, session: AsyncSession = Depends(get_session)
+    swarm_id: str,
+    session: AsyncSession = Depends(get_session),
+    user: AuthContext = Depends(require_role("viewer")),
 ) -> list[RunRead]:
     try:
-        await service.get_swarm(session, swarm_id)
+        await service.get_swarm(session, user.org_id, swarm_id)
     except NotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    runs = await service.list_runs_for_swarm(session, swarm_id)
+    runs = await service.list_runs_for_swarm(session, user.org_id, swarm_id)
     return [RunRead.model_validate(run) for run in runs]

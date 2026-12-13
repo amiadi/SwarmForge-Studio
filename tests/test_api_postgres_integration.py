@@ -66,6 +66,7 @@ async def test_create_and_fetch_swarm_against_real_postgres(postgres_session_fac
     async with postgres_session_factory() as session:
         swarm = await service.create_swarm(
             session,
+            "org-pg-test",
             SwarmDefinitionCreate(
                 name="pg-swarm",
                 agents=[AgentConfigIn(name="planner", model="m", system_prompt="s")],
@@ -74,7 +75,7 @@ async def test_create_and_fetch_swarm_against_real_postgres(postgres_session_fac
         assert swarm.id
 
     async with postgres_session_factory() as session:
-        fetched = await service.get_swarm(session, swarm.id)
+        fetched = await service.get_swarm(session, "org-pg-test", swarm.id)
         assert fetched.name == "pg-swarm"
         assert fetched.agents == [
             {
@@ -92,6 +93,7 @@ async def test_run_status_enum_round_trips_through_real_postgres(postgres_sessio
     async with postgres_session_factory() as session:
         swarm = await service.create_swarm(
             session,
+            "org-pg-test",
             SwarmDefinitionCreate(
                 name="pg-run-swarm",
                 agents=[AgentConfigIn(name="planner", model="m", system_prompt="s")],
@@ -100,6 +102,7 @@ async def test_run_status_enum_round_trips_through_real_postgres(postgres_sessio
 
     async with postgres_session_factory() as session:
         run = Run(
+            org_id="org-pg-test",
             swarm_id=swarm.id,
             task="t",
             status=RunStatus.succeeded,
