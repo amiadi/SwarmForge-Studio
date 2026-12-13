@@ -114,7 +114,7 @@ This starts Postgres, Temporal, Zitadel (with its login UI), the API and a worke
 
 | Service | Address |
 | --- | --- |
-| API | http://localhost:8000 (health check: `/healthz`) |
+| API | http://localhost:8000 (liveness: `/healthz`, readiness incl. Postgres and Temporal: `/readyz`) |
 | Temporal UI | http://localhost:8080 |
 | Zitadel console | http://localhost:8081 |
 | Zitadel login UI | http://localhost:3001 |
@@ -172,4 +172,4 @@ To contribute code: fork the repository, create a branch, make your change with 
 
 ## License
 
-The package metadata (`pyproject.toml`) declares the MIT license.
+MIT. See [LICENSE](LICENSE).

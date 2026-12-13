@@ -163,6 +163,15 @@ buckets, so short bursts up to the limit are fine; over it, the response is
 limit off. Counters live in each API process's memory, so with several
 replicas or workers each one counts separately.
 
+Health checks (no auth, no rate limit): `GET /healthz` is liveness only
+(the process is up) and touches no dependency, so a database outage never
+gets the API container restarted. `GET /readyz` is readiness: it checks
+Postgres (`SELECT 1`) and Temporal (its gRPC health check) in parallel,
+3 seconds each, and returns 200 `{"status": "ok", "checks": {...}}` or 503
+naming which one is `unavailable` (details go to the log, not the
+response). Point a load balancer's or orchestrator's readiness probe at
+`/readyz` and its liveness probe at `/healthz`.
+
 Every endpoint above requires a bearer token and is scoped to the
 caller's organization — see "Auth & multi-tenancy" below.
 

@@ -311,3 +311,47 @@ async def test_list_runs_pages_with_limit_offset_and_total_header(mock_client_cl
     assert page.status_code == 200
     assert page.headers["X-Total-Count"] == "3"
     assert len(page.json()) == 2
+
+
+async def test_readyz_ok_when_postgres_and_temporal_answer(api_client):
+    temporal = MagicMock()
+    temporal.service_client.check_health = AsyncMock(return_value=True)
+    with patch("app.api.main.Client.connect", AsyncMock(return_value=temporal)):
+        resp = await api_client.get("/readyz")
+    assert resp.status_code == 200
+    assert resp.json() == {"status": "ok", "checks": {"postgres": "ok", "temporal": "ok"}}
+
+
+async def test_readyz_503_names_the_dependency_that_is_down(api_client):
+    with patch(
+        "app.api.main.Client.connect", AsyncMock(side_effect=RuntimeError("connection refused"))
+    ):
+        resp = await api_client.get("/readyz")
+    assert resp.status_code == 503
+    body = resp.json()
+    assert body == {
+        "status": "unavailable",
+        "checks": {"postgres": "ok", "temporal": "unavailable"},
+    }
+    assert "connection refused" not in resp.text  # unauthenticated: no error details
+
+
+async def test_readyz_treats_a_hanging_dependency_as_unavailable(api_client, monkeypatch):
+    import asyncio
+
+    from app.api import main
+
+    async def hang() -> None:
+        await asyncio.sleep(10)
+
+    monkeypatch.setattr(main, "READINESS_TIMEOUT_SECONDS", 0.01)
+    monkeypatch.setitem(main.READINESS_CHECKS, "temporal", hang)
+    resp = await api_client.get("/readyz")
+    assert resp.status_code == 503
+    assert resp.json()["checks"]["temporal"] == "unavailable"
+
+
+async def test_healthz_stays_up_when_dependencies_are_down(api_client):
+    with patch("app.api.main.Client.connect", AsyncMock(side_effect=RuntimeError("down"))):
+        resp = await api_client.get("/healthz")
+    assert resp.status_code == 200

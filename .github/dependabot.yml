@@ -1,0 +1,27 @@
+# Weekly update PRs for the Python dependencies (pyproject.toml /
+# requirements.txt), the GitHub Actions used in CI, and the Docker base
+# image. Minor and patch bumps are grouped into one PR per ecosystem to
+# keep the noise down; major bumps still get their own PR.
+version: 2
+updates:
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      python-minor-and-patch:
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
