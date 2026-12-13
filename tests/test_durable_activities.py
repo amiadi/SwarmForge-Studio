@@ -10,7 +10,13 @@ from app.durable.activities import (
     resolve_route,
     run_agent_step,
 )
-from app.providers import ApiKeyCredential, LLMResponse, SubscriptionCredential, ToolCall
+from app.providers import (
+    ApiKeyCredential,
+    LLMResponse,
+    LocalCredential,
+    SubscriptionCredential,
+    ToolCall,
+)
 from app.tools import ToolSpec, register_tool
 
 
@@ -24,6 +30,41 @@ def test_run_agent_step_input_to_credential_api_key():
         api_key="k",
     )
     assert input.to_credential() == ApiKeyCredential(api_key="k")
+
+
+def test_run_agent_step_input_to_credential_local():
+    input = RunAgentStepInput(
+        agent_name="a",
+        model="m",
+        system_prompt="s",
+        context="c",
+        credential_kind="local",
+        api_base="http://localhost:11434",
+    )
+    assert input.to_credential() == LocalCredential(api_base="http://localhost:11434")
+
+
+def test_run_agent_step_input_to_credential_local_with_api_key():
+    input = RunAgentStepInput(
+        agent_name="a",
+        model="m",
+        system_prompt="s",
+        context="c",
+        credential_kind="local",
+        api_base="http://localhost:8000",
+        api_key="sk-local",
+    )
+    assert input.to_credential() == LocalCredential(
+        api_base="http://localhost:8000", api_key="sk-local"
+    )
+
+
+def test_run_agent_step_input_to_credential_local_missing_api_base_raises():
+    input = RunAgentStepInput(
+        agent_name="a", model="m", system_prompt="s", context="c", credential_kind="local"
+    )
+    with pytest.raises(ValueError):
+        input.to_credential()
 
 
 def test_run_agent_step_input_to_credential_subscription():

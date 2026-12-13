@@ -2,7 +2,13 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from app.providers import ApiKeyCredential, LLMMessage, SubscriptionCredential, get_provider
+from app.providers import (
+    ApiKeyCredential,
+    LLMMessage,
+    LocalCredential,
+    SubscriptionCredential,
+    get_provider,
+)
 from app.providers.factory import get_provider as factory_get_provider
 from app.providers.openai_subscription_provider import OpenAISubscriptionProvider
 
@@ -10,6 +16,71 @@ from app.providers.openai_subscription_provider import OpenAISubscriptionProvide
 def test_get_provider_for_api_key_is_litellm():
     provider = get_provider(ApiKeyCredential(api_key="k"))
     assert provider.__class__.__name__ == "LiteLLMProvider"
+
+
+def test_get_provider_for_local_credential_is_litellm():
+    provider = get_provider(LocalCredential(api_base="http://localhost:11434"))
+    assert provider.__class__.__name__ == "LiteLLMProvider"
+
+
+@patch("litellm.completion")
+def test_litellm_complete_local_credential_sends_api_base_and_placeholder_key(mock_completion):
+    mock_message = MagicMock()
+    mock_message.content = "hi from ollama"
+    mock_message.tool_calls = None
+    mock_choice = MagicMock()
+    mock_choice.message = mock_message
+    mock_response = MagicMock()
+    mock_response.choices = [mock_choice]
+    mock_response.model_dump.return_value = {"ok": True}
+    mock_completion.return_value = mock_response
+
+    provider = get_provider(LocalCredential(api_base="http://localhost:11434"))
+    result = provider.complete(
+        model="ollama/llama3.1",
+        messages=[LLMMessage(role="user", content="hi")],
+        credential=LocalCredential(api_base="http://localhost:11434"),
+    )
+
+    assert result.content == "hi from ollama"
+    _, call_kwargs = mock_completion.call_args
+    assert call_kwargs["model"] == "ollama/llama3.1"
+    assert call_kwargs["api_base"] == "http://localhost:11434"
+    assert call_kwargs["api_key"] == "local-no-key-needed"
+
+
+@patch("litellm.completion")
+def test_litellm_complete_local_credential_uses_caller_api_key_when_given(mock_completion):
+    mock_message = MagicMock()
+    mock_message.content = "hi"
+    mock_message.tool_calls = None
+    mock_choice = MagicMock()
+    mock_choice.message = mock_message
+    mock_response = MagicMock()
+    mock_response.choices = [mock_choice]
+    mock_response.model_dump.return_value = {"ok": True}
+    mock_completion.return_value = mock_response
+
+    provider = get_provider(LocalCredential(api_base="http://localhost:8000", api_key="sk-local"))
+    provider.complete(
+        model="openai/local-model",
+        messages=[LLMMessage(role="user", content="hi")],
+        credential=LocalCredential(api_base="http://localhost:8000", api_key="sk-local"),
+    )
+
+    _, call_kwargs = mock_completion.call_args
+    assert call_kwargs["api_base"] == "http://localhost:8000"
+    assert call_kwargs["api_key"] == "sk-local"
+
+
+def test_litellm_rejects_unknown_credential_type():
+    provider = get_provider(ApiKeyCredential(api_key="k"))
+    with pytest.raises(TypeError):
+        provider.complete(
+            model="openai/gpt-5",
+            messages=[LLMMessage(role="user", content="hi")],
+            credential=object(),  # type: ignore[arg-type]
+        )
 
 
 def test_get_provider_for_openai_subscription():
