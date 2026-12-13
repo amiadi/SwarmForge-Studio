@@ -5,7 +5,7 @@ from app.api import service
 from app.api.auth import AuthContext, require_role
 from app.api.db import get_session
 from app.api.schemas import RunCreate, RunRead, SwarmDefinitionCreate, SwarmDefinitionRead
-from app.api.service import NotFoundError
+from app.api.service import NotEntitledError, NotFoundError
 
 router = APIRouter(prefix="/v1/swarms", tags=["swarms"])
 
@@ -53,7 +53,10 @@ async def start_run(
         swarm = await service.get_swarm(session, user.org_id, swarm_id)
     except NotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    run = await service.start_run(session, swarm, data.task, data.credential)
+    try:
+        run = await service.start_run(session, swarm, data.task, data.credential)
+    except NotEntitledError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     return RunRead.model_validate(run)
 
 

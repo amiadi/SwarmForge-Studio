@@ -11,6 +11,8 @@ syncer is the natural next step if callers need push updates (webhooks,
 SSE) instead of polling `GET /v1/runs/{id}`.
 """
 
+import json
+import logging
 import uuid
 from datetime import datetime, timezone
 
@@ -19,8 +21,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.client import Client, WorkflowExecutionStatus
 
 from app.api.config import get_settings
-from app.api.models import Run, RunStatus, SwarmDefinition
-from app.api.schemas import CredentialIn, SwarmDefinitionCreate
+from app.api.models import Connection, ConnectionKind, Run, RunStatus, SwarmDefinition
+from app.api.schemas import ConnectionCreate, CredentialIn, SwarmDefinitionCreate
+from app.api.secrets import decrypt_secret, encrypt_secret
+from app.connectors import deliver_webhook, generate_webhook_token, hash_webhook_token
 from app.durable.workflows import (
     SwarmAgentConfig,
     SwarmWorkflow,
@@ -28,11 +32,20 @@ from app.durable.workflows import (
     SwarmWorkflowResult,
 )
 
+logger = logging.getLogger(__name__)
+
 TASK_QUEUE = "swarmforge-swarm"
 
 
 class NotFoundError(Exception):
     pass
+
+
+class NotEntitledError(Exception):
+    """Raised when a request asks for something the org isn't entitled
+    to — e.g. `kind="platform"` credentials for an org other than the
+    one designated in `SWARMFORGE_UNLIMITED_ORG_ID`.
+    """
 
 
 async def create_swarm(
@@ -76,6 +89,25 @@ async def _temporal_client() -> Client:
     return await Client.connect(get_settings().temporal_address)
 
 
+def _resolve_credential(org_id: str, credential: CredentialIn) -> CredentialIn:
+    """Translates a `kind="platform"` credential into a real `api_key`
+    one, using the platform's own key — only for the designated
+    unlimited org (`SWARMFORGE_UNLIMITED_ORG_ID`). Every other kind
+    passes through unchanged; Temporal/the workflow never need to know
+    "platform" is a concept.
+    """
+    if credential.kind != "platform":
+        return credential
+    assert credential.provider is not None  # enforced by CredentialIn's validator
+    platform_key = get_settings().platform_api_key_for(org_id, credential.provider)
+    if platform_key is None:
+        raise NotEntitledError(
+            f"no platform key configured for provider {credential.provider!r} "
+            "for this org; bring your own api_key instead"
+        )
+    return CredentialIn(kind="api_key", api_key=platform_key)
+
+
 def _workflow_input(
     swarm: SwarmDefinition, task: str, credential: CredentialIn
 ) -> SwarmWorkflowInput:
@@ -94,6 +126,7 @@ def _workflow_input(
 async def start_run(
     session: AsyncSession, swarm: SwarmDefinition, task: str, credential: CredentialIn
 ) -> Run:
+    credential = _resolve_credential(swarm.org_id, credential)
     now = datetime.now(timezone.utc)
     run = Run(
         org_id=swarm.org_id,
@@ -161,6 +194,7 @@ async def _sync_run_from_temporal(session: AsyncSession, run: Run) -> None:
         run.updated_at = datetime.now(timezone.utc)
         await session.commit()
         await session.refresh(run)
+        await _notify_outbound_webhooks(session, run)
     elif description.status in (
         WorkflowExecutionStatus.FAILED,
         WorkflowExecutionStatus.TERMINATED,
@@ -172,3 +206,155 @@ async def _sync_run_from_temporal(session: AsyncSession, run: Run) -> None:
         run.updated_at = datetime.now(timezone.utc)
         await session.commit()
         await session.refresh(run)
+        await _notify_outbound_webhooks(session, run)
+
+
+async def _notify_outbound_webhooks(session: AsyncSession, run: Run) -> None:
+    """Best-effort: a delivery failure is logged, never raised — a
+    broken callback URL shouldn't make the run itself look failed.
+    """
+    result = await session.scalars(
+        select(Connection).where(
+            Connection.org_id == run.org_id,
+            Connection.kind == ConnectionKind.webhook_outbound,
+        )
+    )
+    payload = {
+        "run_id": run.id,
+        "swarm_id": run.swarm_id,
+        "status": run.status.value,
+        "result": run.result,
+        "error": run.error,
+    }
+    for connection in result.all():
+        callback_url = connection.config.get("callback_url")
+        if not callback_url:
+            continue
+        try:
+            await deliver_webhook(callback_url, payload)
+        except Exception:
+            logger.exception(
+                "failed delivering outbound webhook %s for run %s", connection.id, run.id
+            )
+
+
+# --- Connections (Phase 4: integrations) -----------------------------------
+
+
+def _connection_secret_payload(data: ConnectionCreate) -> dict:
+    secret = data.secret or {}  # enforced non-empty for these two kinds by ConnectionCreate
+    # run_credential is optional on every kind that can auto-trigger a
+    # run from an inbound event (github, slack, webhook_inbound): the
+    # credential to use when the event itself doesn't carry one.
+    run_credential = secret.get("run_credential")
+    if data.kind == ConnectionKind.github:
+        return {
+            "token": secret["token"],
+            "webhook_secret": secret.get("webhook_secret"),
+            "run_credential": run_credential,
+        }
+    if data.kind == ConnectionKind.slack:
+        return {
+            "bot_token": secret["bot_token"],
+            "signing_secret": secret["signing_secret"],
+            "run_credential": run_credential,
+        }
+    return {}
+
+
+async def create_connection(
+    session: AsyncSession, org_id: str, data: ConnectionCreate
+) -> tuple[Connection, str | None]:
+    """Returns the new connection and, only for `webhook_inbound`, the
+    one-time raw trigger token (callers must save it — it's never
+    retrievable again, only its hash is stored).
+    """
+    now = datetime.now(timezone.utc)
+    raw_webhook_token: str | None = None
+    token_hash: str | None = None
+    encrypted_secret: str | None = None
+
+    if data.kind == ConnectionKind.webhook_inbound:
+        raw_webhook_token = generate_webhook_token()
+        token_hash = hash_webhook_token(raw_webhook_token)
+        if data.secret:
+            encrypted_secret = encrypt_secret(json.dumps(data.secret))
+    elif data.kind != ConnectionKind.webhook_outbound:
+        encrypted_secret = encrypt_secret(json.dumps(_connection_secret_payload(data)))
+
+    connection = Connection(
+        org_id=org_id,
+        kind=data.kind,
+        name=data.name,
+        config=data.config,
+        encrypted_secret=encrypted_secret,
+        token_hash=token_hash,
+        created_at=now,
+        updated_at=now,
+    )
+    session.add(connection)
+    await session.commit()
+    await session.refresh(connection)
+    return connection, raw_webhook_token
+
+
+async def list_connections(session: AsyncSession, org_id: str) -> list[Connection]:
+    result = await session.scalars(
+        select(Connection).where(Connection.org_id == org_id).order_by(Connection.created_at)
+    )
+    return list(result.all())
+
+
+async def get_connection(session: AsyncSession, org_id: str, connection_id: str) -> Connection:
+    connection = await session.get(Connection, connection_id)
+    if connection is None or connection.org_id != org_id:
+        raise NotFoundError(f"no connection with id {connection_id!r}")
+    return connection
+
+
+async def delete_connection(session: AsyncSession, org_id: str, connection_id: str) -> None:
+    connection = await get_connection(session, org_id, connection_id)
+    await session.delete(connection)
+    await session.commit()
+
+
+def decrypt_connection_secret(connection: Connection) -> dict:
+    if not connection.encrypted_secret:
+        return {}
+    return json.loads(decrypt_secret(connection.encrypted_secret))
+
+
+async def find_inbound_webhook_connection(
+    session: AsyncSession, raw_token: str
+) -> Connection | None:
+    """Looks up a `webhook_inbound` connection by the raw bearer token an
+    external caller presents — the caller isn't a human with a Zitadel
+    login, so this is the whole authentication for that request.
+    """
+    token_hash = hash_webhook_token(raw_token)
+    result = await session.scalars(
+        select(Connection).where(
+            Connection.kind == ConnectionKind.webhook_inbound,
+            Connection.token_hash == token_hash,
+        )
+    )
+    return result.first()
+
+
+async def trigger_run_from_webhook(
+    session: AsyncSession, connection: Connection, task: str, credential: CredentialIn | None
+) -> Run:
+    swarm_id = connection.config["swarm_id"]
+    swarm = await get_swarm(session, connection.org_id, swarm_id)
+
+    if credential is None:
+        stored = decrypt_connection_secret(connection)
+        stored_credential = stored.get("run_credential")
+        if not stored_credential:
+            raise ValueError(
+                "no credential was given in the webhook request, and this connection has no "
+                "stored default run_credential"
+            )
+        credential = CredentialIn(**stored_credential)
+
+    return await start_run(session, swarm, task, credential)

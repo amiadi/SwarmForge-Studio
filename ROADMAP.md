@@ -123,9 +123,47 @@ SaaS platform for building and coordinating multi-agent swarms.
   verifying real JWTs (fake JWKS lookup only, no live Zitadel needed for
   the test suite).
 
-## Phase 4 — Integrations
-- GitHub, Slack, webhooks, plugin/tool SDK for third-party tool calls
-- Connector framework so new integrations don't require core changes
+## Phase 4 — Integrations (done)
+- Connector framework: an org-scoped, encrypted-at-rest `Connection`
+  (`app/api/models.py`, `app/api/secrets.py`) for a GitHub token, a
+  Slack bot token, or a webhook — a deliberately different rule than an
+  LLM run credential (never stored), since the platform itself uses a
+  connector credential later, unattended. `POST/GET/DELETE
+  /v1/connections` manage them.
+- GitHub (`app/connectors/github.py`): create issues/comments, read
+  files, via a stored token; `POST /v1/webhooks/github/{id}` verifies
+  GitHub's `X-Hub-Signature-256` and can trigger a run on
+  `pull_request` opened/reopened.
+- Slack (`app/connectors/slack.py`): post messages via a stored bot
+  token; `POST /v1/webhooks/slack/{id}` verifies Slack's signature,
+  starts a run from a slash command, and posts the result back once it
+  finishes.
+- Generic webhooks (`app/connectors/webhooks.py`): a per-connection
+  bearer token (only its hash stored) triggers a run from anything else
+  (`POST /v1/webhooks/trigger/{token}`); every run completion delivers
+  to the org's configured callback URL, best-effort.
+- Tool SDK (`app/tools/plugins.py`): a separately pip-installed package
+  declares a `swarmforge.tools` entry point; `app/durable/worker.py`
+  discovers and registers every one automatically — no core-repo change
+  needed to add a third-party tool.
+- Default free-tier LLM connectors (Qwen/GLM/OpenRouter): added as a
+  fourth credential kind, `"platform"` — **not** free for every org,
+  by design. Each org still brings its own key for these providers
+  (`kind="api_key"`, same as any BYOK vendor) unless it's the one org
+  named in `SWARMFORGE_UNLIMITED_ORG_ID`, which gets the platform's own
+  key instead (`SWARMFORGE_PLATFORM_API_KEYS`). Scoped this way because
+  a shared platform key would pool every org's usage against one
+  provider-side rate limit, and some providers' terms restrict serving
+  third-party traffic through one account's key — worth re-verifying
+  current terms/limits before leaning on this further.
+- A fully-provisioned environment out of the box
+  (`deploy/seed_admin_org.py`): creates a Zitadel org, the
+  "SwarmForge Studio API" project with its three roles, and an admin
+  user (defaults: `amiadi29@gmail.com` / username `AMIADI`) holding the
+  `admin` role — with a freshly generated, one-time-shown password
+  (never hardcoded, never stored), required to change on first login.
+  Verified against a real, freshly bootstrapped Zitadel instance: the
+  script's own API calls, and a real browser login as the seeded user.
 
 ## Phase 5 — Security & compliance
 - Secrets management, audit logging, least-privilege execution sandboxing

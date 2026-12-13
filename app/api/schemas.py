@@ -12,7 +12,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
-from app.api.models import RunStatus
+from app.api.models import ConnectionKind, RunStatus
 
 
 class AgentConfigIn(BaseModel):
@@ -45,15 +45,23 @@ class SwarmDefinitionRead(BaseModel):
 
 
 class CredentialIn(BaseModel):
-    """One of the three credential kinds `RunAgentStepInput.to_credential`
-    understands. Required fields depend on `kind`; see its validator.
+    """One of the four credential kinds a run can use. `api_key`,
+    `subscription`, and `local` map straight onto
+    `RunAgentStepInput.to_credential`. `platform` is Phase 4: use the
+    platform's own key for a free-tier provider (qwencloud/zai/
+    openrouter) instead of the caller's own — only honored for the one
+    org designated in `SWARMFORGE_UNLIMITED_ORG_ID`
+    (`app.api.config.Settings.platform_api_key_for`); every other org
+    gets a 403 and must bring its own key for that provider, the same as
+    any other BYOK vendor.
     """
 
-    kind: Literal["api_key", "subscription", "local"]
+    kind: Literal["api_key", "subscription", "local", "platform"]
     api_key: str | None = None
     subscription_provider: str | None = None
     access_token: str | None = None
     api_base: str | None = None
+    provider: str | None = None
 
     @model_validator(mode="after")
     def _check_required_fields(self) -> "CredentialIn":
@@ -65,7 +73,61 @@ class CredentialIn(BaseModel):
             )
         if self.kind == "local" and not self.api_base:
             raise ValueError("api_base is required when kind='local'")
+        if self.kind == "platform" and not self.provider:
+            raise ValueError("provider is required when kind='platform'")
         return self
+
+
+class ConnectionCreate(BaseModel):
+    """`secret` is whatever `kind` needs, held only long enough to
+    encrypt it (`app.api.secrets.encrypt_secret`) — see
+    `app.api.models.Connection`'s docstring for its shape per kind.
+    Omitted for `webhook_outbound` (the callback URL isn't secret) and
+    `webhook_inbound` (the trigger token is generated server-side, not
+    supplied by the caller).
+    """
+
+    kind: ConnectionKind
+    name: str
+    config: dict = Field(default_factory=dict)
+    secret: dict | None = None
+
+    @model_validator(mode="after")
+    def _check_required_fields(self) -> "ConnectionCreate":
+        if self.kind == ConnectionKind.github and not (self.secret and self.secret.get("token")):
+            raise ValueError("secret.token is required for kind='github'")
+        if self.kind == ConnectionKind.slack and not (
+            self.secret and self.secret.get("bot_token") and self.secret.get("signing_secret")
+        ):
+            raise ValueError(
+                "secret.bot_token and secret.signing_secret are required for kind='slack'"
+            )
+        if self.kind == ConnectionKind.webhook_outbound and not self.config.get("callback_url"):
+            raise ValueError("config.callback_url is required for kind='webhook_outbound'")
+        if self.kind == ConnectionKind.webhook_inbound and not self.config.get("swarm_id"):
+            raise ValueError("config.swarm_id is required for kind='webhook_inbound'")
+        return self
+
+
+class ConnectionRead(BaseModel):
+    id: str
+    org_id: str
+    kind: ConnectionKind
+    name: str
+    config: dict
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class ConnectionCreatedRead(ConnectionRead):
+    """Returned only from the create endpoint: `webhook_token` is the
+    one and only time a `webhook_inbound` connection's raw trigger token
+    is shown — only its hash is stored, so it can't be retrieved again.
+    """
+
+    webhook_token: str | None = None
 
 
 class RunCreate(BaseModel):

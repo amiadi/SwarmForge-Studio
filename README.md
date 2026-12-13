@@ -59,6 +59,20 @@ one — but pass it when yours does, e.g. a vLLM server started with
 `--api-key <key>`: `LocalCredential(api_base="http://localhost:8000/v1", api_key="<key>")`
 sends it as the `Authorization: Bearer <key>` header vLLM checks.
 
+A fourth kind, `kind="platform"` (Phase 4, `app/api/schemas.py`'s
+`CredentialIn`), lets the API layer use its own key for a named
+free-tier provider (`qwencloud`, `zai`, `openrouter`) instead of the
+caller's — but only for the one org named in `SWARMFORGE_UNLIMITED_ORG_ID`
+(see "Auth & multi-tenancy" below); every other org gets a 403 and must
+bring its own key for that provider, same as any other BYOK vendor. This
+is deliberately *not* "free for everyone": these providers' free tiers
+carry rate limits that would be shared across every org on the platform,
+and some providers' terms restrict serving third-party traffic through
+one account's key — worth re-checking before relying on one in
+production. `SWARMFORGE_PLATFORM_API_KEYS` (a JSON object, e.g.
+`{"qwencloud": "sk-..."}`) supplies the actual keys; unset, "platform"
+credentials are accepted syntactically but entitled to nothing.
+
 ## Agent orchestration (`app/agents`, `app/durable`)
 
 `app/agents/graph.py` runs a sequence of `AgentSpec`s (name/model/
@@ -198,6 +212,31 @@ unifying them — see
    Zitadel's standard OIDC Authorization Code flow — the resulting
    token is what callers send as `Authorization: Bearer <token>`.
 
+### A ready-to-use environment out of the box
+
+`deploy/seed_admin_org.py` automates steps 2–4 above (and creates the
+org and an admin user too), so there's a working org/project/roles/admin
+immediately instead of starting from zero. It needs a Zitadel
+service-account Personal Access Token with the `IAM_OWNER` role first —
+Zitadel has no bootstrap-time way to hand one out itself, so that part
+is a one-time manual step (console → Users → Service Accounts → New →
+its own Personal Access Tokens → New; then Instance Settings → add it as
+an `Iam Owner`) spelled out in full in the script's own docstring. Then:
+
+```bash
+ZITADEL_SEED_PAT=<token> python -m deploy.seed_admin_org
+```
+
+By default this creates an org ("SwarmForge Platform"), the
+"SwarmForge Studio API" project with its three roles, and an admin user
+for `amiadi29@gmail.com` (username `AMIADI`) holding the `admin` role —
+with a freshly generated password, printed once (never hardcoded,
+never stored) and required to change on first login. Pass `--org-name`,
+`--user-email`, `--username`, or `--role` to seed something else. Set
+`SWARMFORGE_UNLIMITED_ORG_ID` (see the credentials section above) to the
+org id it prints, to also give that org the platform's own keys for the
+free-tier connectors.
+
 ### Configuration (`app/api/config.py`)
 
 - `SWARMFORGE_ZITADEL_ISSUER` — Zitadel's externally-visible URL; must
@@ -212,6 +251,59 @@ unifying them — see
   does on the host, so the JWKS has to be fetched from the `zitadel`
   service's own docker-network address instead
   (`docker-compose.yml` sets this already).
+
+## Integrations (`app/connectors`, `app/tools/plugins.py`; Phase 4)
+
+An org's connection to an external system — a GitHub token, a Slack bot
+token, a webhook — is stored (encrypted at rest, `app/api/secrets.py`)
+as a `Connection` (`app/api/models.py`), scoped by `org_id` the same way
+a swarm or run is. This is a deliberately different rule than an LLM run
+credential (never stored — see "LLM providers" above): a connector
+credential has no per-request caller to supply it fresh, since the
+platform itself uses it later, unattended, to react to a webhook or post
+a message. `SWARMFORGE_SECRETS_KEY` (generate with
+`python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`)
+has to be set before creating or reading one.
+
+`POST/GET/DELETE /v1/connections` manage them (`editor`+ to create,
+`admin`+ to delete). Four kinds:
+- **`github`**: `secret.token` (a PAT or GitHub App installation token)
+  for `app.connectors.github.GitHubConnector`'s API calls (create an
+  issue, comment on a PR, read a file); `secret.webhook_secret` to
+  verify `POST /v1/webhooks/github/{connection_id}`'s
+  `X-Hub-Signature-256` HMAC. `config.swarm_id` + `secret.run_credential`
+  (shaped like `RunCreate.credential`) make a `pull_request`
+  opened/reopened event trigger a run automatically.
+- **`slack`**: `secret.bot_token` + `secret.signing_secret`, the same
+  pattern — `POST /v1/webhooks/slack/{connection_id}` verifies Slack's
+  `X-Slack-Signature`/`X-Slack-Request-Timestamp` HMAC on a slash
+  command, acks within Slack's 3-second window, and posts the run's
+  result back to the channel once it finishes (polling in the
+  background — see `app/api/routers/webhooks.py`'s
+  `_run_and_post_to_slack`).
+- **`webhook_inbound`**: for anything else that isn't a human with a
+  Zitadel login (a CI job, another SaaS) — `POST
+  /v1/webhooks/trigger/{token}` with `{"task": "...", "credential":
+  {...}}` (the credential's optional if the connection already has a
+  stored `run_credential`) starts a run. The token is generated
+  server-side and shown exactly once at creation; only its sha256 is
+  stored, so losing it means creating a new connection.
+- **`webhook_outbound`**: `config.callback_url` — every run belonging to
+  the org that completes gets POSTed there (`{run_id, swarm_id, status,
+  result, error}`), best-effort; a broken callback is logged, never
+  fails the run itself.
+
+Third-party tools (`app/tools/plugins.py`) don't need core-repo changes:
+a separately pip-installed package declares a `swarmforge.tools` entry
+point in its own `pyproject.toml`,
+```toml
+[project.entry-points."swarmforge.tools"]
+my_tools = "my_package.tools:get_tools"
+```
+pointing at a `ToolSpec`, an iterable of them, or a zero-argument
+callable returning either — `app/durable/worker.py` discovers and
+registers every one automatically on startup, the same as a tool
+registered directly in this repo.
 
 ## Mission Objective
 The goal of this project is to automate the creation of a standard Python project structure, verify GitHub connectivity, and ensure baseline code quality through automated checks — and to grow into a platform for building and coordinating multi-agent swarms. See [ROADMAP.md](ROADMAP.md) for the phased plan.
