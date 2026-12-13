@@ -1,0 +1,79 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: temporal
+  labels:
+    {{- include "swarmforge.labels" . | nindent 4 }}
+spec:
+  selector:
+    {{- include "swarmforge.selector" "temporal" | nindent 4 }}
+  ports:
+    - name: grpc
+      port: 7233
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: temporal
+  labels:
+    {{- include "swarmforge.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "swarmforge.selector" "temporal" | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "swarmforge.selector" "temporal" | nindent 8 }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      enableServiceLinks: false
+      initContainers:
+        {{- include "swarmforge.dbInit" (dict "root" . "databases" "") | nindent 8 }}
+      containers:
+        - name: temporal
+          image: {{ .Values.images.temporal }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: DB
+              value: postgres12
+            - name: DB_PORT
+              value: {{ .Values.database.port | quote }}
+            - name: POSTGRES_SEEDS
+              value: {{ include "swarmforge.dbHost" . | quote }}
+            - name: POSTGRES_USER
+              value: {{ .Values.database.user | quote }}
+            - name: POSTGRES_PWD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: db-password
+            - name: POSTGRES_TLS_ENABLED
+              value: {{ ne .Values.database.sslmode "disable" | quote }}
+            - name: DBNAME
+              value: temporal
+            - name: VISIBILITY_DBNAME
+              value: temporal_visibility
+            # auto-setup listens on the pod IP.
+            - name: BIND_ON_IP
+              value: 0.0.0.0
+            - name: TEMPORAL_BROADCAST_ADDRESS
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+          ports:
+            - containerPort: 7233
+          readinessProbe:
+            tcpSocket:
+              port: 7233
+            periodSeconds: 10
+            initialDelaySeconds: 15
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+      volumes:
+        {{- include "swarmforge.dbInitVolume" . | nindent 8 }}

@@ -1,0 +1,24 @@
+# Reverse proxy for deploy/compose/docker-compose.prod.yml. The installer
+# fills the {$...} values through the proxy container's environment:
+#   SWARMFORGE_CADDY_TLS = "/certs/tls.crt /certs/tls.key"  (your own
+#                          certificate, or one from the system's own CA)
+#                        = "you@example.com"  (Let's Encrypt, with that
+#                          address for expiry notices)
+{
+	admin off
+}
+
+{$SWARMFORGE_API_HOST} {
+	tls {$SWARMFORGE_CADDY_TLS}
+	encode gzip
+	reverse_proxy api:8000
+}
+
+{$SWARMFORGE_AUTH_HOST} {
+	tls {$SWARMFORGE_CADDY_TLS}
+	# Zitadel's login UI is its own service under /ui/v2/login; everything
+	# else is Zitadel itself, which speaks HTTP/2 without TLS (h2c) inside
+	# the stack's private network.
+	reverse_proxy /ui/v2/login/* zitadel-login:3000
+	reverse_proxy h2c://zitadel:8080
+}

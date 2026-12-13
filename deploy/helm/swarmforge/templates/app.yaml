@@ -1,0 +1,160 @@
+{{- $secret := .Values.secrets.existingSecret -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+  labels:
+    {{- include "swarmforge.labels" . | nindent 4 }}
+spec:
+  selector:
+    {{- include "swarmforge.selector" "api" | nindent 4 }}
+  ports:
+    - name: http
+      port: 8000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  labels:
+    {{- include "swarmforge.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.api.replicas }}
+  selector:
+    matchLabels:
+      {{- include "swarmforge.selector" "api" | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "swarmforge.selector" "api" | nindent 8 }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      enableServiceLinks: false
+      securityContext:
+        {{- include "swarmforge.podSecurity" . | nindent 8 }}
+      initContainers:
+        {{- include "swarmforge.dbInit" (dict "root" . "databases" "swarmforge") | nindent 8 }}
+        - name: migrate
+          image: {{ .Values.images.api }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          command: ["alembic", "upgrade", "head"]
+          env:
+            - name: SWARMFORGE_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: database-url
+          securityContext:
+            {{- include "swarmforge.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      containers:
+        - name: api
+          image: {{ .Values.images.api }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          command: ["uvicorn", "app.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*"]
+          env:
+            - name: SWARMFORGE_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: database-url
+            - name: SWARMFORGE_SECRETS_KEYS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: swarmforge-secrets-keys
+            - name: SWARMFORGE_TEMPORAL_ADDRESS
+              value: temporal:7233
+            - name: SWARMFORGE_ZITADEL_ISSUER
+              value: {{ include "swarmforge.authURL" . | quote }}
+            - name: SWARMFORGE_ZITADEL_JWKS_URL
+              value: http://zitadel:8080/oauth/v2/keys
+            - name: SWARMFORGE_HSTS_MAX_AGE_SECONDS
+              value: {{ .Values.api.hstsMaxAgeSeconds | quote }}
+            - name: SWARMFORGE_UNLIMITED_ORG_ID
+              value: {{ .Values.api.unlimitedOrgId | quote }}
+          ports:
+            - containerPort: 8000
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8000
+            periodSeconds: 10
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8000
+            periodSeconds: 20
+            initialDelaySeconds: 10
+          {{- with .Values.api.resources }}
+          resources: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            {{- include "swarmforge.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            medium: Memory
+        {{- include "swarmforge.dbInitVolume" . | nindent 8 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+  labels:
+    {{- include "swarmforge.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.worker.replicas }}
+  selector:
+    matchLabels:
+      {{- include "swarmforge.selector" "worker" | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "swarmforge.selector" "worker" | nindent 8 }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      enableServiceLinks: false
+      securityContext:
+        {{- include "swarmforge.podSecurity" . | nindent 8 }}
+      containers:
+        - name: worker
+          image: {{ .Values.images.worker }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          env:
+            - name: TEMPORAL_ADDRESS
+              value: temporal:7233
+            - name: SWARMFORGE_TEMPORAL_ADDRESS
+              value: temporal:7233
+            - name: SWARMFORGE_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: database-url
+            - name: SWARMFORGE_SECRETS_KEYS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: swarmforge-secrets-keys
+          {{- with .Values.worker.resources }}
+          resources: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            {{- include "swarmforge.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            medium: Memory

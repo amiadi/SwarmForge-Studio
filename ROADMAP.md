@@ -213,8 +213,36 @@ Details and the known limits are in [docs/security](docs/security/README.md).
     jobs, auditing failed sign-ins (Zitadel keeps those), and code and
     image scanning (Phase 6).
 
-## Phase 6 — CI/CD & observability
-- Containerization (Docker), deployment target (k8s or serverless)
+## Phase 6 — CI/CD & observability (deployment done)
+- Containerization and deployment — done: `./install.sh`
+  (`installer/`, `deploy/compose/`, `deploy/helm/swarmforge/`,
+  `docs/deployment/README.md`).
+  - Detects Docker, Docker Swarm, k3s and any Kubernetes context; offers
+    to install k3s or Docker (with consent) when there's none.
+  - Guided questions with recommended answers, or fully unattended from
+    an answers file (one settings source for every target). DNS: your
+    domain or the system's own CoreDNS for a private zone. TLS: your
+    certificate, Let's Encrypt, or the system's own CA. Postgres: bundled
+    or yours.
+  - Pre-flight checks (OS, resources, free ports, registry access, route
+    clashes) stop before any change. Nothing outside the stack is changed
+    without consent: own network/namespace, no host DNS or firewall
+    changes.
+  - Same images everywhere: one compose file set for Docker and Swarm, a
+    Helm chart for k3s/Kubernetes, ready for Argo CD (`install.sh render`).
+    k3s is the recommended production target.
+  - Generated secrets, migrations, HTTPS health checks, idempotent
+    re-runs and rollback to the last healthy configuration
+    (`helm --atomic` on Kubernetes).
+  - The Zitadel seed is automatic on a fresh install: Zitadel creates a
+    one-day instance-owner token on first start and the installer runs
+    `deploy/seed_admin_org.py` with it once.
+  - CI (`.github/workflows/deploy.yml`): shellcheck, helm lint/template,
+    and full installs on compose, Swarm and k3d on every relevant pull
+    request. `.github/workflows/images.yml` publishes images to GHCR on
+    a version tag or by hand.
+  - Left for later: moving Temporal off the deprecated `auto-setup`
+    image, multi-node Swarm with shared storage, image and code scanning.
 - Structured logging, tracing (OpenTelemetry), metrics (Prometheus/Grafana)
 
 ## Phase 7 — Productization

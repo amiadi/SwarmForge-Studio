@@ -1,0 +1,6 @@
+apiVersion: v2
+name: swarmforge
+description: SwarmForge Studio (API, worker, Temporal, Zitadel, optional Postgres and DNS) for k3s and Kubernetes
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

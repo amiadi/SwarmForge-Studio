@@ -1,0 +1,78 @@
+{{- if .Values.ingress.enabled }}
+{{- $tls := .Values.ingress.tls }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: swarmforge
+  labels:
+    {{- include "swarmforge.labels" . | nindent 4 }}
+  annotations:
+    {{- if eq $tls.mode "letsencrypt" }}
+    cert-manager.io/issuer: swarmforge-letsencrypt
+    {{- end }}
+    {{- with .Values.ingress.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- if ne $tls.mode "none" }}
+  tls:
+    - hosts:
+        - {{ .Values.hosts.api | quote }}
+        - {{ .Values.hosts.auth | quote }}
+      secretName: {{ $tls.secretName }}
+  {{- end }}
+  rules:
+    - host: {{ .Values.hosts.api | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: api
+                port:
+                  number: 8000
+    - host: {{ .Values.hosts.auth | quote }}
+      http:
+        paths:
+          - path: /ui/v2/login
+            pathType: Prefix
+            backend:
+              service:
+                name: zitadel-login
+                port:
+                  number: 3000
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: zitadel
+                port:
+                  number: 8080
+{{- if eq $tls.mode "letsencrypt" }}
+---
+# A namespaced Issuer (not a ClusterIssuer), so the chart changes nothing
+# outside its own namespace.
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: swarmforge-letsencrypt
+  labels:
+    {{- include "swarmforge.labels" . | nindent 4 }}
+spec:
+  acme:
+    server: {{ $tls.letsencrypt.server }}
+    email: {{ required "ingress.tls.letsencrypt.email is required" $tls.letsencrypt.email | quote }}
+    privateKeySecretRef:
+      name: swarmforge-letsencrypt-account
+    solvers:
+      - http01:
+          ingress:
+            {{- with .Values.ingress.className }}
+            ingressClassName: {{ . }}
+            {{- end }}
+{{- end }}
+{{- end }}

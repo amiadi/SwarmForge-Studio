@@ -1,0 +1,238 @@
+"""The installer's pure parts: answers, rendered files, and that what it
+renders matches what the compose files and the Helm chart read."""
+
+from __future__ import annotations
+
+import json
+import re
+import stat
+from pathlib import Path
+
+import pytest
+
+from installer import config, render
+from installer.state import Workdir
+
+REPO = Path(__file__).resolve().parent.parent
+COMPOSE = REPO / "deploy" / "compose"
+CHART = REPO / "deploy" / "helm" / "swarmforge"
+
+
+def answers(**overrides) -> dict:
+    base = config.load_answers(None)
+    base.update(
+        {
+            "target": "compose",
+            "host_ip": "192.168.50.10",
+            "dns": {
+                "mode": "internal",
+                "domain": "swarmforge.internal",
+                "api_host": "api.swarmforge.internal",
+                "auth_host": "auth.swarmforge.internal",
+                "bind_ip": "192.168.50.10",
+                "port": 53,
+            },
+            "tls": {"mode": "internal", "cert_file": None, "key_file": None, "email": None},
+            "postgres": {
+                "mode": "bundled",
+                "host": None,
+                "port": 5432,
+                "user": "postgres",
+                "sslmode": "disable",
+            },
+        }
+    )
+    return config.deep_merge(base, overrides)
+
+
+SECRETS = {
+    "db_password": "p@ss/word:1",
+    "zitadel_masterkey": "m" * 32,
+    "zitadel_admin_password": "Admin-pass-1!aA",
+    "login_cookie_secret": "c" * 48,
+    "swarmforge_secrets_keys": "a2V5" * 11,
+}
+STATE = {"seed_pat_expires": "2030-01-01T00:00:00Z", "seed": {"org_id": "123"}}
+IMAGES = {"api": "swarmforge/api:abc", "worker": "swarmforge/worker:abc"}
+
+
+# -- answers -------------------------------------------------------------
+def test_defaults_alone_are_not_enough():
+    errors = config.validate(config.load_answers(None))
+    assert any("target" in e for e in errors)
+    assert any("host_ip" in e for e in errors)
+
+
+def test_complete_internal_answers_validate():
+    assert config.validate(answers()) == []
+
+
+def test_letsencrypt_needs_a_public_domain_and_standard_ports():
+    a = answers(tls={"mode": "letsencrypt", "email": "ops@example.com"}, ports={"http": 8080})
+    errors = config.validate(a)
+    assert any("public domain" in e for e in errors)
+    assert any("80 and 443" in e for e in errors)
+
+
+def test_external_postgres_needs_a_host():
+    errors = config.validate(answers(postgres={"mode": "external", "sslmode": "require"}))
+    assert any("postgres.host" in e for e in errors)
+
+
+def test_same_host_for_api_and_auth_is_rejected():
+    a = answers()
+    a["dns"]["auth_host"] = a["dns"]["api_host"]
+    assert any("different" in e for e in config.validate(a))
+
+
+def test_unknown_keys_in_answers_file_are_rejected(tmp_path):
+    path = tmp_path / "a.json"
+    path.write_text(json.dumps({"target": "compose", "tsl": {}}))
+    with pytest.raises(ValueError, match="unknown keys"):
+        config.load_answers(path)
+
+
+def test_example_answers_file_loads():
+    example = REPO / "docs" / "deployment" / "answers.example.json"
+    loaded = config.load_answers(example)
+    assert loaded["target"] in config.TARGETS
+
+
+def test_urls_include_a_non_standard_port():
+    a = answers(ports={"http": 8080, "https": 8443})
+    assert config.auth_url(a) == "https://auth.swarmforge.internal:8443"
+    assert config.api_url(answers()) == "https://api.swarmforge.internal"
+
+
+# -- compose ---------------------------------------------------------------
+def referenced_variables() -> set[str]:
+    """${NAME...} in the compose files and {$NAME} in the Caddyfile,
+    without a default value."""
+    names: set[str] = set()
+    for path in COMPOSE.glob("docker-compose*.yml"):
+        for match in re.finditer(r"\$\{([A-Z0-9_]+)([^}]*)\}", path.read_text()):
+            if not match.group(2).startswith(":-"):
+                names.add(match.group(1))
+    names |= set(re.findall(r"\{\$([A-Z0-9_]+)\}", (COMPOSE / "Caddyfile").read_text()))
+    return names
+
+
+def test_compose_env_provides_every_variable_the_files_need(tmp_path):
+    env = render.compose_env(answers(), SECRETS, STATE, tmp_path, IMAGES)
+    missing = referenced_variables() - set(env)
+    assert not missing, f"compose files read variables the installer doesn't set: {missing}"
+
+
+def test_database_url_escapes_the_password(tmp_path):
+    env = render.compose_env(answers(), SECRETS, STATE, tmp_path, IMAGES)
+    assert env["SWARMFORGE_DB_PASSWORD_URLENC"] == "p%40ss%2Fword%3A1"
+    url = render.database_url(answers(), SECRETS)
+    assert url == "postgresql+asyncpg://postgres:p%40ss%2Fword%3A1@postgres:5432/swarmforge"
+
+
+def test_external_postgres_with_tls():
+    a = answers(
+        postgres={
+            "mode": "external",
+            "host": "db.example.com",
+            "port": 6432,
+            "user": "sf",
+            "sslmode": "require",
+        }
+    )
+    assert render.database_url(a, SECRETS).endswith("@db.example.com:6432/swarmforge?ssl=require")
+    assert render.zitadel_dsn(a, SECRETS).endswith("/zitadel?sslmode=require")
+
+
+def test_env_file_quotes_values_and_refuses_quotes():
+    text = render.env_file_text({"B": "x$y", "A": "1"})
+    assert text.splitlines()[1:] == ["A='1'", "B='x$y'"]
+    with pytest.raises(ValueError):
+        render.env_file_text({"A": "it's"})
+
+
+def test_compose_files_follow_the_answers():
+    names = [p.name for p in render.compose_files(answers(), REPO)]
+    assert names == [
+        "docker-compose.prod.yml",
+        "docker-compose.postgres.yml",
+        "docker-compose.dns.yml",
+    ]
+    swarm = answers(target="swarm", postgres={"mode": "external"}, dns={"mode": "existing"})
+    assert [p.name for p in render.compose_files(swarm, REPO)] == ["docker-compose.prod.yml"]
+    for path in render.compose_files(answers(), REPO):
+        assert path.exists()
+
+
+def test_caddy_tls_setting():
+    assert render.caddy_tls(answers()) == "/certs/tls.crt /certs/tls.key"
+    le = answers(tls={"mode": "letsencrypt", "email": "ops@example.com"})
+    assert render.caddy_tls(le) == "ops@example.com"
+
+
+# -- DNS -------------------------------------------------------------------
+def test_zone_file_answers_for_both_hosts():
+    zone = render.zone_file(answers(), serial=2026010101)
+    assert "$ORIGIN swarmforge.internal." in zone
+    assert "api IN A 192.168.50.10" in zone
+    assert "auth IN A 192.168.50.10" in zone
+    assert "2026010101" in zone
+
+
+def test_corefile_never_forwards():
+    core = render.corefile(answers())
+    assert core.startswith("#")
+    assert "swarmforge.internal:53" in core
+    assert "forward" not in core.replace("never\n# forwards", "")
+
+
+# -- Kubernetes --------------------------------------------------------------
+def test_kubernetes_secret_has_every_key_the_chart_reads():
+    used: set[str] = set()
+    for path in (CHART / "templates").glob("*.yaml"):
+        used |= set(
+            re.findall(r"secretKeyRef:\s*\n\s*name:[^\n]*\n\s*key:\s*([\w-]+)", path.read_text())
+        )
+    secret = render.kubernetes_secret(answers(target="k3s"), SECRETS, "swarmforge")
+    assert used, "no secretKeyRef found in the chart"
+    assert used <= set(secret["stringData"])
+
+
+def test_helm_values_match_the_chart_defaults_shape():
+    import_values = render.helm_values(answers(target="k3s"), STATE, IMAGES)
+    defaults_text = (CHART / "values.yaml").read_text()
+    for top in import_values:
+        assert re.search(rf"^{top}:", defaults_text, re.M), f"{top} isn't a key in values.yaml"
+    assert import_values["dns"]["enabled"] is True
+    assert import_values["dns"]["targetIP"] == "192.168.50.10"
+    assert import_values["api"]["unlimitedOrgId"] == "123"
+
+
+# -- state -------------------------------------------------------------------
+def test_secrets_are_generated_once_and_kept_private(tmp_path):
+    wd = Workdir(tmp_path / "wd")
+    wd.ensure()
+    first = wd.ensure_secrets()
+    second = wd.ensure_secrets()
+    assert first == second
+    assert stat.S_IMODE(wd.secrets_file.stat().st_mode) == 0o600
+    assert stat.S_IMODE(wd.path.stat().st_mode) == 0o700
+    import base64
+
+    assert len(base64.urlsafe_b64decode(first["swarmforge_secrets_keys"])) == 32
+    assert re.search(r"[A-Z]", first["zitadel_admin_password"])
+    assert re.search(r"[^A-Za-z0-9]", first["zitadel_admin_password"])
+
+
+def test_provided_secret_wins(tmp_path):
+    wd = Workdir(tmp_path)
+    wd.ensure()
+    assert wd.ensure_secrets({"db_password": "given"})["db_password"] == "given"
+
+
+def test_first_install_state_is_fixed(tmp_path):
+    wd = Workdir(tmp_path)
+    state = wd.first_install_state({})
+    again = wd.first_install_state(dict(state))
+    assert state == again
+    assert state["seed_pat_expires"] > state["created_at"]

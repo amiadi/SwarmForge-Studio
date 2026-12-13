@@ -1,0 +1,27 @@
+# Bundled Postgres for deploy/compose/docker-compose.prod.yml — added by
+# the installer when you choose "use the system's own Postgres". With an
+# existing Postgres this file is left out and SWARMFORGE_DB_HOST points
+# at your server instead.
+services:
+  postgres:
+    image: ${SWARMFORGE_POSTGRES_IMAGE:-postgres:15.20}
+    environment:
+      POSTGRES_USER: ${SWARMFORGE_DB_USER:?}
+      POSTGRES_PASSWORD: ${SWARMFORGE_DB_PASSWORD:?}
+      POSTGRES_DB: swarmforge
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    # Not published on the host: only the stack's own services reach it.
+    networks: [internal]
+    restart: unless-stopped
+    deploy:
+      placement:
+        constraints: ["node.role == manager"]
+
+volumes:
+  postgres-data:

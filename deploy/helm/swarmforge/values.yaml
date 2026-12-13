@@ -1,0 +1,81 @@
+# SwarmForge Studio Helm chart. `./install.sh` writes a values file for
+# you; these are the defaults. Every secret comes from one Kubernetes
+# Secret (`secrets.existingSecret`) so nothing secret lives in a values
+# file. With Argo CD, keep this chart and your values in Git and create
+# that Secret with your secrets tool (Sealed Secrets, External Secrets...).
+
+images:
+  api: ghcr.io/amiadi/swarmforge-studio-api:latest
+  worker: ghcr.io/amiadi/swarmforge-studio-worker:latest
+  pullPolicy: IfNotPresent
+  postgres: postgres:15.20
+  temporal: temporalio/auto-setup:1.29.7
+  zitadel: ghcr.io/zitadel/zitadel:v4.16.0
+  zitadelLogin: ghcr.io/zitadel/zitadel-login:v4.16.0
+  coredns: coredns/coredns:1.15.0
+imagePullSecrets: []
+
+secrets:
+  # Keys: db-password, zitadel-masterkey, zitadel-admin-password,
+  # login-cookie-secret, swarmforge-secrets-keys. Optional: db-user
+  # (defaults to database.user below).
+  existingSecret: swarmforge-secrets
+
+hosts:
+  api: api.swarmforge.internal
+  auth: auth.swarmforge.internal
+  # Public HTTPS port the hostnames are reached on (443 unless your
+  # ingress controller listens elsewhere).
+  httpsPort: 443
+
+database:
+  # true: run Postgres in the cluster (a StatefulSet with a volume).
+  # false: use your own server at host/port below.
+  bundled: true
+  host: ""
+  port: 5432
+  user: postgres
+  sslmode: disable
+  storageSize: 10Gi
+  storageClass: ""
+
+ingress:
+  enabled: true
+  className: ""   # empty = the cluster default (Traefik on k3s)
+  annotations: {}
+  tls:
+    # existing: a TLS Secret you (or the installer) created, named below.
+    # letsencrypt: cert-manager issues it; needs cert-manager installed
+    #   and both hostnames reachable from the internet on port 80.
+    # none: plain HTTP (only for a test cluster).
+    mode: existing
+    secretName: swarmforge-tls
+    letsencrypt:
+      email: ""
+      server: https://acme-v02.api.letsencrypt.org/directory
+
+# The system's own DNS server (CoreDNS), authoritative for one zone only.
+dns:
+  enabled: false
+  zone: swarmforge.internal
+  # Address the hostnames resolve to (your ingress / node address).
+  targetIP: ""
+  service:
+    type: LoadBalancer
+    port: 53
+    loadBalancerIP: ""
+
+api:
+  replicas: 1
+  hstsMaxAgeSeconds: 15552000
+  unlimitedOrgId: ""
+  resources: {}
+worker:
+  replicas: 1
+  resources: {}
+zitadel:
+  # The instance-owner token for the one-time seed step expires at this
+  # time (written on the first start only).
+  seedPatExpires: "2000-01-01T00:00:00Z"
+  bootstrapStorageSize: 64Mi
+  storageClass: ""

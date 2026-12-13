@@ -1,0 +1,27 @@
+# The system's own DNS server (plain Docker): answers only for the
+# SwarmForge zone (for example swarmforge.internal) and forwards nothing,
+# so it can't change how anything else on your network resolves names.
+# It listens on one address you pick (SWARMFORGE_DNS_BIND_IP), never on
+# the host's own resolver address. Point clients' DNS (or a conditional
+# forwarder for the zone on your existing DNS server) at that address.
+services:
+  dns:
+    image: ${SWARMFORGE_COREDNS_IMAGE:-coredns/coredns:1.15.0}
+    command: ["-conf", "/etc/coredns/Corefile"]
+    read_only: true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - type: bind
+        source: ${SWARMFORGE_WORKDIR:?}/dns
+        target: /etc/coredns
+        read_only: true
+    ports:
+      - "${SWARMFORGE_DNS_BIND_IP:?}:${SWARMFORGE_DNS_PORT:-53}:53/udp"
+      - "${SWARMFORGE_DNS_BIND_IP:?}:${SWARMFORGE_DNS_PORT:-53}:53/tcp"
+    networks: [internal]
+    restart: unless-stopped

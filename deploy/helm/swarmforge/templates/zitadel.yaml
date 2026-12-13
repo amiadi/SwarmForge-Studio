@@ -1,0 +1,197 @@
+# Zitadel and its login UI run in one pod: they share the bootstrap
+# volume where Zitadel writes the login UI's service token (and, on the
+# first start only, the installer's short-lived seed token).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: zitadel-bootstrap
+  labels:
+    {{- include "swarmforge.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: ["ReadWriteOnce"]
+  {{- with .Values.zitadel.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.zitadel.bootstrapStorageSize }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: zitadel
+  labels:
+    {{- include "swarmforge.labels" . | nindent 4 }}
+  annotations:
+    # Zitadel speaks HTTP/2 without TLS (h2c) inside the cluster.
+    traefik.ingress.kubernetes.io/service.serversscheme: h2c
+spec:
+  selector:
+    {{- include "swarmforge.selector" "zitadel" | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      appProtocol: kubernetes.io/h2c
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: zitadel-login
+  labels:
+    {{- include "swarmforge.labels" . | nindent 4 }}
+spec:
+  selector:
+    {{- include "swarmforge.selector" "zitadel" | nindent 4 }}
+  ports:
+    - name: http
+      port: 3000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: zitadel
+  labels:
+    {{- include "swarmforge.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "swarmforge.selector" "zitadel" | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "swarmforge.selector" "zitadel" | nindent 8 }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      enableServiceLinks: false
+      initContainers:
+        {{- include "swarmforge.dbInit" (dict "root" . "databases" "zitadel") | nindent 8 }}
+      containers:
+        - name: zitadel
+          image: {{ .Values.images.zitadel }}
+          imagePullPolicy: IfNotPresent
+          args: ["start-from-init", "--masterkeyFromEnv", "--tlsMode", "external"]
+          env:
+            - name: ZITADEL_MASTERKEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: zitadel-masterkey
+            - name: ZITADEL_DATABASE_POSTGRES_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: zitadel-database-dsn
+            - name: ZITADEL_EXTERNALDOMAIN
+              value: {{ .Values.hosts.auth | quote }}
+            - name: ZITADEL_EXTERNALPORT
+              value: {{ .Values.hosts.httpsPort | quote }}
+            - name: ZITADEL_EXTERNALSECURE
+              value: "true"
+            - name: ZITADEL_TLS_ENABLED
+              value: "false"
+            - name: ZITADEL_DEFAULTINSTANCE_FEATURES_LOGINV2_REQUIRED
+              value: "true"
+            - name: ZITADEL_DEFAULTINSTANCE_FEATURES_LOGINV2_BASEURI
+              value: {{ printf "%s/ui/v2/login/" (include "swarmforge.authURL" .) | quote }}
+            - name: ZITADEL_OIDC_DEFAULTLOGINURLV2
+              value: {{ printf "%s/ui/v2/login/login?authRequest=" (include "swarmforge.authURL" .) | quote }}
+            - name: ZITADEL_OIDC_DEFAULTLOGOUTURLV2
+              value: {{ printf "%s/ui/v2/login/logout?post_logout_redirect=" (include "swarmforge.authURL" .) | quote }}
+            - name: ZITADEL_SAML_DEFAULTLOGINURLV2
+              value: {{ printf "%s/ui/v2/login/login?samlRequest=" (include "swarmforge.authURL" .) | quote }}
+            - name: ZITADEL_FIRSTINSTANCE_ORG_HUMAN_USERNAME
+              value: zitadel-admin
+            - name: ZITADEL_FIRSTINSTANCE_ORG_HUMAN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: zitadel-admin-password
+            - name: ZITADEL_FIRSTINSTANCE_ORG_HUMAN_PASSWORDCHANGEREQUIRED
+              value: "true"
+            - name: ZITADEL_FIRSTINSTANCE_LOGINCLIENTPATPATH
+              value: /zitadel/bootstrap/login-client.pat
+            - name: ZITADEL_FIRSTINSTANCE_ORG_LOGINCLIENT_MACHINE_USERNAME
+              value: login-client
+            - name: ZITADEL_FIRSTINSTANCE_ORG_LOGINCLIENT_MACHINE_NAME
+              value: Automatically Initialized IAM_LOGIN_CLIENT
+            - name: ZITADEL_FIRSTINSTANCE_ORG_LOGINCLIENT_PAT_EXPIRATIONDATE
+              value: "2099-01-01T00:00:00Z"
+            - name: ZITADEL_FIRSTINSTANCE_PATPATH
+              value: /zitadel/bootstrap/admin.pat
+            - name: ZITADEL_FIRSTINSTANCE_ORG_MACHINE_MACHINE_USERNAME
+              value: swarmforge-installer
+            - name: ZITADEL_FIRSTINSTANCE_ORG_MACHINE_MACHINE_NAME
+              value: SwarmForge installer (one-time seed)
+            - name: ZITADEL_FIRSTINSTANCE_ORG_MACHINE_PAT_EXPIRATIONDATE
+              value: {{ .Values.zitadel.seedPatExpires | quote }}
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /debug/ready
+              port: 8080
+            periodSeconds: 10
+            initialDelaySeconds: 10
+            failureThreshold: 30
+          livenessProbe:
+            httpGet:
+              path: /debug/healthz
+              port: 8080
+            periodSeconds: 20
+            initialDelaySeconds: 60
+            failureThreshold: 6
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: bootstrap
+              mountPath: /zitadel/bootstrap
+        - name: login
+          image: {{ .Values.images.zitadelLogin }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: ZITADEL_API_URL
+              value: http://127.0.0.1:8080
+            - name: NEXT_PUBLIC_BASE_PATH
+              value: /ui/v2/login
+            - name: ZITADEL_SERVICE_USER_TOKEN_FILE
+              value: /zitadel/bootstrap/login-client.pat
+            - name: ZITADEL_SESSION_COOKIE_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: login-cookie-secret
+            - name: CUSTOM_REQUEST_HEADERS
+              value: {{ printf "Host:%s,X-Forwarded-Proto:https" .Values.hosts.auth | quote }}
+          ports:
+            - containerPort: 3000
+          readinessProbe:
+            httpGet:
+              path: /ui/v2/login/healthy
+              port: 3000
+            periodSeconds: 10
+            initialDelaySeconds: 10
+            failureThreshold: 30
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: bootstrap
+              mountPath: /zitadel/bootstrap
+              readOnly: true
+      volumes:
+        - name: bootstrap
+          persistentVolumeClaim:
+            claimName: zitadel-bootstrap
+        {{- include "swarmforge.dbInitVolume" . | nindent 8 }}
