@@ -48,10 +48,15 @@ equivalent for Gemini Advanced, so BYOK is the only option for those two.
 
 ## Agent orchestration (`app/agents`, `app/durable`)
 
-`app/agents/graph.py` runs a configurable sequence of `AgentSpec`s
-(name/model/system_prompt, optional `tools`) as a LangGraph `StateGraph`,
-in-process. Each agent sees the task plus every prior agent's output; a
-failed call stops the run with `error` set rather than crashing and losing
+`app/agents/graph.py` runs a sequence of `AgentSpec`s (name/model/
+system_prompt, optional `tools`) as a LangGraph `StateGraph`, in-process.
+By default each agent sees the task plus every prior agent's output and
+hands off to the next; an agent can also set `router(state) -> name | None`
+to jump to any other agent or loop back instead, turning the pipeline into
+a dynamic/supervisor-style graph. `build_swarm_graph(..., max_steps=50)`
+bounds total agent turns so a routing bug (or an intentionally cyclic
+graph) can't run forever. A failed call, or a router naming an unknown
+agent, stops the run with `error` set rather than crashing and losing
 completed steps. An agent with `tools` (`app/tools/`) runs a bounded
 tool-calling loop (`app/agents/turn.py`) — only over BYOK today, since the
 OpenAI BYOS provider doesn't parse tool calls yet.
@@ -61,12 +66,28 @@ calls and any tool calls, via the same `run_agent_turn` loop) runs as a
 retried Temporal activity, and the run survives a worker crash/restart —
 self-hosted Temporal only (no Temporal Cloud). Agents are described as
 `SwarmAgentConfig` (`tool_names`, not `ToolSpec`s — a tool's handler is a
-Python callable and can't cross Temporal's serialization boundary); call
-`app.tools.register_tool(...)` for each tool before starting the worker so
-the activity can resolve a name back to its handler. For local development:
+Python callable and can't cross Temporal's serialization boundary, and for
+the same reason there's no `router` equivalent here, so this side stays a
+linear sequence); call `app.tools.register_tool(...)` for each tool before
+starting the worker so the activity can resolve a name back to its
+handler. `app/durable/client.py`'s `submit_swarm_run(...)` starts a
+`SwarmWorkflow` run and awaits its result — the client half of the worker
+below. For local development:
 ```bash
 docker compose -f docker-compose.temporal.yml up   # Temporal server + UI on :8080
 python -m app.durable.worker                       # worker, reads TEMPORAL_ADDRESS (default localhost:7233)
+```
+```python
+from app.durable import SwarmAgentConfig, SwarmWorkflowInput, submit_swarm_run
+
+result = await submit_swarm_run(
+    SwarmWorkflowInput(
+        task="...",
+        agents=[SwarmAgentConfig(name="planner", model="gpt-5", system_prompt="...")],
+        credential_kind="api_key",
+        api_key="...",
+    )
+)
 ```
 
 ## Mission Objective
