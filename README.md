@@ -120,9 +120,15 @@ This starts Postgres, Temporal, Zitadel (with its login UI), the API and a worke
 | API | http://localhost:8000 (liveness: `/healthz`, readiness incl. Postgres and Temporal: `/readyz`) |
 | Temporal UI | http://localhost:8080 |
 | Zitadel console | http://localhost:8081 |
-| Zitadel login UI | http://localhost:3001 |
+| Zitadel login UI (Login v2, optional) | http://localhost:3001 |
 
 `docker-compose.yml` is meant for local development (plain-text default passwords, no TLS). To get a ready-to-use organisation, project, roles and admin user in Zitadel, follow [Auth & multi-tenancy](docs/technical-reference.md#auth--multi-tenancy-appapiauthpy) in the technical reference, which also covers the `deploy/seed_admin_org.py` script that automates most of it.
+
+By default this only works from `localhost` on the machine running Docker — Zitadel resolves itself by the exact host a request used, so a browser on another machine on your network gets "Instance not found". Set `SWARMFORGE_EXTERNAL_HOST` to this host's LAN IP before starting the stack to use it from elsewhere instead, e.g. `SWARMFORGE_EXTERNAL_HOST=192.168.1.50 docker compose up -d` — then open `http://192.168.1.50:8081` etc. from any machine on the network.
+
+The Zitadel console and login screen themselves are reachable from `localhost` and from the LAN IP at the same time (logins redirect through Zitadel's own built-in login UI, which uses relative, host-agnostic paths). What's still single-host-at-a-time without a real domain or a reverse proxy in front of everything (which the installer's `dns.mode: internal` below sets up for you) is **API token validation**: the SwarmForge API only accepts tokens whose issuer matches whichever one host `SWARMFORGE_EXTERNAL_HOST` was set to when the stack last started, so pick the one address you'll actually call the API from (or redeploy via the installer for a real multi-host setup).
+
+If you ran this stack before this change, an already-initialized Zitadel instance may still force absolute Login v2 redirects to one old host. Clear that once with `curl -X DELETE http://<host>:8081/v2/features/instance -H "Authorization: Bearer <an instance-admin token>"`.
 
 ### 4. Deploy it on a server
 
