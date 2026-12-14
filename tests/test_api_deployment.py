@@ -156,11 +156,11 @@ async def test_add_domain_persists_and_returns_the_new_issuer(api_client, monkey
     assert resp.status_code == 200
     body = resp.json()
     assert body["domain"] == "my.new.host"
-    assert "http://my.new.host:8081" in body["trusted_issuers"]
+    assert body["trusted_issuers"][-1] == "http://my.new.host:8081"
 
     # Survives a fresh Settings() object, same as a process restart would.
     settings_resp = await api_client.get("/v1/deployment/settings")
-    assert "http://my.new.host:8081" in settings_resp.json()["trusted_issuers"]
+    assert settings_resp.json()["trusted_issuers"][-1] == "http://my.new.host:8081"
 
 
 @pytest.mark.asyncio

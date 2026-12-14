@@ -46,6 +46,7 @@ makes is written to the audit log by its caller
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import time
@@ -151,5 +152,10 @@ async def add_instance_domain(settings: Settings, domain: str) -> str:
         )
         add.raise_for_status()
 
-    logger.info("registered new Zitadel domain %s (instance %s)", domain, instance_id)
+    # `domain` already passed `_validate_domain` above (no control
+    # characters, no whitespace — see `_DOMAIN_RE`), but `json.dumps`
+    # instead of a bare %s still makes this line immune to log
+    # injection even if that validation ever loosens, by construction
+    # rather than by relying on this function having checked it.
+    logger.info("registered new Zitadel domain %s (instance %s)", json.dumps(domain), instance_id)
     return domain
