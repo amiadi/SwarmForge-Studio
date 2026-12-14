@@ -7,6 +7,8 @@
 #
 # Extra arguments go to every curl call, for example
 #   --cacert ~/.swarmforge/certs/ca.crt --resolve grafana.example.internal:443:10.0.0.5
+# The API must have served at least one real request first: health probes
+# (/healthz, /readyz) are left out of metrics, logs and traces on purpose.
 # Used by .github/workflows/deploy.yml after a full install.
 set -eu
 

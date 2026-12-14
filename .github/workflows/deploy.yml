@@ -118,6 +118,12 @@ jobs:
           done
       - name: monitoring works
         run: |
+          # Health probes aren't recorded, so send a few real (unauthenticated,
+          # so 401) API requests for metrics, logs and traces to show up.
+          for i in 1 2 3 4 5; do
+            curl -sS -o /dev/null --cacert ~/.swarmforge/certs/ca.crt \
+              --resolve api.swarmforge.internal:443:$HOST_IP https://api.swarmforge.internal/v1/me
+          done
           GRAFANA_PASSWORD=$(jq -r .grafana_admin_password ~/.swarmforge/secrets.json) \
             scripts/check_observability.sh https://grafana.swarmforge.internal \
             --cacert ~/.swarmforge/certs/ca.crt --resolve grafana.swarmforge.internal:443:$HOST_IP
@@ -159,6 +165,12 @@ jobs:
           jq -e '.seed.org_id' ~/.swarmforge/state.json
       - name: monitoring works
         run: |
+          # Health probes aren't recorded, so send a few real (unauthenticated,
+          # so 401) API requests for metrics, logs and traces to show up.
+          for i in 1 2 3 4 5; do
+            curl -sS -o /dev/null --cacert ~/.swarmforge/certs/ca.crt \
+              --resolve api.swarmforge.internal:443:$HOST_IP https://api.swarmforge.internal/v1/me
+          done
           GRAFANA_PASSWORD=$(jq -r .grafana_admin_password ~/.swarmforge/secrets.json) \
             scripts/check_observability.sh https://grafana.swarmforge.internal \
             --cacert ~/.swarmforge/certs/ca.crt --resolve grafana.swarmforge.internal:443:$HOST_IP
@@ -209,6 +221,10 @@ jobs:
             '.spec.template.spec.containers[0].env[] | select(.name == "SWARMFORGE_UNLIMITED_ORG_ID") | .value == $org'
       - name: monitoring works
         run: |
+          for i in 1 2 3 4 5; do
+            curl -sS -o /dev/null --cacert ~/.swarmforge/certs/ca.crt \
+              --resolve api.swarmforge.internal:8443:$HOST_IP https://api.swarmforge.internal:8443/v1/me
+          done
           GRAFANA_PASSWORD=$(jq -r .grafana_admin_password ~/.swarmforge/secrets.json) \
             scripts/check_observability.sh https://grafana.swarmforge.internal:8443 \
             --cacert ~/.swarmforge/certs/ca.crt --resolve grafana.swarmforge.internal:8443:$HOST_IP
