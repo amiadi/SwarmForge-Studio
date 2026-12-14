@@ -56,6 +56,10 @@ class SwarmDefinition(Base):
     description: Mapped[str | None] = mapped_column(Text, default=None)
     agents: Mapped[list[dict]] = mapped_column(JSON)
     max_steps: Mapped[int] = mapped_column(Integer, default=50)
+    # Goes up by one on every edit (migration 0008), so a client can make
+    # an edit conditional on the version it last read (If-Match), and a
+    # run records which version of the swarm it ran (`Run.swarm_version`).
+    version: Mapped[int] = mapped_column(Integer, default=1)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
@@ -77,6 +81,10 @@ class Run(Base):
     # used one — an id, never the key. Not a foreign key: deleting a
     # saved credential mustn't delete or block the history of runs.
     credential_id: Mapped[str | None] = mapped_column(String(36), default=None)
+    # The swarm's version when the run started (migration 0008). A run
+    # keeps the agents it started with even if the swarm is edited while
+    # it runs; the next run uses the edit.
+    swarm_version: Mapped[int | None] = mapped_column(Integer, default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 

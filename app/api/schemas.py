@@ -28,11 +28,49 @@ class AgentConfigIn(BaseModel):
     router_name: str | None = None
 
 
+def _check_agent_names(agents: list[AgentConfigIn] | None) -> None:
+    if agents is None:
+        return
+    names = [agent.name for agent in agents]
+    duplicates = sorted({name for name in names if names.count(name) > 1})
+    if duplicates:
+        raise ValueError(f"agent names must be unique; repeated: {', '.join(duplicates)}")
+
+
 class SwarmDefinitionCreate(BaseModel):
-    name: str
+    """A whole swarm definition: the body of `POST /v1/swarms` and of
+    `PUT /v1/swarms/{id}` (which replaces every field)."""
+
+    name: str = Field(min_length=1, max_length=200)
     description: str | None = None
     agents: list[AgentConfigIn] = Field(min_length=1)
-    max_steps: int = 50
+    max_steps: int = Field(50, ge=1)
+
+    @model_validator(mode="after")
+    def _unique_agents(self) -> "SwarmDefinitionCreate":
+        _check_agent_names(self.agents)
+        return self
+
+
+class SwarmDefinitionUpdate(BaseModel):
+    """`PATCH /v1/swarms/{id}`: only the fields sent change. `agents`,
+    when sent, is the whole new list (add, remove, reorder or change
+    agents by sending the list as it should be)."""
+
+    name: str | None = Field(None, min_length=1, max_length=200)
+    description: str | None = None
+    agents: list[AgentConfigIn] | None = Field(None, min_length=1)
+    max_steps: int | None = Field(None, ge=1)
+
+    @model_validator(mode="after")
+    def _check(self) -> "SwarmDefinitionUpdate":
+        if not self.model_fields_set:
+            raise ValueError("send at least one of name, description, agents, max_steps")
+        for name in ("name", "agents", "max_steps"):
+            if name in self.model_fields_set and getattr(self, name) is None:
+                raise ValueError(f"{name} can't be null")
+        _check_agent_names(self.agents)
+        return self
 
 
 class SwarmDefinitionRead(BaseModel):
@@ -42,6 +80,7 @@ class SwarmDefinitionRead(BaseModel):
     description: str | None
     agents: list[AgentConfigIn]
     max_steps: int
+    version: int = 1
     created_at: datetime
     updated_at: datetime
 
@@ -159,6 +198,7 @@ class RunRead(BaseModel):
     result: str | None
     error: str | None
     credential_id: str | None = None
+    swarm_version: int | None = None
     created_at: datetime
     updated_at: datetime
 

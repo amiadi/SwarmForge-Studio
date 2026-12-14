@@ -134,7 +134,18 @@ payload encryption" below).
 Endpoints:
 - `POST /v1/swarms` — define a reusable swarm (agents, `max_steps`)
 - `GET /v1/swarms`, `GET /v1/swarms/{id}` — list (paged, see below) /
-  fetch a definition
+  fetch a definition; a definition has a `version` (1 when created, one
+  higher on every edit), also sent as the `ETag` header
+- `PUT /v1/swarms/{id}` — replace a definition (same body as `POST`);
+  `PATCH /v1/swarms/{id}` — change only the fields sent (`name`,
+  `description`, `agents`, `max_steps`; `agents` is always the whole new
+  list). `editor` or above. Send `If-Match: "<version>"` to make the
+  edit conditional on the version you last read: a newer version gives
+  `412`, so two people editing at once can't overwrite each other. A
+  taken name is `409`; agents the org's tool policy refuses are `403`.
+  Runs already going keep the agents they started with; the next run
+  uses the edit, and each run's `swarm_version` says which version it
+  ran (migration 0008). Edits are in the audit log as `swarm.update`.
 - `POST /v1/swarms/{id}/runs` — start a run; body is `{"task": "..."}`
   to use the org's default saved model credential, or `{"task": "...",
   "credential": {"kind": "stored", "credential_id": "..."}}` for another
