@@ -28,7 +28,7 @@ responsibility. **Gap** = not yet available.
 | CC8.1 | Change management | Partial | Pull requests, CI on every change, migrations. Approval rules are Operator |
 | CC9.2 | Vendor management | Operator | LLM providers and connected services are the operator's sub-processors ([Data inventory](data-inventory.md)) |
 | A1.2 | Backups and recovery | Operator | Back up Postgres (and the key ring, separately) |
-| C1.1 | Confidential information | Partial | Encryption of stored credentials, redaction in logs. Run credentials in Temporal history are a known gap |
+| C1.1 | Confidential information | Partial | Encryption of stored credentials (saved model keys included), encrypted Temporal payloads, redaction in logs |
 | C1.2 | Disposal | Gap | No automated retention or deletion yet |
 
 ## Common questionnaire answers
@@ -44,7 +44,6 @@ responsibility. **Gap** = not yet available.
 
 ## Left for later phases
 
-- Encrypting Temporal payloads (run credentials in workflow history).
 - A VM-level sandbox backend (gVisor, Firecracker) for hostile tools,
   and a network policy for the worker in the Helm chart.
 - Retention and deletion jobs.

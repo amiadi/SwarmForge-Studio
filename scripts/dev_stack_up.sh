@@ -95,10 +95,43 @@ if docker volume inspect swarmforge-system-key >/dev/null 2>&1; then
 	fi
 fi
 
+# A secrets key ring for the API and worker (saved model credentials,
+# connector tokens, and the encryption of everything handed to Temporal).
+# Generated once and kept in .swarmforge-dev/ (git-ignored), so stored
+# values stay readable across restarts. An already-exported
+# SWARMFORGE_SECRETS_KEYS or SWARMFORGE_SECRETS_KEY wins.
+if [ -z "${SWARMFORGE_SECRETS_KEYS:-}" ] && [ -z "${SWARMFORGE_SECRETS_KEY:-}" ]; then
+	keys_file=".swarmforge-dev/secrets_keys"
+	if [ ! -s "$keys_file" ]; then
+		echo "==> Generating a dev secrets key in $keys_file (back it up: stored keys need it)"
+		mkdir -p .swarmforge-dev
+		chmod 700 .swarmforge-dev
+		if command -v python3 >/dev/null 2>&1; then
+			(umask 077 && python3 -c 'import base64, os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())' >"$keys_file")
+		else
+			(umask 077 && openssl rand -base64 32 | tr '+/' '-_' >"$keys_file")
+		fi
+	fi
+	SWARMFORGE_SECRETS_KEYS="$(grep -v '^#' "$keys_file" | tr '\n' ',' | sed 's/,*$//')"
+	export SWARMFORGE_SECRETS_KEYS
+fi
+
 echo "==> Starting the rest of the stack (ExternalDomain stays $primary; API trusts: ${domains[*]})"
 export SWARMFORGE_EXTERNAL_HOST="$primary"
 export SWARMFORGE_ZITADEL_EXTRA_ISSUERS="$extra_issuers"
 docker compose up -d --build
+
+echo "==> Applying database migrations"
+tries=0
+until docker compose run --rm --no-deps api alembic upgrade head; do
+	tries=$((tries + 1))
+	if [ "$tries" -gt 10 ]; then
+		echo "migrations failed — check 'docker compose logs postgres'" >&2
+		exit 1
+	fi
+	echo "    retrying in 3s"
+	sleep 3
+done
 
 cat <<EOF
 

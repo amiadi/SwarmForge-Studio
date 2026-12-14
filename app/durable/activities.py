@@ -26,6 +26,7 @@ from app.agents.router_registry import get_router
 from app.agents.spec import AgentSpec
 from app.agents.turn import run_agent_turn
 from app.durable.errors import classify_activity_error
+from app.durable.stored_credentials import load_stored_credential
 from app.integrations.runtime import resolve_agent_tools
 from app.providers import (
     ApiKeyCredential,
@@ -48,11 +49,15 @@ class RunAgentStepInput:
     model: str
     system_prompt: str
     context: str
-    credential_kind: str  # "api_key" | "subscription" | "local"
+    credential_kind: str  # "api_key" | "subscription" | "local" | "stored"
     api_key: str | None = None
     subscription_provider: str | None = None
     access_token: str | None = None
     api_base: str | None = None
+    # credential_kind="stored": the id of a saved model credential of
+    # `org_id`, read inside the activity (app/durable/stored_credentials.
+    # py). An id only, never the key.
+    credential_id: str | None = None
     tool_names: list[str] = field(default_factory=list)
     max_tool_rounds: int = 5
     # Phase 8: the user who started the run, so `connected:*`-style
@@ -87,7 +92,16 @@ class RunAgentStepInput:
             if not self.api_base:
                 raise ValueError("api_base is required when credential_kind='local'")
             return LocalCredential(api_base=self.api_base, api_key=self.api_key)
+        if self.credential_kind == "stored":
+            raise ValueError(
+                "a saved credential is read from the database; use resolve_credential()"
+            )
         raise ValueError(f"Unknown credential_kind: {self.credential_kind!r}")
+
+    async def resolve_credential(self) -> Credential:
+        if self.credential_kind == "stored":
+            return await load_stored_credential(self.org_id, self.credential_id)
+        return self.to_credential()
 
 
 def tool_tenant(org_id: str | None, owner_user_id: str | None) -> str | None:
@@ -109,7 +123,7 @@ async def run_agent_step(input: RunAgentStepInput) -> str:
     propagate unchanged and are retried — see app/durable/errors.py.
     """
     try:
-        credential = input.to_credential()
+        credential = await input.resolve_credential()
         provider = get_provider(credential)
         policy = (
             tool_policy.ToolPolicy.from_dict(input.tool_policy)

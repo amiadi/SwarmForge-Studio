@@ -93,6 +93,17 @@ class Settings(BaseSettings):
     secrets_keys: str | None = None
     secrets_keys_file: str | None = None
 
+    # Encryption of every payload the API and worker hand to Temporal —
+    # workflow and activity inputs and results, and error messages — so
+    # Temporal's database and UI hold only ciphertext (app/durable/
+    # codec.py). "auto" encrypts whenever a key is configured, "required"
+    # refuses to start a client or worker without one, "off" never
+    # encrypts. The keys are `temporal_payload_keys` (comma-separated,
+    # primary first) when set, otherwise the secrets key ring above. The
+    # API and the worker must use the same keys.
+    temporal_payload_encryption: Literal["auto", "required", "off"] = "auto"
+    temporal_payload_keys: str | None = None
+
     # Phase 5: limits on every tool call an agent makes (app/security/
     # sandbox.py). An org's tool policy can lower these for its own runs,
     # never raise them. `plugin_tool_isolation="subprocess"` runs tools

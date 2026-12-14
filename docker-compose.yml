@@ -249,8 +249,13 @@ services:
       # replaces the single key and allows rotation — see
       # docs/security/key-management.md. The old single-key setting
       # still works.
-      # SWARMFORGE_SECRETS_KEY: ""
-      # SWARMFORGE_SECRETS_KEYS: ""
+      # scripts/dev_stack_up.sh generates a dev key ring once (kept in
+      # .swarmforge-dev/, git-ignored) and exports it here and to the
+      # worker, so saved model credentials (/v1/model-credentials) and
+      # encrypted Temporal payloads (app/durable/codec.py) work out of
+      # the box. The API and the worker must have the same keys.
+      SWARMFORGE_SECRETS_KEY: ${SWARMFORGE_SECRETS_KEY:-}
+      SWARMFORGE_SECRETS_KEYS: ${SWARMFORGE_SECRETS_KEYS:-}
       # SWARMFORGE_HSTS_MAX_AGE_SECONDS: "31536000"  # only behind HTTPS
       # SWARMFORGE_UNLIMITED_ORG_ID: ""
       # SWARMFORGE_PLATFORM_API_KEYS: '{"qwencloud": "", "zai": "", "openrouter": ""}'
@@ -274,6 +279,10 @@ services:
     security_opt:
       - no-new-privileges:true
     pids_limit: 512
+    # So POST /v1/model-credentials/{id}/check can reach a model server
+    # on this machine too (see the worker below).
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "8000:8000"
 
@@ -296,6 +305,10 @@ services:
       # them — see docs/technical-reference.md, "Personal service
       # connections".
       SWARMFORGE_DATABASE_URL: postgresql+asyncpg://postgres:postgres@postgres:5432/swarmforge
+      # Same keys as the API: the worker decrypts saved model credentials
+      # (a run carries only the credential's id) and Temporal payloads.
+      SWARMFORGE_SECRETS_KEY: ${SWARMFORGE_SECRETS_KEY:-}
+      SWARMFORGE_SECRETS_KEYS: ${SWARMFORGE_SECRETS_KEYS:-}
       # Phase 5: plugin tools run in a separate, resource-limited process
       # by default; these set the per-call limits (an org's tool policy
       # can lower them). See docs/security/tool-execution.md.
@@ -321,6 +334,11 @@ services:
     security_opt:
       - no-new-privileges:true
     pids_limit: 256
+    # A self-hosted model server (vLLM, Ollama) running on this same
+    # machine is reachable from the worker as host.docker.internal —
+    # e.g. a saved credential with api_base http://host.docker.internal:8010/v1.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
 
 volumes:
   swarmforge-postgres:

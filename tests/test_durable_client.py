@@ -3,7 +3,7 @@ so this needs no real server/network access (same spirit as the
 ActivityEnvironment-based activity tests).
 """
 
-from unittest.mock import AsyncMock, patch
+from unittest.mock import ANY, AsyncMock, patch
 
 import pytest
 
@@ -31,7 +31,9 @@ async def test_submit_swarm_run_starts_workflow_and_awaits_result(mock_client_cl
 
     result = await submit_swarm_run(workflow_input, address="temporal.example:7233")
 
-    mock_client_cls.connect.assert_awaited_once_with("temporal.example:7233", interceptors=[])
+    mock_client_cls.connect.assert_awaited_once_with(
+        "temporal.example:7233", interceptors=[], data_converter=ANY
+    )
     args, kwargs = mock_client.start_workflow.call_args
     assert args[1] is workflow_input
     assert kwargs["task_queue"] == TASK_QUEUE
@@ -81,4 +83,6 @@ async def test_submit_swarm_run_falls_back_to_env_address(mock_client_cls):
 
     await submit_swarm_run(workflow_input)
 
-    mock_client_cls.connect.assert_awaited_once_with("env-host:7233", interceptors=[])
+    mock_client_cls.connect.assert_awaited_once_with(
+        "env-host:7233", interceptors=[], data_converter=ANY
+    )

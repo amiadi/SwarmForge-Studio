@@ -342,3 +342,85 @@ async def test_transient_activity_error_is_retried(env: WorkflowEnvironment):
     assert attempts == 3
     assert result.error is None
     assert result.result == "made it"
+
+
+async def test_saved_credential_id_reaches_every_agent_step(env: WorkflowEnvironment):
+    from temporalio import activity
+
+    seen: list[tuple[str, str | None, str | None, str | None]] = []
+
+    @activity.defn(name="run_agent_step")
+    async def fake_run_agent_step(input: RunAgentStepInput) -> str:
+        seen.append((input.credential_kind, input.credential_id, input.org_id, input.api_key))
+        return f"{input.agent_name}-output"
+
+    @activity.defn(name="resolve_route")
+    async def fake_resolve_route(input: ResolveRouteInput) -> str | None:
+        return None
+
+    workflow_input = SwarmWorkflowInput(
+        task="t",
+        agents=[_agent("planner"), _agent("coder")],
+        credential_kind="stored",
+        credential_id="cred-123",
+        org_id="org-a",
+    )
+    result = await _run(env, workflow_input, [fake_run_agent_step, fake_resolve_route])
+
+    assert result.error is None
+    assert seen == [("stored", "cred-123", "org-a", None)] * 2
+
+
+async def test_payloads_in_temporal_history_are_encrypted(monkeypatch):
+    """With the codec on, Temporal's own history holds only ciphertext:
+    no task text, no agent output, no inline key."""
+    from cryptography.fernet import Fernet
+    from temporalio import activity
+
+    from app.api import secrets
+    from app.api.config import Settings
+    from app.durable import codec
+
+    key = Fernet.generate_key().decode()
+    monkeypatch.setattr(codec, "get_settings", lambda: Settings(secrets_keys=key))
+    monkeypatch.setattr(secrets, "get_settings", lambda: Settings(secrets_keys=key))
+    secrets.reload_keys()
+
+    @activity.defn(name="run_agent_step")
+    async def fake_run_agent_step(input: RunAgentStepInput) -> str:
+        assert input.api_key == "sk-inline-very-secret"  # the worker still sees it
+        return "agent-output-text"
+
+    @activity.defn(name="resolve_route")
+    async def fake_resolve_route(input: ResolveRouteInput) -> str | None:
+        return None
+
+    async with await WorkflowEnvironment.start_time_skipping(
+        data_converter=codec.data_converter()
+    ) as encrypted_env:
+        async with Worker(
+            encrypted_env.client,
+            task_queue=TASK_QUEUE,
+            workflows=[SwarmWorkflow],
+            activities=[fake_run_agent_step, fake_resolve_route],
+        ):
+            handle = await encrypted_env.client.start_workflow(
+                SwarmWorkflow.run,
+                SwarmWorkflowInput(
+                    task="confidential-task-text",
+                    agents=[_agent("solo")],
+                    credential_kind="api_key",
+                    api_key="sk-inline-very-secret",
+                ),
+                id=f"test-swarm-{uuid.uuid4()}",
+                task_queue=TASK_QUEUE,
+            )
+            result = await handle.result()
+            history = await handle.fetch_history()
+
+    assert result.result == "agent-output-text"
+    raw = b"".join(event.SerializeToString() for event in history.events)
+    assert b"sk-inline-very-secret" not in raw
+    assert b"confidential-task-text" not in raw
+    assert b"agent-output-text" not in raw
+    assert codec.ENCODING in raw

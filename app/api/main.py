@@ -27,7 +27,15 @@ from app.api.auth import AuthContext, get_current_user
 from app.api.config import get_settings
 from app.api.db import get_session_factory
 from app.api.ratelimit import limit_api_requests
-from app.api.routers import connections, deployment, runs, security, swarms, webhooks
+from app.api.routers import (
+    connections,
+    deployment,
+    model_credentials,
+    runs,
+    security,
+    swarms,
+    webhooks,
+)
 from app.api.routers import integrations as integrations_router
 from app.observability import configure_logging, instrument_fastapi, setup_telemetry
 from app.observability.http import RequestContextMiddleware
@@ -55,6 +63,7 @@ if get_settings().security_headers:
 app.include_router(swarms.router)
 app.include_router(runs.router)
 app.include_router(connections.router)
+app.include_router(model_credentials.router)
 app.include_router(webhooks.router)
 app.include_router(integrations_router.router)
 app.include_router(integrations_router.public_router)
@@ -109,9 +118,7 @@ async def readyz() -> JSONResponse:
     """
     names = list(READINESS_CHECKS)
     results = await asyncio.gather(*(_run_check(n, READINESS_CHECKS[n]) for n in names))
-    checks = {
-        name: "ok" if ok else "unavailable" for name, ok in zip(names, results, strict=True)
-    }
+    checks = {name: "ok" if ok else "unavailable" for name, ok in zip(names, results, strict=True)}
     ready = all(results)
     return JSONResponse(
         status_code=200 if ready else 503,

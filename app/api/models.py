@@ -17,7 +17,17 @@ import enum
 import uuid
 from datetime import datetime
 
-from sqlalchemy import JSON, DateTime, Enum, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    Enum,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.api.db import Base
@@ -61,6 +71,10 @@ class Run(Base):
     temporal_workflow_id: Mapped[str | None] = mapped_column(String(255), default=None)
     result: Mapped[str | None] = mapped_column(Text, default=None)
     error: Mapped[str | None] = mapped_column(Text, default=None)
+    # Which saved model credential the run used (migration 0006), when it
+    # used one — an id, never the key. Not a foreign key: deleting a
+    # saved credential mustn't delete or block the history of runs.
+    credential_id: Mapped[str | None] = mapped_column(String(36), default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
@@ -107,5 +121,53 @@ class Connection(Base):
     config: Mapped[dict] = mapped_column(JSON, default=dict)
     encrypted_secret: Mapped[str | None] = mapped_column(Text, default=None)
     token_hash: Mapped[str | None] = mapped_column(String(64), index=True, default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ModelCredentialKind(str, enum.Enum):
+    # A vendor key, used through litellm (Anthropic, OpenAI, Google, ...).
+    api_key = "api_key"
+    # A self-hosted OpenAI-compatible server (vLLM, Ollama, LM Studio,
+    # ...): `api_base` is required, the key is optional.
+    local = "local"
+
+
+class ModelCredential(Base):
+    """A model credential saved once for an org (or, for a user who
+    belongs to no org, their `personal:<user id>` scope) so runs don't
+    have to send a key every time (migration 0006).
+
+    `org_id` is the scope, exactly like every other table here: every
+    query filters by it, so one org's saved keys are invisible to every
+    other org and personal user.
+
+    `encrypted_secret` is `{"api_key": ...}` as JSON, encrypted with the
+    key ring (app/api/secrets.py); it's None for a local server that
+    takes no key. The secret is never returned by the API: `secret_hint`
+    (its last four characters) is what lets someone tell two keys apart.
+    `api_base` and `provider` aren't secret. A run references the
+    credential by `id` only; the worker reads and decrypts it inside the
+    activity (app/durable/stored_credentials.py), so the key never enters
+    the workflow's input or Temporal's history.
+
+    At most one row per scope has `is_default` set: the credential a run
+    uses when it names none (enforced in app/api/model_credentials.py).
+    """
+
+    __tablename__ = "model_credentials"
+    __table_args__ = (UniqueConstraint("org_id", "name", name="uq_model_credential_org_name"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid_str)
+    org_id: Mapped[str] = mapped_column(String(255), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    kind: Mapped[ModelCredentialKind] = mapped_column(Enum(ModelCredentialKind))
+    provider: Mapped[str | None] = mapped_column(String(100), default=None)
+    api_base: Mapped[str | None] = mapped_column(Text, default=None)
+    encrypted_secret: Mapped[str | None] = mapped_column(Text, default=None)
+    secret_hint: Mapped[str | None] = mapped_column(String(16), default=None)
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_by: Mapped[str | None] = mapped_column(String(255), default=None)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

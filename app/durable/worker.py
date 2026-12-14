@@ -24,6 +24,7 @@ from temporalio.client import Client
 from temporalio.worker import Worker
 
 from app.durable.activities import resolve_route, run_agent_step
+from app.durable.codec import data_converter
 from app.durable.workflows import SwarmWorkflow
 from app.observability import (
     configure_logging,
@@ -62,8 +63,12 @@ async def main() -> None:
     # The tracing interceptor continues each run's trace (started by the
     # API) into the workflow and its activities; the runtime serves the
     # Temporal SDK's own metrics for Prometheus when configured.
+    # Same payload encryption as the API's client (app/durable/codec.py).
     client = await Client.connect(
-        address, interceptors=temporal_interceptors(), runtime=temporal_runtime()
+        address,
+        interceptors=temporal_interceptors(),
+        runtime=temporal_runtime(),
+        data_converter=data_converter(),
     )
     worker = Worker(
         client,

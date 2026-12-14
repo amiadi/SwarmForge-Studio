@@ -3,8 +3,11 @@
 `CredentialIn` mirrors `app.durable.activities.RunAgentStepInput`'s
 credential fields (same three kinds: api_key, subscription, local) — it
 exists only to be forwarded into a `SwarmWorkflowInput` for one run. The
-API never stores it: it's accepted on `RunCreate`, not on any `*Read`
-response model, and `app.api.service` never writes it to the database.
+API never stores an inline credential: it's accepted on `RunCreate`, not
+on any `*Read` response model, and `app.api.service` never writes it to
+the database. A key someone wants kept is saved separately, as a
+`ModelCredential` (`ModelCredentialCreate` below), and a run then names
+it with `kind="stored"` — or names nothing and gets its scope's default.
 """
 
 import re
@@ -13,7 +16,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
-from app.api.models import ConnectionKind, RunStatus
+from app.api.models import ConnectionKind, ModelCredentialKind, RunStatus
 
 
 class AgentConfigIn(BaseModel):
@@ -55,14 +58,18 @@ class CredentialIn(BaseModel):
     (`app.api.config.Settings.platform_api_key_for`); every other org
     gets a 403 and must bring its own key for that provider, the same as
     any other BYOK vendor.
+
+    `stored` names a saved `ModelCredential` of the caller's own org (or
+    personal scope) by `credential_id`; only that id travels with the run.
     """
 
-    kind: Literal["api_key", "subscription", "local", "platform"]
+    kind: Literal["api_key", "subscription", "local", "platform", "stored"]
     api_key: str | None = None
     subscription_provider: str | None = None
     access_token: str | None = None
     api_base: str | None = None
     provider: str | None = None
+    credential_id: str | None = None
 
     @model_validator(mode="after")
     def _check_required_fields(self) -> "CredentialIn":
@@ -76,6 +83,8 @@ class CredentialIn(BaseModel):
             raise ValueError("api_base is required when kind='local'")
         if self.kind == "platform" and not self.provider:
             raise ValueError("provider is required when kind='platform'")
+        if self.kind == "stored" and not self.credential_id:
+            raise ValueError("credential_id is required when kind='stored'")
         return self
 
 
@@ -132,8 +141,12 @@ class ConnectionCreatedRead(ConnectionRead):
 
 
 class RunCreate(BaseModel):
+    """`credential` may be left out: the run then uses its org's (or
+    personal scope's) default saved model credential.
+    """
+
     task: str
-    credential: CredentialIn
+    credential: CredentialIn | None = None
 
 
 class RunRead(BaseModel):
@@ -145,10 +158,104 @@ class RunRead(BaseModel):
     temporal_workflow_id: str | None
     result: str | None
     error: str | None
+    credential_id: str | None = None
     created_at: datetime
     updated_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+# --- Saved model credentials ---------------------------------------------------
+
+
+def _check_api_base(value: str | None) -> str | None:
+    if value is None:
+        return None
+    value = value.strip().rstrip("/")
+    if not re.fullmatch(r"https?://[^\s/?#]+(/[^\s?#]*)?", value):
+        raise ValueError("api_base must be an http:// or https:// URL, e.g. http://vllm:8010/v1")
+    return value
+
+
+class ModelCredentialCreate(BaseModel):
+    """A model credential to save for the caller's org (or personal scope).
+
+    - `kind="api_key"`: a vendor key (`api_key` required), used through
+      litellm, so the swarm's agents name models like
+      `anthropic/claude-sonnet-5-5` or `openai/gpt-5`.
+    - `kind="local"`: a self-hosted OpenAI-compatible server such as vLLM
+      or Ollama (`api_base` required, `api_key` only if the server checks
+      one). Agents then name models like `openai/<served model name>` (or
+      `hosted_vllm/<name>`, `ollama/<name>`).
+
+    `provider` is a free label shown back in lists ("anthropic", "vllm").
+    `is_default` makes this the credential runs use when they name none.
+    """
+
+    name: str = Field(min_length=1, max_length=200)
+    kind: ModelCredentialKind
+    provider: str | None = Field(default=None, max_length=100)
+    api_key: str | None = Field(default=None, max_length=10_000)
+    api_base: str | None = None
+    is_default: bool = False
+
+    @model_validator(mode="after")
+    def _check_required_fields(self) -> "ModelCredentialCreate":
+        self.api_base = _check_api_base(self.api_base)
+        if self.kind == ModelCredentialKind.api_key and not self.api_key:
+            raise ValueError("api_key is required when kind='api_key'")
+        if self.kind == ModelCredentialKind.local and not self.api_base:
+            raise ValueError("api_base is required when kind='local'")
+        return self
+
+
+class ModelCredentialUpdate(BaseModel):
+    """Changes to a saved credential; fields left out stay as they are.
+    `api_key` replaces the stored key (rotating it); `clear_api_key` drops
+    it (only for `kind="local"`, whose servers may need none).
+    """
+
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    provider: str | None = Field(default=None, max_length=100)
+    api_key: str | None = Field(default=None, min_length=1, max_length=10_000)
+    clear_api_key: bool = False
+    api_base: str | None = None
+    is_default: bool | None = None
+
+    @model_validator(mode="after")
+    def _check_values(self) -> "ModelCredentialUpdate":
+        self.api_base = _check_api_base(self.api_base)
+        if self.api_key and self.clear_api_key:
+            raise ValueError("give either api_key or clear_api_key, not both")
+        return self
+
+
+class ModelCredentialRead(BaseModel):
+    """Never carries the key itself — only whether there is one, and its
+    last four characters so two saved keys can be told apart."""
+
+    id: str
+    org_id: str
+    name: str
+    kind: ModelCredentialKind
+    provider: str | None
+    api_base: str | None
+    has_api_key: bool
+    secret_hint: str | None
+    is_default: bool
+    created_by: str | None
+    last_used_at: datetime | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class ModelCredentialCheck(BaseModel):
+    """What the server at a saved `local` credential's `api_base`
+    answered on `GET /models`."""
+
+    ok: bool
+    models: list[str] = Field(default_factory=list)
+    error: str | None = None
 
 
 # --- Phase 5: security -------------------------------------------------------
@@ -187,9 +294,7 @@ class ToolPolicyIn(BaseModel):
                 )
         unknown = sorted(set(self.denied_permissions) - KNOWN_PERMISSIONS)
         if unknown:
-            raise ValueError(
-                f"unknown permissions {unknown}; known: {sorted(KNOWN_PERMISSIONS)}"
-            )
+            raise ValueError(f"unknown permissions {unknown}; known: {sorted(KNOWN_PERMISSIONS)}")
         return self
 
 

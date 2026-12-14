@@ -26,11 +26,20 @@ from sqlalchemy import CursorResult, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.client import Client, WorkflowExecutionStatus
 
+from app.api import model_credentials
 from app.api.config import get_settings
-from app.api.models import Connection, ConnectionKind, Run, RunStatus, SwarmDefinition
+from app.api.models import (
+    Connection,
+    ConnectionKind,
+    ModelCredential,
+    Run,
+    RunStatus,
+    SwarmDefinition,
+)
 from app.api.schemas import ConnectionCreate, CredentialIn, SwarmDefinitionCreate
 from app.api.secrets import decrypt_secret, encrypt_secret
 from app.connectors import deliver_webhook, generate_webhook_token, hash_webhook_token
+from app.durable.codec import data_converter
 from app.durable.workflows import (
     SwarmAgentConfig,
     SwarmWorkflow,
@@ -128,8 +137,13 @@ async def get_swarm(session: AsyncSession, org_id: str, swarm_id: str) -> SwarmD
 async def _temporal_client() -> Client:
     # With tracing on, the run's trace continues into the workflow and
     # its activities on the worker (app/observability/telemetry.py).
+    # Payloads are encrypted on the way in and out (app/durable/codec.py),
+    # so a run's task, results and any inline credential aren't readable
+    # in Temporal's history or UI.
     return await Client.connect(
-        get_settings().temporal_address, interceptors=temporal_interceptors()
+        get_settings().temporal_address,
+        interceptors=temporal_interceptors(),
+        data_converter=data_converter(),
     )
 
 
@@ -152,6 +166,25 @@ def _resolve_credential(org_id: str, credential: CredentialIn) -> CredentialIn:
     return CredentialIn(kind="api_key", api_key=platform_key)
 
 
+async def _resolve_run_credential(
+    session: AsyncSession, org_id: str, credential: CredentialIn | None
+) -> tuple[CredentialIn, ModelCredential | None]:
+    """Settles which credential a run uses. No credential means the
+    scope's default saved one; `kind="stored"` means that saved one, if
+    it's this scope's. Either way only its id goes on to the workflow —
+    the worker reads the key itself (app/durable/stored_credentials.py).
+    Any other kind is passed through as before.
+    """
+    if credential is None:
+        stored = await model_credentials.get_default(session, org_id)
+    elif credential.kind == "stored":
+        assert credential.credential_id is not None  # enforced by CredentialIn
+        stored = await model_credentials.get(session, org_id, credential.credential_id)
+    else:
+        return _resolve_credential(org_id, credential), None
+    return CredentialIn(kind="stored", credential_id=stored.id), stored
+
+
 def _workflow_input(
     swarm: SwarmDefinition,
     task: str,
@@ -167,6 +200,7 @@ def _workflow_input(
         subscription_provider=credential.subscription_provider,
         access_token=credential.access_token,
         api_base=credential.api_base,
+        credential_id=credential.credential_id,
         max_steps=swarm.max_steps,
         owner_user_id=owner_user_id,
         tool_policy=tool_policy,
@@ -178,11 +212,11 @@ async def start_run(
     session: AsyncSession,
     swarm: SwarmDefinition,
     task: str,
-    credential: CredentialIn,
+    credential: CredentialIn | None,
     owner_user_id: str | None = None,
     trigger: str = "api",
 ) -> Run:
-    credential = _resolve_credential(swarm.org_id, credential)
+    credential, stored = await _resolve_run_credential(session, swarm.org_id, credential)
     # The policy as of now travels with the run (see RunAgentStepInput.
     # tool_policy); refuse up front if it already rules this swarm out.
     policy = await tool_policy_store.get_policy(session, swarm.org_id)
@@ -195,9 +229,12 @@ async def start_run(
         swarm_id=swarm.id,
         task=task,
         status=RunStatus.pending,
+        credential_id=stored.id if stored else None,
         created_at=now,
         updated_at=now,
     )
+    if stored is not None:
+        stored.last_used_at = now
     session.add(run)
     await session.commit()
     await session.refresh(run)
@@ -241,9 +278,7 @@ async def list_runs_for_swarm(
 
 async def count_runs_for_swarm(session: AsyncSession, org_id: str, swarm_id: str) -> int:
     total = await session.scalar(
-        select(func.count())
-        .select_from(Run)
-        .where(Run.swarm_id == swarm_id, Run.org_id == org_id)
+        select(func.count()).select_from(Run).where(Run.swarm_id == swarm_id, Run.org_id == org_id)
     )
     return int(total or 0)
 
@@ -263,9 +298,7 @@ async def _sync_run_from_temporal(session: AsyncSession, run: Run) -> None:
     # Without result_type, a handle obtained by workflow id alone (not
     # the typed one client.start_workflow returns) deserializes the
     # dataclass result as a plain dict instead of a SwarmWorkflowResult.
-    handle = client.get_workflow_handle(
-        run.temporal_workflow_id, result_type=SwarmWorkflowResult
-    )
+    handle = client.get_workflow_handle(run.temporal_workflow_id, result_type=SwarmWorkflowResult)
     description = await handle.describe()
 
     if description.status == WorkflowExecutionStatus.COMPLETED:
@@ -458,18 +491,20 @@ async def find_inbound_webhook_connection(
 async def trigger_run_from_webhook(
     session: AsyncSession, connection: Connection, task: str, credential: CredentialIn | None
 ) -> Run:
+    """`credential` from the request wins; then the connection's stored
+    `run_credential` (which may itself be `{"kind": "stored", ...}`);
+    then the org's default saved model credential.
+    """
     swarm_id = connection.config["swarm_id"]
     swarm = await get_swarm(session, connection.org_id, swarm_id)
 
     if credential is None:
         stored = decrypt_connection_secret(connection)
         stored_credential = stored.get("run_credential")
-        if not stored_credential:
-            raise ValueError(
-                "no credential was given in the webhook request, and this connection has no "
-                "stored default run_credential"
-            )
-        credential = CredentialIn(**stored_credential)
+        # With neither, the run falls back to the org's default saved
+        # model credential (start_run raises if there's none).
+        if stored_credential:
+            credential = CredentialIn(**stored_credential)
 
     trigger = {"github": "github", "slack": "slack"}.get(connection.kind.value, "webhook")
     return await start_run(session, swarm, task, credential, trigger=trigger)

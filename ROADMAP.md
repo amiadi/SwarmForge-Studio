@@ -212,9 +212,13 @@ Details and the known limits are in [docs/security](docs/security/README.md).
   separates what the product provides from what an operator must run
   (`docs/security/`), plus `SECURITY.md` for private vulnerability
   reports. This is groundwork, not a compliance claim.
+- Encrypting Temporal payloads — done (Phase 7 prep, migration 0006):
+  every payload the API and worker hand to Temporal is encrypted with
+  the key ring (`app/durable/codec.py`), and model keys can be saved
+  once per org or personal user (`/v1/model-credentials`, vLLM and other
+  self-hosted servers included), so a run carries only the saved key's
+  id and the worker decrypts it inside the activity.
 - Left for later:
-  - Encrypting Temporal payloads: the per-run LLM credential is still
-    readable in Temporal's workflow history.
   - VM-level isolation for hostile tools (gVisor/Firecracker/a
     container per call), and a worker network policy in the Helm
     chart. The kernel sandbox needs Linux 6.7+ for network rules and a

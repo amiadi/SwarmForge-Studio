@@ -132,3 +132,24 @@ def require_role(minimum: str) -> Callable[..., Awaitable[AuthContext]]:
         return user
 
     return _check
+
+
+def is_personal(user: AuthContext) -> bool:
+    return user.org_id.startswith(PERSONAL_ORG_PREFIX)
+
+
+def require_role_or_personal(minimum: str) -> Callable[..., Awaitable[AuthContext]]:
+    """Like `require_role(minimum)`, but a user who belongs to no org is
+    let through too: in their own `personal:<user id>` scope they're the
+    only member, so they manage what's in it themselves.
+    """
+    role_check = require_role(minimum)
+
+    async def _check(
+        request: Request, user: AuthContext = Depends(get_current_user)
+    ) -> AuthContext:
+        if is_personal(user):
+            return user
+        return await role_check(request, user)
+
+    return _check
