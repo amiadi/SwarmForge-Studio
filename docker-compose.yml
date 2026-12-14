@@ -212,6 +212,13 @@ services:
       # SWARMFORGE_TOOL_TIMEOUT_SECONDS: "60"
       # SWARMFORGE_TOOL_MEMORY_MB: "1024"
       # SWARMFORGE_TOOL_ENV_PASSTHROUGH: ""
+      # Kernel isolation of each isolated tool call (Landlock + seccomp):
+      # strict (default) refuses to run them where the host can't enforce
+      # it; check with `docker compose exec worker python -m
+      # app.security.sandbox_check`. Tools that declare `network` reach
+      # only public hosts on this list (an org's policy can narrow it).
+      # SWARMFORGE_TOOL_SANDBOX: strict
+      # SWARMFORGE_TOOL_EGRESS_ALLOWED_HOSTS: "*"
     # Phase 5 hardening (least privilege): the image runs as a non-root
     # user; here the container also gets a read-only filesystem (only
     # /tmp is writable, in memory), no Linux capabilities, no way to

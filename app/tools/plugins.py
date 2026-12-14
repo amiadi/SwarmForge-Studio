@@ -23,7 +23,9 @@ sandbox.py). That needs the tool's handler to be a module-level function
 importable by name; one that isn't (a lambda, a closure) is still
 registered, with a warning, and refused when called. Set
 `SWARMFORGE_PLUGIN_TOOL_ISOLATION=in_process` to run plugins inside the
-worker instead.
+worker instead — except with `SWARMFORGE_TOOL_SANDBOX=strict` (the
+default), which always isolates plugins, because a plugin running inside
+the worker could read every tenant's data.
 """
 
 import dataclasses
@@ -62,7 +64,13 @@ def load_tool_plugins() -> list[str]:
     from app.api.config import get_settings
     from app.security.sandbox import handler_reference
 
-    isolate = get_settings().plugin_tool_isolation == "subprocess"
+    settings = get_settings()
+    isolate = settings.plugin_tool_isolation == "subprocess" or settings.tool_sandbox == "strict"
+    if settings.plugin_tool_isolation == "in_process" and isolate:
+        logger.warning(
+            "SWARMFORGE_PLUGIN_TOOL_ISOLATION=in_process is ignored while "
+            "SWARMFORGE_TOOL_SANDBOX=strict: plugin tools still run isolated"
+        )
     registered = []
     for entry_point in entry_points(group=ENTRY_POINT_GROUP):
         try:

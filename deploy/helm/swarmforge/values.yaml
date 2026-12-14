@@ -73,6 +73,13 @@ api:
 worker:
   replicas: 1
   resources: {}
+  # Kernel isolation of plugin tool calls: strict | best_effort | off
+  # (docs/security/tool-execution.md). strict refuses to run them where
+  # the node can't enforce it.
+  toolSandbox: strict
+  # Hosts a tool with the `network` permission may reach (comma-separated;
+  # "*", exact names or "*.example.com"). Private addresses are refused.
+  toolEgressAllowedHosts: "*"
 zitadel:
   # The instance-owner token for the one-time seed step expires at this
   # time (written on the first start only).

@@ -195,6 +195,15 @@ Details and the known limits are in [docs/security](docs/security/README.md).
   every call has a timeout and an output cap; plugin tools run in a
   child process with a scrubbed environment, a private temp directory
   and resource limits.
+- Kernel sandbox and tenant separation for isolated tools
+  (`kernel_sandbox.py`, `egress.py`): Landlock and seccomp limit each
+  call to its own working directory (inside a private directory per
+  organization or personal user) and block other files, `/proc`,
+  other processes and all sockets; tools that declare `network` reach
+  only public hosts on the platform's and the org's `allowed_hosts`
+  lists through a per-call HTTPS proxy. Strict mode (the default)
+  refuses isolated tools on hosts that can't enforce this;
+  `python -m app.security.sandbox_check` reports what a host supports.
 - Hardening: security response headers (and optional HSTS), a non-root
   container image, and a read-only, capability-free, `no-new-privileges`
   setup for the API and worker in `docker-compose.yml`.
@@ -206,9 +215,10 @@ Details and the known limits are in [docs/security](docs/security/README.md).
 - Left for later:
   - Encrypting Temporal payloads: the per-run LLM credential is still
     readable in Temporal's workflow history.
-  - A stronger sandbox for untrusted tools (gVisor/Firecracker/a
-    container per call) and network egress policy; the process
-    isolation here doesn't stop network or file access.
+  - VM-level isolation for hostile tools (gVisor/Firecracker/a
+    container per call), and a worker network policy in the Helm
+    chart. The kernel sandbox needs Linux 6.7+ for network rules and a
+    container runtime that allows Landlock and seccomp.
   - Secrets-manager adapters (Vault, cloud KMS), retention and deletion
     jobs, auditing failed sign-ins (Zitadel keeps those), and code and
     image scanning (Phase 6).

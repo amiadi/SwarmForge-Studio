@@ -21,7 +21,7 @@ responsibility. **Gap** = not yet available.
 | CC6.2, CC6.3 | User provisioning and removal, least privilege | Partial | Roles in Zitadel; org admins control tool policies. Access reviews are Operator |
 | CC6.6 | Protection against external threats | Partial | Webhook signatures, rate limits, security headers. TLS, WAF and network controls are Operator |
 | CC6.7 | Data in transit | Operator | Terminate TLS in front of the API; providers are called over HTTPS |
-| CC6.8 | Unauthorised or malicious software | Partial | Plugin isolation, tool policies, Dependabot. Strong sandboxing of untrusted code is a Gap |
+| CC6.8 | Unauthorised or malicious software | Partial | Plugin isolation with a kernel sandbox (files and network) per tenant, tool policies with host allowlists, Dependabot. VM-level isolation of hostile code is a Gap |
 | CC7.1 | Vulnerability detection | Partial | Dependabot, CI lint and type checks. Code scanning and container scanning are Gap (Phase 6) |
 | CC7.2 | Monitoring for anomalies | Partial | Audit log with denied and failed outcomes. Alerting is Operator / Phase 6 |
 | CC7.3 – CC7.5 | Incident response and recovery | Operator | Audit log supports investigation; procedures are the operator's |
@@ -39,13 +39,14 @@ responsibility. **Gap** = not yet available.
 | Are encryption keys rotated? | Supported with a key ring and a re-encryption tool ([Key management](key-management.md)); the schedule is the operator's |
 | Is there an audit trail? | Yes, append-only and hash-chained, per org, with an admin API ([Audit log](audit-log.md)) |
 | Is tenant data isolated? | Logically, by org id on every query, with tests. Not physically separated |
-| How is third-party code contained? | Tool policies, declared permissions, limits and process isolation ([Tool execution](tool-execution.md)) |
+| How is third-party code contained? | Tool policies, declared permissions, limits, process isolation, and a kernel sandbox that limits each call to its own directory and to allowed public hosts, separately per organization and personal user ([Tool execution](tool-execution.md)) |
 | Is SSO / MFA supported? | Through Zitadel, configured by the operator |
 
 ## Left for later phases
 
 - Encrypting Temporal payloads (run credentials in workflow history).
-- A stronger sandbox backend for untrusted tools, and network policy.
+- A VM-level sandbox backend (gVisor, Firecracker) for hostile tools,
+  and a network policy for the worker in the Helm chart.
 - Retention and deletion jobs.
 - Secret-manager adapters (Vault, cloud KMS).
 - Code and container image scanning, alerting and dashboards (Phase 6).

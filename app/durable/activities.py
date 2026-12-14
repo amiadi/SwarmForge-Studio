@@ -37,6 +37,10 @@ from app.providers import (
 from app.security import tool_policy
 from app.security.sandbox import ExecutionLimits
 
+# Same as app.api.auth.PERSONAL_ORG_PREFIX (not imported, to keep the
+# worker's imports free of the API's auth stack).
+PERSONAL_ORG_PREFIX = "personal:"
+
 
 @dataclass
 class RunAgentStepInput:
@@ -59,6 +63,11 @@ class RunAgentStepInput:
     # (app.security.tool_policy.ToolPolicy.to_dict()); None = unrestricted.
     # Plain, non-secret data, so it's fine in Temporal history.
     tool_policy: dict | None = None
+    # Phase 5: whose run this is — the swarm's org id, which for a user
+    # without an org is `personal:<user id>`. Isolated tool calls of
+    # different orgs or personal users never share a directory, a process
+    # or a network proxy (app/security/sandbox.py). Not a secret.
+    org_id: str | None = None
 
     def to_credential(self) -> Credential:
         if self.credential_kind == "api_key":
@@ -79,6 +88,16 @@ class RunAgentStepInput:
                 raise ValueError("api_base is required when credential_kind='local'")
             return LocalCredential(api_base=self.api_base, api_key=self.api_key)
         raise ValueError(f"Unknown credential_kind: {self.credential_kind!r}")
+
+
+def tool_tenant(org_id: str | None, owner_user_id: str | None) -> str | None:
+    """Whose tool calls these are. Runs started before org_id was passed
+    along fall back to the user who started them."""
+    if org_id:
+        return org_id
+    if owner_user_id:
+        return f"{PERSONAL_ORG_PREFIX}{owner_user_id}"
+    return None
 
 
 @activity.defn
@@ -108,6 +127,8 @@ async def run_agent_step(input: RunAgentStepInput) -> str:
         limits = ExecutionLimits.from_settings(
             max_timeout_seconds=policy.max_timeout_seconds if policy else None,
             max_output_chars=policy.max_output_chars if policy else None,
+            tenant=tool_tenant(input.org_id, input.owner_user_id),
+            allowed_hosts=policy.allowed_hosts if policy else None,
         )
         return run_agent_turn(provider, credential, agent, input.context, limits=limits)
     except Exception as exc:
