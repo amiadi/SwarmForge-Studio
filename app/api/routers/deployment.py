@@ -22,9 +22,13 @@ success or failure, the same as any other admin action
 (app/security/audit.py).
 
 `GET /admin/deployment` (no FastAPI auth dependency — it's a static HTML
-shell, not data; it calls the JSON endpoints above with a token the
-admin pastes in, since this project has no browser session/cookie login
-of its own to piggyback on yet).
+shell, not data). When `Settings.zitadel_login_client_id` is set (see
+deploy/ensure_login_app.py, which registers that OIDC app and prints
+the value), it shows a "Log in" button that runs a standard
+Authorization Code + PKCE flow entirely in the browser — no secret, no
+backend involvement — and fills the token field itself; it still
+accepts a token pasted by hand either way, for a deployment without
+that app set up.
 """
 
 from __future__ import annotations
@@ -162,7 +166,7 @@ async def add_deployment_domain(
     return DeploymentDomainCreated(domain=domain, trusted_issuers=settings.trusted_issuers())
 
 
-_PAGE = """<!doctype html>
+_PAGE = r"""<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -185,6 +189,10 @@ _PAGE = """<!doctype html>
 <p>Shows how this API is currently reachable, and — when this
 deployment has a Zitadel system user configured — lets an admin add
 another address right now, with no restart.</p>
+<div id="loginRow" style="display:none">
+  <button id="login">Log in</button>
+  <span style="color:#666"> — or paste a token instead:</span>
+</div>
 <label for="tok">Admin access token (Bearer)</label>
 <input id="tok" type="password" autocomplete="off"
   placeholder="paste an access token with the admin role">
@@ -192,6 +200,145 @@ another address right now, with no restart.</p>
 <div id="err"></div>
 <div id="out"></div>
 <script>
+const LOGIN_CLIENT_ID = "__LOGIN_CLIENT_ID__";
+const ZITADEL_BASE = location.protocol + '//' + location.hostname + ':8081';
+const REDIRECT_URI = location.origin + location.pathname;
+const PKCE_SCOPE = 'openid profile email urn:zitadel:iam:org:project:roles ' +
+  'urn:zitadel:iam:user:resourceowner urn:zitadel:iam:org:project:id:zitadel:aud';
+
+function b64url(bytes) {
+  let str = '';
+  for (const b of bytes) str += String.fromCharCode(b);
+  return btoa(str).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function randomString(len) {
+  return b64url(crypto.getRandomValues(new Uint8Array(len)));
+}
+
+// crypto.subtle only exists in a "secure context" (https, or localhost) —
+// this admin page is also reachable over plain http from a LAN address
+// (see README.md), where the browser disables it entirely. A pure-JS
+// SHA-256 keeps the PKCE S256 challenge (not the weaker "plain" method)
+// working the same way on every address, instead of degrading security
+// depending on which host loaded the page.
+async function sha256(input) {
+  if (crypto.subtle) {
+    const data = new TextEncoder().encode(input);
+    return new Uint8Array(await crypto.subtle.digest('SHA-256', data));
+  }
+  return sha256Pure(input);
+}
+
+function sha256Pure(str) {
+  const K = [
+    0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+    0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+    0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+    0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+    0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+    0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+    0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+    0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2,
+  ];
+  let h = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+  const bytes = new TextEncoder().encode(str);
+  const bitLen = bytes.length * 8;
+  const withOne = new Uint8Array(((bytes.length + 9 + 63) >> 6) << 6);
+  withOne.set(bytes);
+  withOne[bytes.length] = 0x80;
+  const view = new DataView(withOne.buffer);
+  view.setUint32(withOne.length - 4, bitLen >>> 0);
+  view.setUint32(withOne.length - 8, Math.floor(bitLen / 0x100000000));
+
+  const rotr = (x, n) => (x >>> n) | (x << (32 - n));
+  const w = new Uint32Array(64);
+  for (let offset = 0; offset < withOne.length; offset += 64) {
+    for (let i = 0; i < 16; i++) w[i] = view.getUint32(offset + i * 4);
+    for (let i = 16; i < 64; i++) {
+      const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+      const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) | 0;
+    }
+    let [a, b, c, d, e, f, g, hh] = h;
+    for (let i = 0; i < 64; i++) {
+      const s1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+      const ch = (e & f) ^ (~e & g);
+      const t1 = (hh + s1 + ch + K[i] + w[i]) | 0;
+      const s0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const t2 = (s0 + maj) | 0;
+      hh = g; g = f; f = e; e = (d + t1) | 0;
+      d = c; c = b; b = a; a = (t1 + t2) | 0;
+    }
+    h = [h[0]+a, h[1]+b, h[2]+c, h[3]+d, h[4]+e, h[5]+f, h[6]+g, h[7]+hh].map(x => x | 0);
+  }
+  const out = new Uint8Array(32);
+  const outView = new DataView(out.buffer);
+  for (let i = 0; i < 8; i++) outView.setUint32(i * 4, h[i]);
+  return out;
+}
+
+async function login() {
+  const verifier = randomString(32);
+  const state = randomString(16);
+  sessionStorage.setItem('pkce_verifier', verifier);
+  sessionStorage.setItem('pkce_state', state);
+  const challenge = b64url(await sha256(verifier));
+  const params = new URLSearchParams({
+    client_id: LOGIN_CLIENT_ID,
+    response_type: 'code',
+    redirect_uri: REDIRECT_URI,
+    scope: PKCE_SCOPE,
+    code_challenge: challenge,
+    code_challenge_method: 'S256',
+    state: state,
+  });
+  location.href = ZITADEL_BASE + '/oauth/v2/authorize?' + params.toString();
+}
+
+async function handleCallback() {
+  const params = new URLSearchParams(location.search);
+  const code = params.get('code');
+  const state = params.get('state');
+  if (!code) return;
+  history.replaceState(null, '', location.pathname);
+  const expectedState = sessionStorage.getItem('pkce_state');
+  const verifier = sessionStorage.getItem('pkce_verifier');
+  sessionStorage.removeItem('pkce_state');
+  sessionStorage.removeItem('pkce_verifier');
+  if (!verifier || state !== expectedState) {
+    document.getElementById('err').textContent = 'Login failed: state mismatch.';
+    return;
+  }
+  const body = new URLSearchParams({
+    grant_type: 'authorization_code',
+    code: code,
+    redirect_uri: REDIRECT_URI,
+    client_id: LOGIN_CLIENT_ID,
+    code_verifier: verifier,
+  });
+  const res = await fetch(ZITADEL_BASE + '/oauth/v2/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString(),
+  });
+  const data = await res.json();
+  if (!res.ok || !data.access_token) {
+    document.getElementById('err').textContent =
+      'Login failed: ' + (data.error_description || data.error || res.status);
+    return;
+  }
+  document.getElementById('tok').value = data.access_token;
+  load();
+}
+
+if (LOGIN_CLIENT_ID) {
+  document.getElementById('loginRow').style.display = '';
+  document.getElementById('login').onclick = login;
+  handleCallback();
+}
+
 let lastData = null;
 
 function render() {
@@ -272,5 +419,23 @@ document.getElementById('load').onclick = load;
 
 
 @router.get("/admin/deployment", response_class=HTMLResponse, include_in_schema=False)
-async def deployment_settings_page() -> str:
-    return _PAGE
+async def deployment_settings_page(request: Request) -> HTMLResponse:
+    client_id = get_settings().zitadel_login_client_id
+    # Not a secret (see Settings.zitadel_login_client_id's docstring) —
+    # still escaped, since it ends up inside a `<script>` string literal.
+    escaped_client_id = client_id.replace("\\", "\\\\").replace('"', '\\"')
+    html = _PAGE.replace("__LOGIN_CLIENT_ID__", escaped_client_id)
+
+    # The page's own PKCE token exchange (login(), handleCallback() above)
+    # calls Zitadel directly from the browser at this request's own host —
+    # which can be any of this deployment's trusted addresses (see
+    # Settings.trusted_issuers), not just one fixed value — so this sets
+    # its own connect-src rather than the app/security/headers.py default,
+    # which the middleware leaves alone once a response already carries
+    # this header.
+    zitadel_origin = f"{request.url.scheme}://{request.url.hostname}:8081"
+    csp = (
+        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
+        f"connect-src 'self' {zitadel_origin}; frame-ancestors 'none'"
+    )
+    return HTMLResponse(html, headers={"content-security-policy": csp})

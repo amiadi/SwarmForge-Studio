@@ -69,6 +69,14 @@ class Settings(BaseSettings):
     zitadel_system_key_path: str | None = None
     zitadel_system_api_url: str | None = None
 
+    # The OIDC app /admin/deployment's "Log in" button uses (Authorization
+    # Code + PKCE, no secret — see deploy/ensure_login_app.py, which
+    # registers it and also doubles as a template for any other client
+    # logging a person into SwarmForge). A client_id is not secret: every
+    # browser sees it in the login redirect. Empty (the default, and every
+    # test) means the button isn't shown; pasting a token still works.
+    zitadel_login_client_id: str = ""
+
     # Phase 4: connector credentials (a GitHub token, a Slack bot token,
     # ...) are different from an LLM run credential — nothing calls them
     # per-request on a caller's behalf; the platform holds them to act as

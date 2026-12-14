@@ -228,6 +228,13 @@ services:
       SWARMFORGE_ZITADEL_SYSTEM_KEY_PATH: ${SWARMFORGE_ZITADEL_SYSTEM_KEY_PATH:-/run/secrets/zitadel-system/zitadel-system-user.pem}
       SWARMFORGE_ZITADEL_SYSTEM_API_URL: http://zitadel:8080
       SWARMFORGE_DEPLOYMENT_STATE_PATH: /var/lib/swarmforge/deployment-state/trusted-domains.json
+      # The OIDC app /admin/deployment's "Log in" button authenticates
+      # against — a client_id is not secret, so unlike the three above
+      # this is fine to commit or leave in a shared config. Empty (the
+      # default) just leaves the button off; pasting a token still
+      # works. See deploy/ensure_login_app.py, which creates this app
+      # and prints the value to set here.
+      SWARMFORGE_ZITADEL_LOGIN_CLIENT_ID: ${SWARMFORGE_ZITADEL_LOGIN_CLIENT_ID:-}
       # Phase 4, both optional: SWARMFORGE_SECRETS_KEY encrypts
       # connector credentials (GitHub/Slack tokens) at rest — generate
       # with `python -c "from cryptography.fernet import Fernet;
