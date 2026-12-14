@@ -136,7 +136,11 @@ This registers each address you give it with Zitadel (a quick, automatic restart
 
 Setting `SWARMFORGE_EXTERNAL_HOST` by hand and running `docker compose up -d` directly still works for picking exactly one non-default address (what every address used to require); `SWARMFORGE_ZITADEL_EXTRA_ISSUERS` (comma-separated `http://host:8081` values) is what makes the API trust more than one issuer, which `dev_stack_up.sh` sets for you.
 
-`GET /v1/deployment/settings` (admin role; also at `/admin/deployment` as a small page) reports which addresses the running API currently trusts. That page's "Log in" button is a real OIDC client (Authorization Code + PKCE, registered by `deploy/ensure_login_app.py`) — see [`docs/integration/sample-login-app.md`](docs/integration/sample-login-app.md) if you want to log a person into your own client the same way.
+That setting (and the login client id, and the system key env below) only lasts for the shell session that set it — a later plain `docker compose up -d` from a fresh shell drops it, and `/admin/deployment` starts returning `401` for the addresses that fell off the trusted list. Put whichever of these you rely on regularly in a local `.env` file (gitignored) next to `docker-compose.yml`, which Compose loads automatically, instead of re-exporting them by hand each time.
+
+`GET /v1/deployment/settings` (admin role; also at `/admin/deployment` as a small page) reports which addresses the running API currently trusts, from any of them — no more pasting a token by hand: the page's "Log in" button is a real OIDC client (Authorization Code + PKCE, registered by `deploy/ensure_login_app.py`) that signs you in and loads the page itself. See [`docs/integration/sample-login-app.md`](docs/integration/sample-login-app.md) if you want to log a person into your own client the same way — that app doubles as a template for exactly this.
+
+For scripting or CI, where there's no browser to click "Log in" in, `./scripts/get_admin_token.sh [host]` runs the same kind of OIDC sign-in (device authorization, this time) from the terminal and prints an access token to use with `curl` or `httpie` directly.
 
 **To add another address later, live, with no restart at all** (instead of re-running `dev_stack_up.sh`), generate a Zitadel System API keypair once:
 
@@ -204,13 +208,14 @@ To contribute code: fork the repository, create a branch, make your change with 
 | `app/security/` | Audit log, tool policies, tool sandboxing, log redaction, key rotation tool |
 | `migrations/` | Alembic database migrations |
 | `install.sh`, `installer/` | The installer: host detection, guided questions, pre-flight checks, deploy, health check, rollback |
-| `deploy/` | Production compose files and Helm chart, Postgres init script, Zitadel seeding script |
+| `deploy/` | Production compose files and Helm chart, Postgres init script, Zitadel org/admin and login-app seeding scripts |
 | `tests/` | Test suite |
 | `docs/technical-reference.md` | In-depth reference for every layer and setting |
 
 ## Learn more
 
 - [Technical reference](docs/technical-reference.md): providers and credential types, orchestration internals, API endpoints, auth setup and configuration, connectors and plugins, personal service connections.
+- [Sample login app](docs/integration/sample-login-app.md): the Authorization Code + PKCE flow `/admin/deployment`'s "Log in" button uses, as a template for logging a person into your own client.
 - [Deployment](docs/deployment/README.md): installing on Docker, Docker Swarm, k3s or Kubernetes, DNS and TLS options, answers file, limits.
 - [Monitoring](docs/observability/README.md): Grafana, the dashboards and alerts, retention, and what telemetry never records.
 - [Security](docs/security/README.md): threat model, data inventory, key rotation, audit log, tool execution controls and a SOC 2 control mapping. To report a vulnerability, see [SECURITY.md](SECURITY.md).
