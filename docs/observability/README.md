@@ -94,6 +94,28 @@ Contact points and set an address (email, Slack, a webhook, PagerDuty and
 more) on the default contact point. Until then, firing alerts show only in
 Grafana.
 
+To see an alert actually reach a recipient before you rely on it, the repo
+has two small helpers (the CI install tests use them the same way):
+
+```
+python scripts/alert_sink.py 8080        # a webhook that prints each alert it gets
+GRAFANA_PASSWORD=... scripts/check_alerts.sh https://grafana.example.internal \
+    http://<host-running-the-sink>:8080/ "Worker: no metrics arriving"
+```
+
+Then stop the worker. `check_alerts.sh` points the notification policy at a
+contact point named `check-alerts` for that webhook, waits for the rule to
+fire and for Grafana to report the delivery. It replaces your notification
+policy, so run it on a test install, or set your own contact point again
+afterwards.
+
+## Checking an install
+
+`scripts/check_observability.sh` checks that Grafana, its data sources,
+dashboards and alert rules are there and that metrics, logs and traces are
+arriving. With `CHECK_RUNS=1` it also waits for the metrics of a swarm run
+(workflow, activity, agent turn and model call), so start one first.
+
 ## How long data is kept
 
 14 days by default for metrics, logs and traces alike. Change it with
@@ -141,8 +163,5 @@ for the tests that check these rules.
 - Grafana sign-in through Zitadel (SSO); for now it has its own admin user.
 - A highly available setup: each part runs as one replica with local
   storage, which suits a single node or a small cluster.
-- Workflow-level Temporal SDK metrics (workflow and activity counts) show up
-  only once workflows run; they were checked in CI installs only up to the
-  worker and server metrics.
 - The development `docker-compose.yml` doesn't include the monitoring
   stack.

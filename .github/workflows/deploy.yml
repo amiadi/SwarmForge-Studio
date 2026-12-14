@@ -21,6 +21,8 @@ on:
       - app/**
       - migrations/**
       - scripts/check_observability.sh
+      - scripts/check_alerts.sh
+      - scripts/alert_sink.py
       - scripts/grafana_dashboards.py
       - .github/workflows/deploy.yml
   pull_request:
@@ -34,6 +36,8 @@ on:
       - app/**
       - migrations/**
       - scripts/check_observability.sh
+      - scripts/check_alerts.sh
+      - scripts/alert_sink.py
       - scripts/grafana_dashboards.py
       - .github/workflows/deploy.yml
   workflow_dispatch:
@@ -52,7 +56,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: shellcheck
         run: |
-          shellcheck install.sh deploy/compose/db-init.sh scripts/check_observability.sh \
+          shellcheck install.sh deploy/compose/db-init.sh scripts/check_observability.sh scripts/check_alerts.sh \
             deploy/helm/swarmforge/files/db-init.sh \
             deploy/helm/swarmforge/files/temporal-schema.sh \
             deploy/helm/swarmforge/files/temporal-namespace.sh
@@ -79,6 +83,14 @@ jobs:
           grep -q 'name: grafana' /tmp/default.yaml
       - name: Grafana dashboards match their generator
         run: python3 scripts/grafana_dashboards.py --check
+      - name: the chart publishes as an OCI chart (as images.yml does on a tag)
+        run: |
+          set -eux
+          docker run -d --name registry -p 127.0.0.1:5000:5000 registry:2
+          helm package deploy/helm/swarmforge --version 0.0.0-ci --app-version 0.0.0-ci -d /tmp/chart
+          helm push /tmp/chart/swarmforge-0.0.0-ci.tgz oci://localhost:5000/charts --plain-http
+          helm template t oci://localhost:5000/charts/swarmforge --version 0.0.0-ci --plain-http > /tmp/oci.yaml
+          grep -q 'name: grafana' /tmp/oci.yaml
       - name: installer runs on Python 3.8
         run: |
           docker run --rm -v "$PWD:/w" -w /w python:3.8-slim \
@@ -127,6 +139,37 @@ jobs:
           GRAFANA_PASSWORD=$(jq -r .grafana_admin_password ~/.swarmforge/secrets.json) \
             scripts/check_observability.sh https://grafana.swarmforge.internal \
             --cacert ~/.swarmforge/certs/ca.crt --resolve grafana.swarmforge.internal:443:$HOST_IP
+      - name: a swarm run shows up in monitoring
+        run: |
+          set -eux
+          # A real SwarmWorkflow on the worker. Its one agent's model can't be
+          # reached, so the run ends with an error after the activity's
+          # retries: enough for workflow, activity, agent-turn and model-call
+          # metrics, without any model provider.
+          docker run --rm --network swarmforge_internal --entrypoint temporal \
+            temporalio/admin-tools:1.29.7-tctl-1.18.4-cli-1.7.2 workflow execute \
+            --address temporal:7233 --namespace default --task-queue swarmforge-swarm \
+            --type SwarmWorkflow --workflow-id "ci-monitoring-$GITHUB_RUN_ID" \
+            --input '{"task": "monitoring check", "agents": [{"name": "probe", "model": "openai/none", "system_prompt": "-"}], "credential_kind": "local", "api_base": "http://127.0.0.1:9", "max_steps": 1}'
+          GRAFANA_PASSWORD=$(jq -r .grafana_admin_password ~/.swarmforge/secrets.json) CHECK_RUNS=1 \
+            scripts/check_observability.sh https://grafana.swarmforge.internal \
+            --cacert ~/.swarmforge/certs/ca.crt --resolve grafana.swarmforge.internal:443:$HOST_IP
+      - name: an alert reaches a recipient
+        run: |
+          set -eux
+          # A webhook receiver on the stack's network, then stop the worker so
+          # the provisioned "Worker: no metrics arriving" rule fires for real.
+          docker run -d --name alert-sink --network swarmforge_internal \
+            -v "$PWD/scripts/alert_sink.py:/sink.py:ro" python:3.12-slim python -u /sink.py
+          docker stop swarmforge-worker-1
+          GRAFANA_PASSWORD=$(jq -r .grafana_admin_password ~/.swarmforge/secrets.json) \
+            scripts/check_alerts.sh https://grafana.swarmforge.internal http://alert-sink:8080/ \
+            "Worker: no metrics arriving" \
+            --cacert ~/.swarmforge/certs/ca.crt --resolve grafana.swarmforge.internal:443:$HOST_IP
+          timeout 120 sh -c 'until docker logs alert-sink 2>&1 | grep -q "Worker: no metrics arriving=firing"; do sleep 5; done'
+          docker logs alert-sink
+          docker start swarmforge-worker-1
+          docker rm -f alert-sink
       - name: second run changes nothing
         run: |
           ./install.sh --non-interactive --health-timeout 600
@@ -135,6 +178,7 @@ jobs:
         if: failure()
         run: |
           docker ps -a
+          docker logs alert-sink || true
           docker compose -p swarmforge logs --tail 200 || true
           tail -n 200 ~/.swarmforge/install.log || true
 
@@ -226,6 +270,16 @@ jobs:
               --resolve api.swarmforge.internal:8443:$HOST_IP https://api.swarmforge.internal:8443/v1/me
           done
           GRAFANA_PASSWORD=$(jq -r .grafana_admin_password ~/.swarmforge/secrets.json) \
+            scripts/check_observability.sh https://grafana.swarmforge.internal:8443 \
+            --cacert ~/.swarmforge/certs/ca.crt --resolve grafana.swarmforge.internal:8443:$HOST_IP
+      - name: a swarm run shows up in monitoring
+        run: |
+          set -eux
+          kubectl -n swarmforge exec deploy/temporal -c namespace -- temporal workflow execute \
+            --address 127.0.0.1:7233 --namespace default --task-queue swarmforge-swarm \
+            --type SwarmWorkflow --workflow-id "ci-monitoring-$GITHUB_RUN_ID" \
+            --input '{"task": "monitoring check", "agents": [{"name": "probe", "model": "openai/none", "system_prompt": "-"}], "credential_kind": "local", "api_base": "http://127.0.0.1:9", "max_steps": 1}'
+          GRAFANA_PASSWORD=$(jq -r .grafana_admin_password ~/.swarmforge/secrets.json) CHECK_RUNS=1 \
             scripts/check_observability.sh https://grafana.swarmforge.internal:8443 \
             --cacert ~/.swarmforge/certs/ca.crt --resolve grafana.swarmforge.internal:8443:$HOST_IP
       - name: second run changes nothing
