@@ -65,6 +65,27 @@ class Settings(BaseSettings):
     # isolated tool process; nothing else from the worker's environment is.
     tool_env_passthrough: str = ""
     plugin_tool_isolation: Literal["subprocess", "in_process"] = "subprocess"
+    # Kernel-level isolation for isolated tool calls
+    # (app/security/kernel_sandbox.py): "strict" refuses to run an
+    # isolated tool where this host can't enforce it (and always isolates
+    # plugin tools, whatever plugin_tool_isolation says); "best_effort"
+    # applies what the kernel offers and logs what's missing; "off" keeps
+    # only the process limits above.
+    tool_sandbox: Literal["strict", "best_effort", "off"] = "strict"
+    # Where each tool call gets its own working directory, under one
+    # private directory per org (or personal user). Empty = a
+    # "swarmforge-tools" folder in the system temp directory.
+    tool_workspace_root: str = ""
+    # Extra paths (comma-separated) an isolated tool may read, on top of
+    # the Python runtime, its import path and a few system directories.
+    tool_sandbox_read_paths: str = ""
+    # Network for tools that declare the `network` permission
+    # (app/security/egress.py): hosts (comma-separated; `*`, exact names
+    # or `*.example.com`), ports, and whether private ranges are allowed.
+    # An org's tool policy can narrow the hosts further, never widen them.
+    tool_egress_allowed_hosts: str = "*"
+    tool_egress_allowed_ports: str = "443"
+    tool_egress_allow_private_networks: bool = False
 
     # Phase 5: standard security headers on every API response
     # (app/security/headers.py). HSTS is only sent when this is set,

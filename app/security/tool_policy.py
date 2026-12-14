@@ -18,6 +18,10 @@ The rules, all optional:
   for what is actually enforced at execution time).
 - `max_timeout_seconds` / `max_output_chars`: lower the platform's
   per-call limits for this org's runs. They can't raise them.
+- `allowed_hosts`: for sandboxed tools that declare `network`, the only
+  hosts they may reach (`"api.example.com"`, `"*.example.com"`), on top
+  of the platform's own list (app/security/egress.py). `None` adds no
+  limit of its own; `[]` blocks all of them.
 
 Checked twice: when a swarm is created (`check_requested_names`, so a
 swarm that can never run is refused up front) and in the worker when a
@@ -59,6 +63,7 @@ class ToolPolicy:
     denied_permissions: list[str] = field(default_factory=list)
     max_timeout_seconds: float | None = None
     max_output_chars: int | None = None
+    allowed_hosts: list[str] | None = None
 
     @classmethod
     def from_dict(cls, data: dict[str, Any] | None) -> "ToolPolicy":
@@ -69,6 +74,9 @@ class ToolPolicy:
             denied_permissions=list(data.get("denied_permissions") or []),
             max_timeout_seconds=data.get("max_timeout_seconds"),
             max_output_chars=data.get("max_output_chars"),
+            allowed_hosts=(
+                list(data["allowed_hosts"]) if data.get("allowed_hosts") is not None else None
+            ),
         )
 
     def to_dict(self) -> dict[str, Any]:

@@ -37,7 +37,7 @@ flowchart LR
 | Caller → API | Zitadel-issued JWT, verified against Zitadel's JWKS; org taken from the token; `admin` > `editor` > `viewer` roles; per-caller rate limit; refusals audited as `authz.denied` |
 | Service → API (webhooks) | GitHub and Slack signature checks; generic triggers use a random token stored only as a hash; failures audited |
 | Org ↔ org | Every query is scoped to the caller's org; personal connections are scoped to the user |
-| Worker → tool | Org tool policy, declared tool permissions, timeouts, output caps, and process isolation for plugin tools ([Tool execution](tool-execution.md)) |
+| Worker → tool | Org tool policy, declared tool permissions, timeouts, output caps, process isolation, and a kernel sandbox (files and network) per organization or personal user for plugin tools ([Tool execution](tool-execution.md)) |
 | Data at rest | Fernet encryption for stored credentials with a rotatable key ring |
 | Container → host | Non-root user, read-only root filesystem, all Linux capabilities dropped, `no-new-privileges`, PID limits (`docker-compose.yml`) |
 
@@ -52,7 +52,8 @@ flowchart LR
 | An insider edits or deletes the record of what they did | Append-only table (Postgres trigger), per-org hash chain, verify endpoint, external anchoring of the chain head | Implemented; a database superuser can still drop the trigger, which is why anchoring matters |
 | A prompt-injected agent uses a dangerous tool | Org allow/deny lists and denied permissions, checked at swarm creation, run start and in the worker | Implemented |
 | A third-party tool plugin reads the worker's secrets or hangs it | Child process with a scrubbed environment, resource limits, timeout and kill | Implemented |
-| A tool plugin reaches the network or the filesystem | Not prevented by the process sandbox; needs network policy or a container sandbox | Gap |
+| A tool plugin reaches the network or the filesystem | Kernel sandbox (Landlock and seccomp): only its own call directory, and only allowed public hosts through a per-call proxy | Mitigated (Linux 6.7+; strict mode refuses where unavailable) |
+| One organization's or user's tool reads another's data | Separate private directory, process and proxy per tenant and per call; no access to other calls' directories or processes | Mitigated |
 | Forged webhook starts runs | Signature and token checks | Implemented (from Phase 4) |
 | Clickjacking, MIME sniffing, caching of API responses | Security response headers, `Cache-Control: no-store` | Implemented |
 
@@ -62,11 +63,12 @@ flowchart LR
   of the workflow input. Restrict access to Temporal (its UI on port
   8080 has no login in the development compose file) and consider
   Temporal's payload codec for encryption. Not done in this phase.
-- **The process sandbox is not a security boundary against a
-  determined attacker.** It limits resources and hides secrets, but a
-  plugin still runs as the worker's user with network access. Install
-  only plugins you trust; for untrusted code use gVisor, Firecracker or
-  a separate container (see [Tool execution](tool-execution.md)).
+- **The tool sandbox is not a virtual machine.** The kernel sandbox
+  limits a plugin to its own files and to allowed public hosts, but a
+  kernel vulnerability could break out of it, and built-in tools run
+  inside the worker without it. Install only plugins you trust; for
+  hostile code add gVisor, Firecracker or a separate container per call
+  (see [Tool execution](tool-execution.md)).
 - **Failed sign-ins (401) are not audited**, only authorisation
   refusals (403) of signed-in users. Zitadel keeps its own sign-in
   events.

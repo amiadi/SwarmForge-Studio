@@ -213,6 +213,10 @@ services:
     <<: *hardened
     environment:
       <<: *app-env
+      # Kernel isolation for plugin tools (docs/security/tool-execution.md):
+      # strict refuses to run them where the host can't enforce it.
+      SWARMFORGE_TOOL_SANDBOX: ${SWARMFORGE_TOOL_SANDBOX:-strict}
+      SWARMFORGE_TOOL_EGRESS_ALLOWED_HOSTS: ${SWARMFORGE_TOOL_EGRESS_ALLOWED_HOSTS:-*}
     volumes:
       - type: tmpfs
         target: /tmp

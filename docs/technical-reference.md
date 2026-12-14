@@ -478,12 +478,17 @@ The full write-up, including what isn't covered, is in
   `GET /v1/me/audit/events` (any user). [Audit log](security/audit-log.md).
 - **Tool policy**: `GET/PUT/DELETE /v1/security/tool-policy` (read:
   viewer, change: admin) with `allowed_tools`, `denied_tools`,
-  `denied_permissions`, `max_timeout_seconds`, `max_output_chars`.
+  `denied_permissions`, `max_timeout_seconds`, `max_output_chars`,
+  `allowed_hosts`.
   Checked at swarm creation (403), run start (403) and in the worker
   (non-retryable failure). [Tool execution](security/tool-execution.md).
 - **Tool sandboxing**: every call has a timeout and an output cap;
   plugin tools run in a child process with a scrubbed environment and
-  resource limits.
+  resource limits, locked down by the kernel (Landlock and seccomp) to
+  their own call directory inside a private directory per organization
+  or personal user, with no sockets except a per-call HTTPS proxy to
+  allowed public hosts for tools that declare `network`. Check a host
+  with `python -m app.security.sandbox_check`.
 
 ### Configuration
 
@@ -495,7 +500,13 @@ The full write-up, including what isn't covered, is in
 | `SWARMFORGE_TOOL_MAX_OUTPUT_CHARS` | `20000` | Longest tool output passed back to the model |
 | `SWARMFORGE_TOOL_MEMORY_MB` | `1024` | Address-space limit for isolated tools |
 | `SWARMFORGE_TOOL_ENV_PASSTHROUGH` | empty | Comma-separated environment variables isolated tools may see |
-| `SWARMFORGE_PLUGIN_TOOL_ISOLATION` | `subprocess` | `in_process` runs plugin tools inside the worker, as before Phase 5 |
+| `SWARMFORGE_PLUGIN_TOOL_ISOLATION` | `subprocess` | `in_process` runs plugin tools inside the worker, as before Phase 5 (ignored in strict sandbox mode) |
+| `SWARMFORGE_TOOL_SANDBOX` | `strict` | Kernel sandbox for isolated tools: `strict`, `best_effort` or `off` |
+| `SWARMFORGE_TOOL_WORKSPACE_ROOT` | `<temp>/swarmforge-tools` | Where per-tenant, per-call working directories are created |
+| `SWARMFORGE_TOOL_SANDBOX_READ_PATHS` | empty | Extra paths isolated tools may read, comma-separated |
+| `SWARMFORGE_TOOL_EGRESS_ALLOWED_HOSTS` | `*` | Hosts tools with `network` may reach (`*`, names, `*.example.com`) |
+| `SWARMFORGE_TOOL_EGRESS_ALLOWED_PORTS` | `443` | Ports they may reach |
+| `SWARMFORGE_TOOL_EGRESS_ALLOW_PRIVATE_NETWORKS` | `false` | Allow private address ranges (never loopback or link-local) |
 | `SWARMFORGE_SECURITY_HEADERS` | `true` | Adds security response headers |
 | `SWARMFORGE_HSTS_MAX_AGE_SECONDS` | `0` | Sends `Strict-Transport-Security` when above 0; set it only behind TLS |
 

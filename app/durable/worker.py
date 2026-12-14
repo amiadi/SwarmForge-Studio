@@ -38,6 +38,14 @@ async def main() -> None:
     plugin_tools = load_tool_plugins()
     if plugin_tools:
         logger.info("loaded tool plugins: %s", ", ".join(plugin_tools))
+    from app.security.sandbox_check import report
+
+    lines, sandbox_ok = report()
+    logger.log(
+        logging.INFO if sandbox_ok else logging.ERROR,
+        "tool sandbox: %s",
+        "; ".join(line.strip() for line in lines),
+    )
 
     address = os.environ.get("TEMPORAL_ADDRESS", "localhost:7233")
     client = await Client.connect(address)

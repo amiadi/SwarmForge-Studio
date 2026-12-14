@@ -1,7 +1,8 @@
 """Child-process side of an isolated tool call (app/security/sandbox.py).
 
-Reads one JSON request on stdin, applies resource limits to itself
-*before* importing any tool code, imports the handler by module and
+Reads one JSON request on stdin, applies resource limits and the kernel
+sandbox (app/security/kernel_sandbox.py) to itself *before* importing
+any tool code, imports the handler by module and
 qualified name, calls it, and writes `{"ok": true, "result": ...}` or
 `{"ok": false, "error": ...}` as the only thing on its original stdout.
 Anything the tool itself prints goes to stderr instead, so it can't
@@ -39,6 +40,40 @@ def _apply_limits(request: dict[str, Any]) -> None:
         _set(resource.RLIMIT_NPROC, 0)
 
 
+def _apply_sandbox(request: dict[str, Any]) -> str | None:
+    """Locks this process down as the request says. Returns why the tool
+    must not run (strict mode with something missing), else None."""
+    sandbox = request.get("sandbox")
+    if not sandbox:
+        return None
+    from app.security import kernel_sandbox
+
+    applied = kernel_sandbox.apply(
+        read_paths=list(sandbox["read"]),
+        list_paths=list(sandbox.get("list") or []),
+        write_paths=list(sandbox["write"]),
+        allow_network=bool(sandbox.get("network")),
+        proxy_port=sandbox.get("proxy_port"),
+        allow_subprocess=bool(request.get("allow_subprocess")),
+    )
+    missing = []
+    if not applied.no_new_privs:
+        missing.append("no_new_privs")
+    if not applied.filesystem:
+        missing.append("filesystem rules")
+    if not applied.seccomp:
+        missing.append("seccomp filter")
+    if sandbox.get("network") and not applied.network:
+        missing.append("network rules")
+    if missing:
+        detail = "; ".join(applied.errors) or "unavailable"
+        message = f"sandbox incomplete ({', '.join(missing)}): {detail}"
+        if sandbox.get("mode") == "strict":
+            return message
+        print(f"swarmforge sandbox (best effort): {message}", file=sys.stderr)
+    return None
+
+
 def _resolve(module_name: str, qualname: str) -> Any:
     target: Any = importlib.import_module(module_name)
     for part in qualname.split("."):
@@ -49,6 +84,10 @@ def _resolve(module_name: str, qualname: str) -> Any:
 def main() -> int:
     request = json.loads(sys.stdin.read())
     _apply_limits(request)
+    refusal = _apply_sandbox(request)
+    if refusal is not None:
+        sys.stdout.write(json.dumps({"ok": False, "sandbox_refused": True, "error": refusal}))
+        return 0
 
     # Keep the real stdout for the result only; the tool's own prints go
     # to stderr.

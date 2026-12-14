@@ -91,6 +91,9 @@ class SwarmWorkflowInput:
     # Phase 5: snapshot of the org's tool policy when the run started —
     # see RunAgentStepInput.tool_policy.
     tool_policy: dict | None = None
+    # Phase 5: the swarm's org (or `personal:<user id>`) — see
+    # RunAgentStepInput.org_id.
+    org_id: str | None = None
 
 
 @dataclass
@@ -163,6 +166,7 @@ class SwarmWorkflow:
                 max_tool_rounds=agent.max_tool_rounds,
                 owner_user_id=input.owner_user_id,
                 tool_policy=input.tool_policy,
+                org_id=input.org_id,
             )
             try:
                 output = await workflow.execute_activity(

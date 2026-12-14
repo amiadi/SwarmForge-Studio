@@ -164,6 +164,7 @@ def _workflow_input(
         max_steps=swarm.max_steps,
         owner_user_id=owner_user_id,
         tool_policy=tool_policy,
+        org_id=swarm.org_id,
     )
 
 

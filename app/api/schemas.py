@@ -7,6 +7,7 @@ API never stores it: it's accepted on `RunCreate`, not on any `*Read`
 response model, and `app.api.service` never writes it to the database.
 """
 
+import re
 from datetime import datetime
 from typing import Literal
 
@@ -153,6 +154,12 @@ class RunRead(BaseModel):
 # --- Phase 5: security -------------------------------------------------------
 
 
+_HOST_PATTERN = re.compile(
+    r"\*|(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?",
+    re.IGNORECASE,
+)
+
+
 class ToolPolicyIn(BaseModel):
     """An org's tool policy — see app/security/tool_policy.py for what
     each rule means. Patterns are shell-style (`slack_*`).
@@ -163,6 +170,7 @@ class ToolPolicyIn(BaseModel):
     denied_permissions: list[str] = Field(default_factory=list)
     max_timeout_seconds: float | None = Field(default=None, gt=0, le=3600)
     max_output_chars: int | None = Field(default=None, ge=100, le=1_000_000)
+    allowed_hosts: list[str] | None = Field(default=None, max_length=500)
 
     @model_validator(mode="after")
     def _check_values(self) -> "ToolPolicyIn":
@@ -171,6 +179,12 @@ class ToolPolicyIn(BaseModel):
         for pattern in [*(self.allowed_tools or []), *self.denied_tools]:
             if not pattern.strip() or len(pattern) > 200:
                 raise ValueError("tool patterns must be non-empty and at most 200 characters")
+        for host in self.allowed_hosts or []:
+            if not _HOST_PATTERN.fullmatch(host):
+                raise ValueError(
+                    f"invalid host pattern {host!r}: use a name such as api.example.com, "
+                    "*.example.com for its subdomains, or * for any public host"
+                )
         unknown = sorted(set(self.denied_permissions) - KNOWN_PERMISSIONS)
         if unknown:
             raise ValueError(

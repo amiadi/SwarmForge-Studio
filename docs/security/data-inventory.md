@@ -40,7 +40,7 @@ sequenceDiagram
     A->>T: start workflow (task, credential, policy snapshot)
     T->>W: activity: run agent step
     W->>L: model call with the run's credential
-    W->>X: tool call (policy-checked, time-limited, isolated for plugins)
+    W->>X: tool call (policy-checked, time-limited, sandboxed per tenant for plugins)
     W->>T: step output
     T->>A: result (polled or streamed)
     A->>C: run status and result

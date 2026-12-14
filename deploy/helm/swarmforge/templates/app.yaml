@@ -153,6 +153,10 @@ spec:
                 secretKeyRef:
                   name: {{ $secret }}
                   key: swarmforge-secrets-keys
+            - name: SWARMFORGE_TOOL_SANDBOX
+              value: {{ .Values.worker.toolSandbox | default "strict" | quote }}
+            - name: SWARMFORGE_TOOL_EGRESS_ALLOWED_HOSTS
+              value: {{ .Values.worker.toolEgressAllowedHosts | default "*" | quote }}
           {{- with .Values.worker.resources }}
           resources: {{- toYaml . | nindent 12 }}
           {{- end }}
