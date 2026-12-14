@@ -3,7 +3,7 @@
 # configured entirely through SWARMFORGE_*/TEMPORAL_ADDRESS env vars (see
 # app/api/config.py, app/durable/worker.py) — no baked-in secrets.
 
-FROM python:3.12-slim AS base
+FROM python:3.13-slim AS base
 WORKDIR /app
 COPY pyproject.toml ./
 COPY app ./app
