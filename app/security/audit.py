@@ -39,6 +39,7 @@ from sqlalchemy import Select, func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.observability.metrics import AUDIT_EVENTS, AUDIT_WRITE_FAILURES
 from app.security.models import GENESIS_HASH, AuditEvent
 from app.security.redaction import redact_mapping
 
@@ -158,6 +159,7 @@ async def record_event(
                 event.hash = compute_hash(event)
                 session.add(event)
                 await session.commit()
+                AUDIT_EVENTS.add(1, {"action": action, "outcome": outcome})
                 return event
         except IntegrityError as exc:  # another writer took this seq; try the next one
             last_error = exc
@@ -165,6 +167,7 @@ async def record_event(
         except Exception as exc:
             last_error = exc
             break
+    AUDIT_WRITE_FAILURES.add(1, {"action": action})
     logger.error(
         "AUDIT WRITE FAILED: could not record %s (%s) for org %s: %s",
         action,

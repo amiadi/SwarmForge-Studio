@@ -25,7 +25,12 @@ from temporalio.worker import Worker
 
 from app.durable.activities import resolve_route, run_agent_step
 from app.durable.workflows import SwarmWorkflow
-from app.security.redaction import install_log_redaction
+from app.observability import (
+    configure_logging,
+    setup_telemetry,
+    temporal_interceptors,
+    temporal_runtime,
+)
 from app.tools import load_tool_plugins
 
 logger = logging.getLogger(__name__)
@@ -33,8 +38,14 @@ logger = logging.getLogger(__name__)
 TASK_QUEUE = "swarmforge-swarm"
 
 
+SERVICE_NAME = "swarmforge-worker"
+
+
 async def main() -> None:
-    install_log_redaction()
+    # Phase 6: JSON logs, and traces/metrics when configured; the log
+    # redaction from Phase 5 comes with configure_logging.
+    configure_logging(SERVICE_NAME)
+    setup_telemetry(SERVICE_NAME)
     plugin_tools = load_tool_plugins()
     if plugin_tools:
         logger.info("loaded tool plugins: %s", ", ".join(plugin_tools))
@@ -48,7 +59,12 @@ async def main() -> None:
     )
 
     address = os.environ.get("TEMPORAL_ADDRESS", "localhost:7233")
-    client = await Client.connect(address)
+    # The tracing interceptor continues each run's trace (started by the
+    # API) into the workflow and its activities; the runtime serves the
+    # Temporal SDK's own metrics for Prometheus when configured.
+    client = await Client.connect(
+        address, interceptors=temporal_interceptors(), runtime=temporal_runtime()
+    )
     worker = Worker(
         client,
         task_queue=TASK_QUEUE,

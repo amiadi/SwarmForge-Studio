@@ -31,6 +31,7 @@ from fastapi import Depends, HTTPException, Request
 
 from app.api.auth import AuthContext, get_current_user
 from app.api.config import get_settings
+from app.observability.metrics import RATE_LIMITED
 
 _MAX_TRACKED_KEYS = 10_000
 
@@ -76,6 +77,7 @@ limiter = TokenBucketLimiter()
 def _enforce(key: str, per_minute: int) -> None:
     retry_after = limiter.check(key, per_minute)
     if retry_after is not None:
+        RATE_LIMITED.add(1, {"limit": key.split(":", 1)[0]})
         raise HTTPException(
             status_code=429,
             detail="rate limit exceeded; slow down and retry later",

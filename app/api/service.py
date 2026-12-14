@@ -37,6 +37,8 @@ from app.durable.workflows import (
     SwarmWorkflowInput,
     SwarmWorkflowResult,
 )
+from app.observability import temporal_interceptors
+from app.observability.metrics import RUNS_FINISHED, RUNS_STARTED
 from app.security import tool_policy_store
 
 logger = logging.getLogger(__name__)
@@ -124,7 +126,11 @@ async def get_swarm(session: AsyncSession, org_id: str, swarm_id: str) -> SwarmD
 
 
 async def _temporal_client() -> Client:
-    return await Client.connect(get_settings().temporal_address)
+    # With tracing on, the run's trace continues into the workflow and
+    # its activities on the worker (app/observability/telemetry.py).
+    return await Client.connect(
+        get_settings().temporal_address, interceptors=temporal_interceptors()
+    )
 
 
 def _resolve_credential(org_id: str, credential: CredentialIn) -> CredentialIn:
@@ -174,6 +180,7 @@ async def start_run(
     task: str,
     credential: CredentialIn,
     owner_user_id: str | None = None,
+    trigger: str = "api",
 ) -> Run:
     credential = _resolve_credential(swarm.org_id, credential)
     # The policy as of now travels with the run (see RunAgentStepInput.
@@ -206,6 +213,7 @@ async def start_run(
         task_queue=TASK_QUEUE,
     )
 
+    RUNS_STARTED.add(1, {"trigger": trigger})
     run.temporal_workflow_id = workflow_id
     run.status = RunStatus.running
     run.updated_at = datetime.now(timezone.utc)
@@ -309,7 +317,10 @@ async def _finish_run(
     )
     await session.commit()
     await session.refresh(run)
-    return cast(CursorResult, outcome).rowcount == 1
+    won = cast(CursorResult, outcome).rowcount == 1
+    if won:
+        RUNS_FINISHED.add(1, {"status": status.value})
+    return won
 
 
 async def _notify_outbound_webhooks(session: AsyncSession, run: Run) -> None:
@@ -460,4 +471,5 @@ async def trigger_run_from_webhook(
             )
         credential = CredentialIn(**stored_credential)
 
-    return await start_run(session, swarm, task, credential)
+    trigger = {"github": "github", "slack": "slack"}.get(connection.kind.value, "webhook")
+    return await start_run(session, swarm, task, credential, trigger=trigger)
