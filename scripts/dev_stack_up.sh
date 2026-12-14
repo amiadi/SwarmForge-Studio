@@ -10,6 +10,12 @@
 # Equivalently, set SWARMFORGE_EXTRA_DOMAINS (comma-separated) instead of
 # passing arguments.
 #
+# If ./scripts/zitadel_system_key.sh has been run (see its header — a
+# one-time setup step, not needed just to reach this stack from more
+# than one address), this also brings up the admin "add a domain"
+# action at /admin/deployment with no restart at all — see that
+# script's own output for the two env vars to export first.
+#
 # Why this needs a script and not just `docker compose up -d`: Zitadel
 # resolves itself by the exact Host header a request used, and only
 # recognizes hosts it has been told about — but each one only gets
@@ -74,6 +80,16 @@ extra_issuers=""
 for d in "${domains[@]:1}"; do
 	extra_issuers="${extra_issuers:+$extra_issuers,}http://$d:8081"
 done
+
+system_key=".secrets/zitadel-system-user.pem"
+if [ -f "$system_key" ] && [ -n "${SWARMFORGE_ZITADEL_SYSTEMAPIUSERS_JSON:-}" ]; then
+	echo "==> Found a system-API key — enabling live domain-adding at /admin/deployment"
+	export SWARMFORGE_ZITADEL_SYSTEM_USER_ID="${SWARMFORGE_ZITADEL_SYSTEM_USER_ID:-swarmforge-system-admin}"
+elif [ -f "$system_key" ]; then
+	echo "==> Found $system_key but SWARMFORGE_ZITADEL_SYSTEMAPIUSERS_JSON isn't set" >&2
+	echo "    — re-run ./scripts/zitadel_system_key.sh and export what it prints, or" >&2
+	echo "    live domain-adding stays off this run (everything else still works)." >&2
+fi
 
 echo "==> Starting the rest of the stack (ExternalDomain stays $primary; API trusts: ${domains[*]})"
 export SWARMFORGE_EXTERNAL_HOST="$primary"

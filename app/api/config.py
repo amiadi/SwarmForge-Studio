@@ -7,6 +7,8 @@ credentials always come from the caller, per request (see
 one from the environment or stores one.
 """
 
+import json
+from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -42,11 +44,30 @@ class Settings(BaseSettings):
     # docker-compose.yml's SWARMFORGE_EXTRA_DOMAINS). All of them must
     # already be domains Zitadel itself recognizes (its own
     # ExternalDomain plus any accumulated via repeated
-    # start-from-init boots — see deploy/compose/README or
-    # scripts/register_zitadel_domain.sh), or tokens from them would
-    # have failed Zitadel's own instance resolution before ever
-    # reaching this check.
+    # start-from-init boots, or added live — see
+    # scripts/dev_stack_up.sh and app/api/routers/deployment.py), or
+    # tokens from them would have failed Zitadel's own instance
+    # resolution before ever reaching this check.
     zitadel_extra_issuers: str = ""
+    # Where POST /v1/deployment/domains (app/api/routers/deployment.py)
+    # persists a domain added live, so it's still trusted after this
+    # process restarts, and other requests in this same process see it
+    # immediately. Empty (the default, and every test) disables that
+    # endpoint's write path — see `zitadel_system.py`'s docstring for
+    # why it needs its own credential anyway.
+    deployment_state_path: str = ""
+
+    # Phase 9 (deployment.py's "add a domain" action): a Zitadel System
+    # API user, authenticated by signing a short-lived JWT with this
+    # private key — never a password or a long-lived API token. See
+    # app/api/zitadel_system.py's docstring for the whole design (why a
+    # dedicated system user beats reusing a human admin's credential,
+    # what the key can and can't do). All three unset (the default, and
+    # every test) disables the live "add a domain" action; the rest of
+    # this API works the same either way.
+    zitadel_system_user_id: str | None = None
+    zitadel_system_key_path: str | None = None
+    zitadel_system_api_url: str | None = None
 
     # Phase 4: connector credentials (a GitHub token, a Slack bot token,
     # ...) are different from an LLM run credential — nothing calls them
@@ -128,10 +149,26 @@ class Settings(BaseSettings):
 
     def trusted_issuers(self) -> list[str]:
         """Every issuer value this API accepts on a token's `iss`
-        claim: `zitadel_issuer` plus any `zitadel_extra_issuers`.
+        claim: `zitadel_issuer`, any `zitadel_extra_issuers`, and any
+        domain added live via POST /v1/deployment/domains (persisted at
+        `deployment_state_path`, read fresh each call — this is checked
+        on every request, so it stays a plain file read, not a cache
+        that needs invalidating).
         """
         extras = [v.strip() for v in self.zitadel_extra_issuers.split(",") if v.strip()]
-        return [self.zitadel_issuer, *extras]
+        return [self.zitadel_issuer, *extras, *self._persisted_issuers()]
+
+    def _persisted_issuers(self) -> list[str]:
+        if not self.deployment_state_path:
+            return []
+        path = Path(self.deployment_state_path)
+        if not path.exists():
+            return []
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, ValueError):
+            return []
+        return [str(v) for v in data.get("added_issuers", [])]
 
     def jwks_url(self) -> str:
         return self.zitadel_jwks_url or f"{self.zitadel_issuer}/oauth/v2/keys"

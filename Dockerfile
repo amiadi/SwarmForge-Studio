@@ -17,6 +17,15 @@ RUN pip install --no-cache-dir .
 # bytecode at runtime (docker-compose.yml mounts the filesystem read-only).
 RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin swarmforge
 ENV PYTHONDONTWRITEBYTECODE=1
+# A fresh named volume mounted onto this exact path (docker-compose.yml's
+# swarmforge-deployment-state, for app/api/routers/deployment.py's
+# persisted "added live" domains) is seeded from whatever is already
+# here, ownership included — so this directory exists and is already
+# swarmforge's before that volume is ever mounted over it, instead of
+# the volume defaulting to root-owned and unwritable by this image's
+# own non-root user.
+RUN mkdir -p /var/lib/swarmforge/deployment-state \
+    && chown swarmforge:swarmforge /var/lib/swarmforge/deployment-state
 USER swarmforge
 
 FROM base AS api

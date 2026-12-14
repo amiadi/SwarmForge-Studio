@@ -138,6 +138,15 @@ Setting `SWARMFORGE_EXTERNAL_HOST` by hand and running `docker compose up -d` di
 
 `GET /v1/deployment/settings` (admin role; also at `/admin/deployment` as a small page) reports which addresses the running API currently trusts.
 
+**To add another address later, live, with no restart at all** (instead of re-running `dev_stack_up.sh`), generate a Zitadel System API keypair once:
+
+```bash
+./scripts/zitadel_system_key.sh
+# export the two lines it prints, then bring the stack up (or back up)
+```
+
+This signs every request as a dedicated Zitadel system user with a private key — never a password, and never a human admin's credential — and both the admin page and `POST /v1/deployment/domains` (admin role) use it to register a new domain with the running Zitadel instance and start trusting it immediately, persisted across restarts. See `app/api/zitadel_system.py`'s docstring for the full design and why it's scoped this way. Without that key configured, both of these still work exactly as before (read-only, pointing at `dev_stack_up.sh` instead) — this is an additive, opt-in capability, not a requirement.
+
 If you ran this stack before this change, an already-initialized Zitadel instance may still force absolute Login v2 redirects to one old host. Clear that once with `curl -X DELETE http://<host>:8081/v2/features/instance -H "Authorization: Bearer <an instance-admin token>"`.
 
 A real public domain (TLS, one canonical hostname) is still a separate, later step — see the installer's `dns.mode: internal`/`existing` below, which is the production path this dev-only multi-address support doesn't attempt to replace.
