@@ -36,6 +36,10 @@ def test_create_org_with_admin_sends_the_verified_request_shape(mock_request):
     assert org_id == "org-123"
     assert user_id == "user-456"
     assert len(password) > 10
+    # Zitadel's default policy: a symbol, a digit, upper and lower case.
+    assert any(not c.isalnum() for c in password)
+    assert any(c.isdigit() for c in password)
+    assert any(c.isupper() for c in password) and any(c.islower() for c in password)
 
     method, url = mock_request.call_args.args
     kwargs = mock_request.call_args.kwargs

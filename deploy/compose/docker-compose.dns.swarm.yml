@@ -1,0 +1,31 @@
+# The system's own DNS server under Docker Swarm. Same server as
+# docker-compose.dns.yml; Swarm can't bind a published port to one
+# address, so this publishes port 53 on the node itself (mode: host).
+# The installer checks that port 53 is free on every address first.
+services:
+  dns:
+    image: ${SWARMFORGE_COREDNS_IMAGE:-coredns/coredns:1.15.0}
+    command: ["-conf", "/etc/coredns/Corefile"]
+    read_only: true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    volumes:
+      - type: bind
+        source: ${SWARMFORGE_WORKDIR:?}/dns
+        target: /etc/coredns
+        read_only: true
+    ports:
+      - target: 53
+        published: ${SWARMFORGE_DNS_PORT:-53}
+        protocol: udp
+        mode: host
+      - target: 53
+        published: ${SWARMFORGE_DNS_PORT:-53}
+        protocol: tcp
+        mode: host
+    networks: [internal]
+    deploy:
+      placement:
+        constraints: ["node.role == manager"]

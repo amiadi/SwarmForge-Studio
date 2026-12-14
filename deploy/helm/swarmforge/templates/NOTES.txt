@@ -1,0 +1,6 @@
+SwarmForge Studio is deploying.
+
+  API:     https://{{ .Values.hosts.api }}{{ if ne (int .Values.hosts.httpsPort) 443 }}:{{ .Values.hosts.httpsPort }}{{ end }}
+  Sign-in: {{ include "swarmforge.authURL" . }}/ui/console
+
+Watch it come up:  kubectl -n {{ .Release.Namespace }} get pods -w

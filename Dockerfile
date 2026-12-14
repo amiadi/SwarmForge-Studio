@@ -9,6 +9,9 @@ COPY pyproject.toml ./
 COPY app ./app
 COPY migrations ./migrations
 COPY alembic.ini ./
+# The one-time Zitadel seed script (deploy/seed_admin_org.py), so the
+# installer can run it from the same image.
+COPY deploy ./deploy
 RUN pip install --no-cache-dir .
 # Phase 5: run as an unprivileged user, never root, and don't write
 # bytecode at runtime (docker-compose.yml mounts the filesystem read-only).

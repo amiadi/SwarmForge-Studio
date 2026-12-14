@@ -1,0 +1,362 @@
+"""Plain Docker (docker compose) and Docker Swarm (docker stack deploy).
+Both use deploy/compose/docker-compose.prod.yml and the same settings."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import time
+from pathlib import Path
+
+from installer import render
+from installer.runner import CommandError
+from installer.state import write_private
+from installer.targets.base import SEED_SHELL, DeployError, Target, parse_seed_output, seed_args
+
+PROJECT = "swarmforge"
+NETWORK = f"{PROJECT}_internal"
+BOOTSTRAP_VOLUME = f"{PROJECT}_zitadel-bootstrap"
+
+
+class DockerTarget(Target):
+    """Shared by compose and swarm."""
+
+    swarm = False
+
+    @property
+    def env_path(self) -> Path:
+        return self.ctx.workdir.path / "swarmforge.env"
+
+    def env(self) -> dict[str, str]:
+        return render.compose_env(
+            self.answers, self.ctx.secrets, self.ctx.state, self.ctx.workdir.path, self.ctx.images
+        )
+
+    def files(self) -> list[Path]:
+        return render.compose_files(self.answers, self.ctx.repo)
+
+    def file_args(self) -> list[str]:
+        args: list[str] = []
+        flag = "-c" if self.swarm else "-f"
+        for path in self.files():
+            args += [flag, str(path)]
+        return args
+
+    def write_files(self) -> None:
+        wd = self.ctx.workdir.path
+        compose_dir = wd / "compose"
+        compose_dir.mkdir(parents=True, exist_ok=True)
+        src = self.ctx.repo / "deploy" / "compose"
+        for name in ("Caddyfile", "db-init.sh"):
+            shutil.copyfile(src / name, compose_dir / name)
+            (compose_dir / name).chmod(0o644)
+        compose_dir.chmod(0o755)
+        if self.answers["dns"]["mode"] == "internal":
+            dns_dir = wd / "dns"
+            dns_dir.mkdir(parents=True, exist_ok=True)
+            (dns_dir / "Corefile").write_text(render.corefile(self.answers))
+            (dns_dir / "zone.db").write_text(render.zone_file(self.answers))
+            for path in (dns_dir, dns_dir / "Corefile", dns_dir / "zone.db"):
+                path.chmod(0o755 if path.is_dir() else 0o644)
+        write_private(self.env_path, render.env_file_text(self.env()))
+
+    def our_ports(self) -> set[int]:
+        return published_ports(self.run)
+
+    # -- seed --------------------------------------------------------------
+    def read_admin_pat(self) -> str:
+        postgres_image = "postgres:15.20"
+        for _ in range(30):
+            result = self.run.run(
+                [
+                    "docker",
+                    "run",
+                    "--rm",
+                    "-v",
+                    f"{BOOTSTRAP_VOLUME}:/b:ro",
+                    "--entrypoint",
+                    "cat",
+                    postgres_image,
+                    "/b/admin.pat",
+                ],
+                check=False,
+                mutating=False,
+                merge_stderr=False,
+            )
+            token = (result.stdout or "").strip()
+            if result.returncode == 0 and token:
+                self.run.add_secrets([token])
+                return token
+            time.sleep(5)
+        raise DeployError(
+            "Zitadel's one-time admin token isn't there. It's written only on Zitadel's very "
+            "first start; if this database was set up before, run deploy/seed_admin_org.py by "
+            "hand (see its instructions)."
+        )
+
+    def seed(self) -> dict:
+        token = self.read_admin_pat()
+        args = [
+            "docker",
+            "run",
+            "--rm",
+            "-i",
+            "--network",
+            NETWORK,
+            "-e",
+            "ZITADEL_SEED_ISSUER=http://zitadel:8080",
+            "-e",
+            f"ZITADEL_SEED_HOST={self.answers['dns']['auth_host']}",
+            "--entrypoint",
+            "sh",
+            self.ctx.images["api"],
+            "-c",
+            SEED_SHELL,
+            "seed",
+            *seed_args(self.answers),
+        ]
+        result = self.run.run(args, input_text=token + "\n", check=False, log_output=False)
+        if result.returncode != 0:
+            raise DeployError(
+                "the seed step failed:\n" + self.run.redact(result.stdout or "")[-2000:]
+            )
+        return parse_seed_output(result.stdout)
+
+    # -- rollback ----------------------------------------------------------
+    def snapshot(self) -> dict:
+        return {"images": dict(self.ctx.images), "env": self.env_path.read_text()}
+
+    def restore_env(self, previous: dict) -> None:
+        write_private(self.env_path, previous["env"])
+        self.ctx.images = dict(previous["images"])
+
+
+class ComposeTarget(DockerTarget):
+    name = "compose"
+
+    def compose(self, *args: str, **kwargs):
+        return self.run.run(
+            [
+                "docker",
+                "compose",
+                "-p",
+                PROJECT,
+                "--env-file",
+                str(self.env_path),
+                *self.file_args(),
+                *args,
+            ],
+            **kwargs,
+        )
+
+    def deploy(self) -> None:
+        self.write_files()
+        self.ui.info("Starting the stack (Zitadel's first start takes a few minutes)...")
+        try:
+            self.compose("up", "-d", "--remove-orphans", timeout=2400)
+        except CommandError as exc:
+            raise DeployError(str(exc)) from exc
+
+    def diagnostics(self) -> str:
+        ps = self.compose("ps", "-a", check=False, mutating=False).stdout or ""
+        logs = self.compose("logs", "--tail", "40", check=False, mutating=False).stdout or ""
+        return ps + "\n" + logs[-6000:]
+
+    def rollback(self, previous: dict | None) -> None:
+        if previous:
+            self.ui.info("Going back to the last configuration that worked...")
+            self.restore_env(previous)
+            self.compose("up", "-d", "--remove-orphans", check=False, timeout=2400)
+        else:
+            self.ui.info("Stopping what this first install started (your data volumes are kept)...")
+            self.compose("down", "--remove-orphans", check=False, timeout=600)
+
+    def status(self) -> None:
+        self.ui.say(self.compose("ps", "-a", check=False, mutating=False).stdout or "")
+
+    def uninstall(self, purge: bool) -> None:
+        args = ["down", "--remove-orphans"] + (["--volumes"] if purge else [])
+        self.compose(*args, check=False, timeout=600, capture=False)
+
+
+class SwarmTarget(DockerTarget):
+    name = "swarm"
+    swarm = True
+
+    @property
+    def stack_path(self) -> Path:
+        return self.ctx.workdir.path / "compose" / "stack.json"
+
+    def render_stack(self) -> Path:
+        """The same compose files, resolved by `docker compose config` and
+        trimmed to what `docker stack deploy` accepts. Holds secrets: 0600."""
+        result = self.run.run(
+            [
+                "docker",
+                "compose",
+                "-p",
+                PROJECT,
+                "--env-file",
+                str(self.env_path),
+                *[a for f in self.files() for a in ("-f", str(f))],
+                "config",
+                "--format",
+                "json",
+            ],
+            mutating=False,
+            merge_stderr=False,
+            log_output=False,
+        )
+        stack = swarm_stack(json.loads(result.stdout or "{}"))
+        write_private(self.stack_path, json.dumps(stack, indent=2, sort_keys=True) + "\n")
+        return self.stack_path
+
+    def stack_deploy(self) -> None:
+        args = [
+            "docker",
+            "stack",
+            "deploy",
+            "--prune",
+            "--with-registry-auth",
+            "--detach=true",
+            "-c",
+            str(self.render_stack()),
+            PROJECT,
+        ]
+        for attempt in range(6):
+            try:
+                self.run.run(args, timeout=600)
+                return
+            except CommandError as exc:
+                # Swarm refuses to update a service whose previous update is
+                # still being applied; waiting and trying again is the fix.
+                if "update out of sequence" not in exc.output or attempt == 5:
+                    raise
+                time.sleep(10)
+
+    def deploy(self) -> None:
+        self.write_files()
+        self.ui.info("Deploying the stack to Swarm...")
+        try:
+            self.stack_deploy()
+        except CommandError as exc:
+            raise DeployError(str(exc)) from exc
+
+    def diagnostics(self) -> str:
+        services = self.run.output(["docker", "stack", "services", PROJECT])
+        tasks = self.run.output(["docker", "stack", "ps", "--no-trunc", PROJECT])
+        return services + "\n" + tasks[-6000:]
+
+    def rollback(self, previous: dict | None) -> None:
+        if previous:
+            self.ui.info("Going back to the last configuration that worked...")
+            self.restore_env(previous)
+            try:
+                self.stack_deploy()
+            except CommandError as exc:
+                self.ui.warn(f"Going back didn't work either: {exc}")
+        else:
+            self.ui.info("Removing what this first install started (your data volumes are kept)...")
+            self.run.run(["docker", "stack", "rm", PROJECT], check=False, timeout=600)
+
+    def status(self) -> None:
+        self.ui.say(self.run.output(["docker", "stack", "services", PROJECT]))
+
+    def uninstall(self, purge: bool) -> None:
+        self.run.run(["docker", "stack", "rm", PROJECT], check=False, timeout=600, capture=False)
+        if purge:
+            time.sleep(15)
+            names = self.run.output(
+                ["docker", "volume", "ls", "-q", "--filter", f"name={PROJECT}_"]
+            )
+            for volume in names.split():
+                self.run.run(["docker", "volume", "rm", volume], check=False)
+
+
+ONE_SHOT = ("db-init", "migrate")
+SWARM_UNSUPPORTED = ("depends_on", "restart", "security_opt", "container_name", "pull_policy")
+
+
+def swarm_stack(resolved: dict) -> dict:
+    """Turns `docker compose config --format json` output into a file
+    `docker stack deploy` takes."""
+    stack: dict = {
+        "services": {},
+        "networks": resolved.get("networks", {}),
+        "volumes": resolved.get("volumes", {}),
+    }
+    for name, service in resolved.get("services", {}).items():
+        service = {k: v for k, v in service.items() if k not in SWARM_UNSUPPORTED and v is not None}
+        for port in service.get("ports", []):
+            if isinstance(port, dict) and isinstance(port.get("published"), str):
+                port["published"] = int(port["published"])
+        for volume in service.get("volumes", []):
+            if isinstance(volume, dict):
+                volume.pop("bind", None)  # create_host_path: compose only
+        if name in ONE_SHOT:
+            service.setdefault("deploy", {})["restart_policy"] = {
+                "condition": "on-failure",
+                "delay": "5s",
+                "max_attempts": 30,
+            }
+        stack["services"][name] = service
+    return stack
+
+
+def published_ports(runner) -> set[int]:
+    """Host ports SwarmForge's own containers already publish (a re-run
+    finds 80/443 "in use" by its own proxy, which is fine)."""
+    ports: set[int] = set()
+    listings = [
+        runner.output(
+            [
+                "docker",
+                "ps",
+                "--filter",
+                f"label=com.docker.compose.project={PROJECT}",
+                "--format",
+                "{{.Ports}}",
+            ]
+        ),
+        runner.output(
+            [
+                "docker",
+                "ps",
+                "--filter",
+                f"label=com.docker.stack.namespace={PROJECT}",
+                "--format",
+                "{{.Ports}}",
+            ]
+        ),
+        runner.output(
+            [
+                "docker",
+                "service",
+                "ls",
+                "--filter",
+                f"label=com.docker.stack.namespace={PROJECT}",
+                "--format",
+                "{{.Ports}}",
+            ]
+        ),
+    ]
+    for listing in listings:
+        for line in listing.splitlines():
+            for part in line.split(","):
+                part = part.strip()
+                if "->" in part:
+                    published = part.split("->")[0].rsplit(":", 1)[-1]
+                    if published.isdigit():
+                        ports.add(int(published))
+    return ports
+
+
+def compose_ps_json(text: str) -> list[dict]:
+    """`docker compose ps --format json` prints one object per line
+    (newer) or one array (older)."""
+    text = text.strip()
+    if not text:
+        return []
+    if text.startswith("["):
+        return json.loads(text)
+    return [json.loads(line) for line in text.splitlines() if line.strip()]

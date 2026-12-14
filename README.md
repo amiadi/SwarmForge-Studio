@@ -124,6 +124,14 @@ This starts Postgres, Temporal, Zitadel (with its login UI), the API and a worke
 
 `docker-compose.yml` is meant for local development (plain-text default passwords, no TLS). To get a ready-to-use organisation, project, roles and admin user in Zitadel, follow [Auth & multi-tenancy](docs/technical-reference.md#auth--multi-tenancy-appapiauthpy) in the technical reference, which also covers the `deploy/seed_admin_org.py` script that automates most of it.
 
+### 4. Deploy it on a server
+
+```bash
+./install.sh
+```
+
+The installer finds what the host already runs (Docker, Docker Swarm, k3s or a Kubernetes cluster), asks only what it can't work out itself (DNS, TLS certificate, Postgres), checks the host before changing anything, deploys the whole stack behind HTTPS, checks its health, and creates the first organization and admin. It can also provide its own private DNS zone and certificate authority without touching your network's DNS or firewall, and run fully unattended from an answers file. See the [deployment guide](docs/deployment/README.md).
+
 ## Project status and roadmap
 
 | Phase | What it covers | Status |
@@ -134,7 +142,7 @@ This starts Postgres, Temporal, Zitadel (with its login UI), the API and a worke
 | 3. Auth & multi-tenancy | Self-hosted Zitadel, organisation isolation, admin/editor/viewer roles, full Docker Compose stack | ✅ Done |
 | 4. Integrations | GitHub, Slack and webhook connectors, encrypted connector secrets, pip-installable tool plugins | ✅ Done |
 | 5. Security & compliance | Rotatable encryption keys, tamper-evident audit log, org tool policies, sandboxed plugin tools, SOC 2 groundwork | ✅ Done |
-| 6. CI/CD & observability | Deployment target, structured logging, tracing, metrics | 🔜 Planned |
+| 6. CI/CD & observability | Automatic installer for Docker, Swarm, k3s and Kubernetes (done); structured logging, tracing, metrics | 🚧 Deployment done |
 | 7. Productization | Billing and metering, usage dashboards, developer docs portal, onboarding | 🔜 Planned |
 | 8. Personal connections | "Connect to Slack / Confluence" for every user, their tools in their runs, an updates inbox | 🚧 First slice done |
 
@@ -168,13 +176,15 @@ To contribute code: fork the repository, create a branch, make your change with 
 | `app/integrations/` | Personal "Connect to X" connections (Slack, Confluence), their tools and updates |
 | `app/security/` | Audit log, tool policies, tool sandboxing, log redaction, key rotation tool |
 | `migrations/` | Alembic database migrations |
-| `deploy/` | Postgres init script and Zitadel seeding script |
+| `install.sh`, `installer/` | The installer: host detection, guided questions, pre-flight checks, deploy, health check, rollback |
+| `deploy/` | Production compose files and Helm chart, Postgres init script, Zitadel seeding script |
 | `tests/` | Test suite |
 | `docs/technical-reference.md` | In-depth reference for every layer and setting |
 
 ## Learn more
 
 - [Technical reference](docs/technical-reference.md): providers and credential types, orchestration internals, API endpoints, auth setup and configuration, connectors and plugins, personal service connections.
+- [Deployment](docs/deployment/README.md): installing on Docker, Docker Swarm, k3s or Kubernetes, DNS and TLS options, answers file, limits.
 - [Security](docs/security/README.md): threat model, data inventory, key rotation, audit log, tool execution controls and a SOC 2 control mapping. To report a vulnerability, see [SECURITY.md](SECURITY.md).
 - [Roadmap](ROADMAP.md): what's done, what's next, and why.
 

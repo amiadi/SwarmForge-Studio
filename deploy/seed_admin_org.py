@@ -9,10 +9,15 @@ should be set to the org id this script prints, which is what makes the
 OpenRouter) work without-limits for this org specifically; see
 app/api/service.py's `_resolve_credential`.
 
-Requires a Zitadel service-account Personal Access Token with the
-IAM_OWNER role — Zitadel has no bootstrap-time way to hand out such a
-token itself, so this is a one-time *manual* step the first time you set
-up a fresh instance:
+Requires a Zitadel Personal Access Token with the IAM_OWNER role.
+
+`./install.sh` (see docs/deployment/README.md) does this step for you:
+it has Zitadel create an instance-owner machine user and a short-lived
+token on its very first start (ZITADEL_FIRSTINSTANCE_PATPATH), runs this
+script once with that token (`--json`, so it can read the result), and
+shows you the generated password. The steps below are only for an
+instance that was set up without the installer — a one-time *manual*
+step:
 
   1. Log in to the Zitadel console (http://localhost:8081/ui/console) as
      the default admin (zitadel-admin@zitadel.localhost / Password1! —
@@ -35,6 +40,8 @@ Zitadel's own "already exists" error is what you'll see for that step.
 """
 
 import argparse
+import contextlib
+import json
 import os
 import secrets
 import sys
@@ -49,6 +56,13 @@ def _zitadel_base_url() -> str:
     return os.environ.get("ZITADEL_SEED_ISSUER", "http://localhost:8081")
 
 
+def _host_header() -> str | None:
+    """Zitadel picks the instance from the Host header. When the script
+    reaches Zitadel at an internal address (http://zitadel:8080 inside the
+    installer's network), ZITADEL_SEED_HOST carries the public hostname."""
+    return os.environ.get("ZITADEL_SEED_HOST") or None
+
+
 def _request(
     pat: str,
     method: str,
@@ -59,6 +73,9 @@ def _request(
     org_id: str | None = None,
 ) -> dict:
     headers = {"Authorization": f"Bearer {pat}", "Content-Type": "application/json"}
+    host = _host_header()
+    if host:
+        headers["Host"] = host
     if connect:
         headers["Connect-Protocol-Version"] = "1"
     if org_id:
@@ -78,7 +95,9 @@ def create_org_with_admin(
     pat: str, org_name: str, email: str, username: str
 ) -> tuple[str, str, str]:
     """Returns (org_id, user_id, generated_password)."""
-    password = secrets.token_urlsafe(18)
+    # token_urlsafe alone sometimes has no symbol, digit or capital, which
+    # Zitadel's default password policy rejects; the suffix guarantees each.
+    password = secrets.token_urlsafe(18) + "#7Kq"
     given_name, _, family_name = username.partition(" ")
     body = {
         "name": org_name,
@@ -144,12 +163,41 @@ def main() -> None:
     parser.add_argument("--user-email", default="amiadi29@gmail.com")
     parser.add_argument("--username", default="AMIADI")
     parser.add_argument("--role", default="admin", choices=DEFAULT_ROLES)
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="print only one JSON object with the result (for the installer)",
+    )
     args = parser.parse_args()
 
     pat = os.environ.get("ZITADEL_SEED_PAT")
     if not pat:
         print("ZITADEL_SEED_PAT is required — see this script's module docstring", file=sys.stderr)
         raise SystemExit(1)
+
+    if args.json:
+        # Progress lines go to stderr so stdout holds only the result.
+        with contextlib.redirect_stdout(sys.stderr):
+            org_id, user_id, password = create_org_with_admin(
+                pat, args.org_name, args.user_email, args.username
+            )
+            project_id = create_project_with_roles(
+                pat, org_id, args.project_name, DEFAULT_ROLES
+            )
+            grant_role(pat, org_id, project_id, user_id, args.role)
+        print(
+            json.dumps(
+                {
+                    "org_id": org_id,
+                    "project_id": project_id,
+                    "user_id": user_id,
+                    "user_email": args.user_email,
+                    "username": args.username,
+                    "password": password,
+                }
+            )
+        )
+        return
 
     org_id, user_id, password = create_org_with_admin(
         pat, args.org_name, args.user_email, args.username

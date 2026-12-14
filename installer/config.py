@@ -1,0 +1,247 @@
+"""The installer's one settings source: the answers file.
+
+Everything the installer deploys (the compose env file, the Helm values,
+the Kubernetes Secret, the TLS and DNS files) is rendered from one
+answers dictionary plus the generated secrets — the same answers give the
+same result on every target. Secrets never live in the answers file; they
+are kept in `secrets.json` (mode 0600) next to it in the work directory.
+
+An answers file is JSON (see docs/deployment/answers.example.json). Any
+key left out takes the default below, or is asked for interactively.
+"""
+
+from __future__ import annotations
+
+import copy
+import ipaddress
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+TARGETS = ("compose", "swarm", "k3s", "kubernetes")
+DNS_MODES = ("existing", "internal")
+TLS_MODES = ("existing", "letsencrypt", "internal")
+POSTGRES_MODES = ("bundled", "external")
+IMAGE_SOURCES = ("build", "registry")
+SSLMODES = ("disable", "require", "verify-ca", "verify-full")
+
+DEFAULTS: dict[str, Any] = {
+    "target": None,  # compose | swarm | k3s | kubernetes (detected and asked)
+    "host_ip": None,  # this host's address the hostnames point at (detected)
+    "dns": {
+        "mode": None,  # existing | internal
+        "domain": None,  # base domain, e.g. example.com or swarmforge.internal
+        "api_host": None,  # default api.<domain>
+        "auth_host": None,  # default auth.<domain>
+        "bind_ip": None,  # internal DNS: address the DNS server listens on
+        "port": 53,
+    },
+    "tls": {
+        "mode": None,  # existing | letsencrypt | internal
+        "cert_file": None,
+        "key_file": None,
+        "email": None,  # Let's Encrypt expiry notices
+        # existing: the CA that signed your certificate, if it isn't one the
+        # system already trusts (used only by the installer's health check).
+        "ca_file": None,
+    },
+    "postgres": {
+        "mode": None,  # bundled | external
+        "host": None,
+        "port": 5432,
+        "user": "postgres",
+        "sslmode": "disable",
+        # The password is never kept here: interactively it's asked for,
+        # non-interactively it comes from SWARMFORGE_DB_PASSWORD.
+    },
+    "ports": {"http": 80, "https": 443},
+    "images": {
+        "source": "build",  # build here from this checkout, or pull from a registry
+        "api": None,
+        "worker": None,
+        "push_registry": None,  # Kubernetes without a local image import
+    },
+    "kubernetes": {
+        "context": None,
+        "namespace": "swarmforge",
+        "ingress_class": None,
+        "storage_class": None,
+        "install_cert_manager": False,
+    },
+    "admin": {
+        # Leave empty to use deploy/seed_admin_org.py's own defaults.
+        "email": None,
+        "username": None,
+    },
+    "seed": True,  # run the one-time Zitadel seed (org, project, roles, admin)
+    # Consent for changes to this host outside the SwarmForge stack itself
+    # (installing Docker, k3s or Helm). Interactive runs ask each time.
+    "allow_host_changes": False,
+}
+
+_HOSTNAME = re.compile(
+    r"^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$"
+)
+_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def deep_merge(base: dict, override: dict) -> dict:
+    result = copy.deepcopy(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(result.get(key), dict):
+            result[key] = deep_merge(result[key], value)
+        else:
+            result[key] = value
+    return result
+
+
+def load_answers(path: Path | None) -> dict:
+    """Defaults, overlaid with the answers file if there is one."""
+    answers = copy.deepcopy(DEFAULTS)
+    if path is not None:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError(f"{path}: the answers file must hold a JSON object")
+        unknown = set(data) - set(DEFAULTS) - {"$schema", "_comment"}
+        if unknown:
+            raise ValueError(f"{path}: unknown keys {sorted(unknown)}")
+        data = {k: v for k, v in data.items() if not k.startswith(("$", "_"))}
+        answers = deep_merge(answers, data)
+    return answers
+
+
+def save_answers(answers: dict, path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(answers, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+# -- validators: return an error message, or None ----------------------
+def valid_hostname(value: str) -> str | None:
+    if not _HOSTNAME.match(value.lower()):
+        return f"'{value}' isn't a valid host name (letters, digits, dots and dashes)"
+    return None
+
+
+def valid_email(value: str) -> str | None:
+    return None if _EMAIL.match(value) else f"'{value}' isn't an email address"
+
+
+def valid_ip(value: str) -> str | None:
+    try:
+        ipaddress.ip_address(value)
+    except ValueError:
+        return f"'{value}' isn't an IP address"
+    return None
+
+
+def valid_port(value: str | int) -> str | None:
+    try:
+        port = int(value)
+    except (TypeError, ValueError):
+        return f"'{value}' isn't a port number"
+    return None if 1 <= port <= 65535 else f"{port} is outside 1-65535"
+
+
+def valid_file(value: str) -> str | None:
+    return None if Path(value).expanduser().is_file() else f"no file at {value}"
+
+
+def validate(answers: dict) -> list[str]:
+    """Problems with a complete set of answers (after the questions)."""
+    errors: list[str] = []
+
+    def need(cond: bool, message: str) -> None:
+        if not cond:
+            errors.append(message)
+
+    need(answers.get("target") in TARGETS, f"target must be one of {', '.join(TARGETS)}")
+    dns, tls, pg = answers["dns"], answers["tls"], answers["postgres"]
+    need(dns.get("mode") in DNS_MODES, f"dns.mode must be one of {', '.join(DNS_MODES)}")
+    need(tls.get("mode") in TLS_MODES, f"tls.mode must be one of {', '.join(TLS_MODES)}")
+    need(
+        pg.get("mode") in POSTGRES_MODES,
+        f"postgres.mode must be one of {', '.join(POSTGRES_MODES)}",
+    )
+    for name in ("api_host", "auth_host"):
+        host = dns.get(name)
+        need(bool(host) and valid_hostname(host) is None, f"dns.{name} must be a host name")
+    if dns.get("api_host") and dns.get("api_host") == dns.get("auth_host"):
+        errors.append("dns.api_host and dns.auth_host must be different names")
+    host_ip = answers.get("host_ip")
+    need(bool(host_ip) and valid_ip(str(host_ip)) is None, "host_ip must be an IP address")
+    if dns.get("mode") == "internal":
+        need(
+            bool(dns.get("domain")) and valid_hostname(dns["domain"]) is None,
+            "dns.domain (the internal zone) must be a domain name",
+        )
+        need(valid_port(dns.get("port")) is None, "dns.port must be a port number")
+        if answers.get("target") in ("compose",):
+            need(
+                bool(dns.get("bind_ip")) and valid_ip(str(dns["bind_ip"])) is None,
+                "dns.bind_ip must be an IP address",
+            )
+    if tls.get("mode") == "existing":
+        for name in ("cert_file", "key_file"):
+            need(
+                bool(tls.get(name)) and valid_file(tls[name]) is None, f"tls.{name}: file not found"
+            )
+    if tls.get("mode") == "letsencrypt":
+        need(
+            bool(tls.get("email")) and valid_email(tls["email"]) is None,
+            "tls.email must be an email address for Let's Encrypt",
+        )
+        need(
+            dns.get("mode") == "existing",
+            "Let's Encrypt needs a public domain you own (dns.mode existing)",
+        )
+        if answers.get("target") in ("compose", "swarm"):
+            need(
+                int(answers["ports"]["http"]) == 80 and int(answers["ports"]["https"]) == 443,
+                "Let's Encrypt needs ports 80 and 443",
+            )
+    if pg.get("mode") == "external":
+        need(bool(pg.get("host")), "postgres.host is required for an external Postgres")
+        need(valid_port(pg.get("port")) is None, "postgres.port must be a port number")
+        need(bool(pg.get("user")), "postgres.user is required")
+        need(
+            pg.get("sslmode") in SSLMODES, f"postgres.sslmode must be one of {', '.join(SSLMODES)}"
+        )
+    for name in ("http", "https"):
+        need(valid_port(answers["ports"].get(name)) is None, f"ports.{name} must be a port number")
+    images = answers["images"]
+    need(
+        images.get("source") in IMAGE_SOURCES,
+        f"images.source must be one of {', '.join(IMAGE_SOURCES)}",
+    )
+    if images.get("source") == "registry":
+        need(
+            bool(images.get("api")) and bool(images.get("worker")),
+            "images.api and images.worker are required when images.source is registry",
+        )
+    admin_email = answers["admin"].get("email")
+    if admin_email:
+        need(valid_email(admin_email) is None, "admin.email must be an email address")
+    return errors
+
+
+# -- derived values ----------------------------------------------------
+def https_suffix(answers: dict) -> str:
+    port = int(answers["ports"]["https"])
+    return "" if port == 443 else f":{port}"
+
+
+def public_https_port(answers: dict) -> int:
+    return int(answers["ports"]["https"])
+
+
+def auth_url(answers: dict) -> str:
+    return f"https://{answers['dns']['auth_host']}{https_suffix(answers)}"
+
+
+def api_url(answers: dict) -> str:
+    return f"https://{answers['dns']['api_host']}{https_suffix(answers)}"
+
+
+def is_kubernetes(answers: dict) -> bool:
+    return answers.get("target") in ("k3s", "kubernetes")

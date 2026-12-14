@@ -1,0 +1,285 @@
+# SwarmForge Studio — production stack for plain Docker (docker compose)
+# and Docker Swarm (docker stack deploy). One file for both, the same
+# images as the Helm chart in deploy/helm/swarmforge.
+#
+# You normally don't run this by hand: `./install.sh` writes the
+# settings (an env file and the TLS/DNS files under its work directory)
+# and starts it. To run it yourself:
+#
+#   docker compose -p swarmforge --env-file <workdir>/swarmforge.env \
+#     -f deploy/compose/docker-compose.prod.yml \
+#     -f deploy/compose/docker-compose.postgres.yml up -d
+#
+# For Swarm, the installer renders these same files with
+# `docker compose config` and drops what `docker stack deploy` doesn't
+# take (depends_on conditions, restart, security_opt); the one-shot
+# db-init and migrate jobs get an on-failure restart policy instead
+# (installer/targets/docker.py, swarm_stack).
+#
+# What's different from the root docker-compose.yml (local development):
+# no plaintext default passwords (every secret is required), no database
+# or Temporal port published on the host, everything behind one HTTPS
+# reverse proxy (Caddy), pinned image versions, and the Zitadel admin
+# token that deploy/seed_admin_org.py needs is created automatically.
+
+x-hardened: &hardened
+  # Phase 5 hardening, kept: non-root image, read-only filesystem with an
+  # in-memory /tmp, no Linux capabilities, no privilege escalation.
+  read_only: true
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+
+x-app-env: &app-env
+  SWARMFORGE_DATABASE_URL: postgresql+asyncpg://${SWARMFORGE_DB_USER_URLENC:?}:${SWARMFORGE_DB_PASSWORD_URLENC:?}@${SWARMFORGE_DB_HOST:?}:${SWARMFORGE_DB_PORT:-5432}/swarmforge${SWARMFORGE_DB_URL_QUERY:-}
+  SWARMFORGE_TEMPORAL_ADDRESS: temporal:7233
+  TEMPORAL_ADDRESS: temporal:7233
+  SWARMFORGE_SECRETS_KEYS: ${SWARMFORGE_SECRETS_KEYS:?}
+
+services:
+  # Creates the swarmforge and zitadel databases if they don't exist yet
+  # (Temporal creates its own). Safe to run on every start.
+  db-init:
+    image: ${SWARMFORGE_POSTGRES_IMAGE:-postgres:15.20}
+    entrypoint: ["/bin/sh", "/scripts/db-init.sh"]
+    environment:
+      PGHOST: ${SWARMFORGE_DB_HOST:?}
+      PGPORT: ${SWARMFORGE_DB_PORT:-5432}
+      PGUSER: ${SWARMFORGE_DB_USER:?}
+      PGPASSWORD: ${SWARMFORGE_DB_PASSWORD:?}
+      PGSSLMODE: ${SWARMFORGE_DB_SSLMODE:-disable}
+      SWARMFORGE_DATABASES: swarmforge zitadel
+    volumes:
+      - type: bind
+        source: ${SWARMFORGE_WORKDIR:?}/compose/db-init.sh
+        target: /scripts/db-init.sh
+        read_only: true
+    networks: [internal]
+    restart: "no"
+
+  migrate:
+    image: ${SWARMFORGE_API_IMAGE:?}
+    <<: *hardened
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      <<: *app-env
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+    networks: [internal]
+    restart: "no"
+
+  temporal:
+    image: ${SWARMFORGE_TEMPORAL_IMAGE:-temporalio/auto-setup:1.29.7}
+    environment:
+      DB: postgres12
+      DB_PORT: ${SWARMFORGE_DB_PORT:-5432}
+      POSTGRES_USER: ${SWARMFORGE_DB_USER:?}
+      POSTGRES_PWD: ${SWARMFORGE_DB_PASSWORD:?}
+      POSTGRES_SEEDS: ${SWARMFORGE_DB_HOST:?}
+      POSTGRES_TLS_ENABLED: ${SWARMFORGE_DB_TLS:-false}
+      DBNAME: temporal
+      VISIBILITY_DBNAME: temporal_visibility
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+    networks: [internal]
+    restart: unless-stopped
+
+  zitadel:
+    image: ${SWARMFORGE_ZITADEL_IMAGE:-ghcr.io/zitadel/zitadel:v4.16.0}
+    command: >-
+      start-from-init
+      --masterkeyFromEnv
+      --tlsMode external
+    # Writes the login UI's token and the one-time admin token to the
+    # shared bootstrap volume, which needs root inside the container.
+    user: "0"
+    environment:
+      ZITADEL_MASTERKEY: ${SWARMFORGE_ZITADEL_MASTERKEY:?}
+      ZITADEL_DATABASE_POSTGRES_DSN: postgresql://${SWARMFORGE_DB_USER_URLENC:?}:${SWARMFORGE_DB_PASSWORD_URLENC:?}@${SWARMFORGE_DB_HOST:?}:${SWARMFORGE_DB_PORT:-5432}/zitadel?sslmode=${SWARMFORGE_DB_SSLMODE:-disable}
+      ZITADEL_EXTERNALDOMAIN: ${SWARMFORGE_AUTH_HOST:?}
+      ZITADEL_EXTERNALPORT: ${SWARMFORGE_HTTPS_PORT:-443}
+      ZITADEL_EXTERNALSECURE: "true"
+      ZITADEL_TLS_ENABLED: "false"
+      ZITADEL_DEFAULTINSTANCE_FEATURES_LOGINV2_REQUIRED: "true"
+      ZITADEL_DEFAULTINSTANCE_FEATURES_LOGINV2_BASEURI: ${SWARMFORGE_AUTH_URL:?}/ui/v2/login/
+      ZITADEL_OIDC_DEFAULTLOGINURLV2: ${SWARMFORGE_AUTH_URL:?}/ui/v2/login/login?authRequest=
+      ZITADEL_OIDC_DEFAULTLOGOUTURLV2: ${SWARMFORGE_AUTH_URL:?}/ui/v2/login/logout?post_logout_redirect=
+      ZITADEL_SAML_DEFAULTLOGINURLV2: ${SWARMFORGE_AUTH_URL:?}/ui/v2/login/login?samlRequest=
+      # First start only (Zitadel ignores ZITADEL_FIRSTINSTANCE_* later):
+      # the console admin gets a generated password instead of the
+      # well-known default, ...
+      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_USERNAME: zitadel-admin
+      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_PASSWORD: ${SWARMFORGE_ZITADEL_ADMIN_PASSWORD:?}
+      ZITADEL_FIRSTINSTANCE_ORG_HUMAN_PASSWORDCHANGEREQUIRED: "true"
+      # ... the login UI gets its own service token, ...
+      ZITADEL_FIRSTINSTANCE_LOGINCLIENTPATPATH: /zitadel/bootstrap/login-client.pat
+      ZITADEL_FIRSTINSTANCE_ORG_LOGINCLIENT_MACHINE_USERNAME: login-client
+      ZITADEL_FIRSTINSTANCE_ORG_LOGINCLIENT_MACHINE_NAME: Automatically Initialized IAM_LOGIN_CLIENT
+      ZITADEL_FIRSTINSTANCE_ORG_LOGINCLIENT_PAT_EXPIRATIONDATE: "2099-01-01T00:00:00Z"
+      # ... and a short-lived instance-owner token for the installer's
+      # one-time seed step (deploy/seed_admin_org.py). This replaces the
+      # manual "create a service account and a PAT in the console" step;
+      # the token expires on its own a day after the first start.
+      ZITADEL_FIRSTINSTANCE_PATPATH: /zitadel/bootstrap/admin.pat
+      ZITADEL_FIRSTINSTANCE_ORG_MACHINE_MACHINE_USERNAME: swarmforge-installer
+      ZITADEL_FIRSTINSTANCE_ORG_MACHINE_MACHINE_NAME: SwarmForge installer (one-time seed)
+      ZITADEL_FIRSTINSTANCE_ORG_MACHINE_PAT_EXPIRATIONDATE: ${SWARMFORGE_SEED_PAT_EXPIRES:?}
+    healthcheck:
+      test: ["CMD", "/app/zitadel", "ready"]
+      interval: 10s
+      timeout: 30s
+      retries: 12
+      start_period: 30s
+    volumes:
+      - zitadel-bootstrap:/zitadel/bootstrap:rw
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+    networks: [internal]
+    restart: unless-stopped
+    deploy:
+      placement:
+        # The bootstrap volume is a local volume: keep Zitadel and its
+        # login UI on the same (manager) node.
+        constraints: ["node.role == manager"]
+
+  zitadel-login:
+    image: ${SWARMFORGE_ZITADEL_LOGIN_IMAGE:-ghcr.io/zitadel/zitadel-login:v4.16.0}
+    user: "0"
+    environment:
+      ZITADEL_API_URL: http://zitadel:8080
+      NEXT_PUBLIC_BASE_PATH: /ui/v2/login
+      ZITADEL_SERVICE_USER_TOKEN_FILE: /zitadel/bootstrap/login-client.pat
+      ZITADEL_SESSION_COOKIE_SECRET: ${SWARMFORGE_LOGIN_COOKIE_SECRET:?}
+      # Zitadel picks the instance from the Host header, so internal calls
+      # must carry the public auth hostname.
+      CUSTOM_REQUEST_HEADERS: Host:${SWARMFORGE_AUTH_HOST:?},X-Forwarded-Proto:https
+    healthcheck:
+      test: ["CMD", "/bin/sh", "-c", "node /app/healthcheck.mjs http://localhost:3000/ui/v2/login/healthy"]
+      interval: 10s
+      timeout: 30s
+      retries: 12
+      start_period: 20s
+    volumes:
+      - zitadel-bootstrap:/zitadel/bootstrap:ro
+    depends_on:
+      zitadel:
+        condition: service_healthy
+    networks: [internal]
+    restart: unless-stopped
+    deploy:
+      placement:
+        constraints: ["node.role == manager"]
+
+  api:
+    image: ${SWARMFORGE_API_IMAGE:?}
+    <<: *hardened
+    environment:
+      <<: *app-env
+      # Tokens carry the public issuer; the signing keys are fetched over
+      # the internal network with that issuer as the Host header.
+      SWARMFORGE_ZITADEL_ISSUER: ${SWARMFORGE_AUTH_URL:?}
+      SWARMFORGE_ZITADEL_JWKS_URL: http://zitadel:8080/oauth/v2/keys
+      SWARMFORGE_HSTS_MAX_AGE_SECONDS: ${SWARMFORGE_HSTS_MAX_AGE_SECONDS:-15552000}
+      SWARMFORGE_UNLIMITED_ORG_ID: ${SWARMFORGE_UNLIMITED_ORG_ID:-}
+    command: ["uvicorn", "app.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    volumes:
+      - type: tmpfs
+        target: /tmp
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      zitadel:
+        condition: service_healthy
+    networks: [internal]
+    restart: unless-stopped
+    deploy:
+      replicas: ${SWARMFORGE_API_REPLICAS:-1}
+      update_config:
+        order: start-first
+        failure_action: rollback
+
+  worker:
+    image: ${SWARMFORGE_WORKER_IMAGE:?}
+    <<: *hardened
+    environment:
+      <<: *app-env
+    volumes:
+      - type: tmpfs
+        target: /tmp
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      temporal:
+        condition: service_started
+    networks: [internal]
+    restart: unless-stopped
+    deploy:
+      replicas: ${SWARMFORGE_WORKER_REPLICAS:-1}
+      update_config:
+        failure_action: rollback
+
+  # The only service published on the host: HTTPS for the API and the
+  # sign-in service, plus plain HTTP that only redirects to HTTPS (and
+  # answers Let's Encrypt's challenge when that's the TLS mode).
+  proxy:
+    image: ${SWARMFORGE_CADDY_IMAGE:-caddy:2.11.9-alpine}
+    read_only: true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      SWARMFORGE_API_HOST: ${SWARMFORGE_API_HOST:?}
+      SWARMFORGE_AUTH_HOST: ${SWARMFORGE_AUTH_HOST:?}
+      SWARMFORGE_CADDY_TLS: ${SWARMFORGE_CADDY_TLS:?}
+    ports:
+      - target: 80
+        published: ${SWARMFORGE_HTTP_PORT:-80}
+        protocol: tcp
+      - target: 443
+        published: ${SWARMFORGE_HTTPS_PORT:-443}
+        protocol: tcp
+    volumes:
+      - type: bind
+        source: ${SWARMFORGE_WORKDIR:?}/compose/Caddyfile
+        target: /etc/caddy/Caddyfile
+        read_only: true
+      - type: bind
+        source: ${SWARMFORGE_WORKDIR:?}/certs
+        target: /certs
+        read_only: true
+      - caddy-data:/data
+      - caddy-config:/config
+      - type: tmpfs
+        target: /tmp
+    depends_on:
+      api:
+        condition: service_started
+      zitadel-login:
+        condition: service_started
+    networks: [internal]
+    restart: unless-stopped
+
+networks:
+  internal:
+    # Docker picks a free address range for it; `attachable` lets the
+    # installer run its one-time seed container on this network under Swarm.
+    driver: ${SWARMFORGE_NETWORK_DRIVER:-bridge}
+    attachable: true
+
+volumes:
+  zitadel-bootstrap:
+  caddy-data:
+  caddy-config:

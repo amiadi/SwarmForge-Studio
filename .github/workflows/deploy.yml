@@ -1,0 +1,190 @@
+name: Deploy
+
+# Checks the installer (install.sh / installer/) and what it deploys
+# (deploy/compose, deploy/helm) for real: a full install on Docker
+# (compose), Docker Swarm and Kubernetes (k3d, i.e. k3s in Docker), each
+# with the system's own DNS and CA, a health check over HTTPS, the
+# Zitadel seed, and a second run to show re-runs change nothing.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - install.sh
+      - installer/**
+      - deploy/**
+      - Dockerfile
+      - .dockerignore
+      - pyproject.toml
+      - app/**
+      - migrations/**
+      - .github/workflows/deploy.yml
+  pull_request:
+    paths:
+      - install.sh
+      - installer/**
+      - deploy/**
+      - Dockerfile
+      - .dockerignore
+      - pyproject.toml
+      - app/**
+      - migrations/**
+      - .github/workflows/deploy.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck
+        run: shellcheck install.sh deploy/compose/db-init.sh deploy/helm/swarmforge/files/db-init.sh
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.19.0
+      - name: helm lint
+        run: helm lint deploy/helm/swarmforge --strict
+      - name: helm template (each option)
+        run: |
+          set -eux
+          chart=deploy/helm/swarmforge
+          helm template t "$chart" > /tmp/default.yaml
+          # Helm turns big numbers into floats (15552000 -> 1.5552e+07),
+          # which the apps can't parse; no rendered value may look like that.
+          ! grep -nE '[0-9]e[+-][0-9]' /tmp/default.yaml
+          helm template t "$chart" --set dns.enabled=true --set dns.targetIP=10.0.0.5 \
+            --set ingress.tls.mode=letsencrypt --set ingress.tls.letsencrypt.email=ops@example.com > /dev/null
+          helm template t "$chart" --set database.bundled=false --set database.host=db.example.com \
+            --set database.sslmode=require --set ingress.tls.mode=none > /dev/null
+      - name: installer runs on Python 3.8
+        run: |
+          docker run --rm -v "$PWD:/w" -w /w python:3.8-slim \
+            sh -c 'PYTHONPATH=/w python -m installer --help >/dev/null && echo ok'
+
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: answers
+        run: |
+          ip=$(hostname -I | awk '{print $1}')
+          echo "HOST_IP=$ip" >> "$GITHUB_ENV"
+          cat > "$RUNNER_TEMP/answers.json" <<JSON
+          {"target": "compose", "host_ip": "$ip",
+           "dns": {"mode": "internal", "domain": "swarmforge.internal", "bind_ip": "127.0.0.1", "port": 5354},
+           "tls": {"mode": "internal"}, "postgres": {"mode": "bundled"},
+           "ports": {"http": 80, "https": 443}, "images": {"source": "build"}}
+          JSON
+      - name: install
+        run: ./install.sh --answers "$RUNNER_TEMP/answers.json" --non-interactive --health-timeout 1200
+      - name: check from outside
+        run: |
+          set -eux
+          dig +short @127.0.0.1 -p 5354 api.swarmforge.internal | grep -x "$HOST_IP"
+          test "$(dig @127.0.0.1 -p 5354 example.com +short | wc -l)" = 0
+          ca=~/.swarmforge/certs/ca.crt
+          curl -fsS --cacert $ca --resolve api.swarmforge.internal:443:$HOST_IP https://api.swarmforge.internal/readyz
+          curl -fsS --cacert $ca --resolve auth.swarmforge.internal:443:$HOST_IP \
+            https://auth.swarmforge.internal/.well-known/openid-configuration | jq -e .issuer
+          jq -e '.seed.org_id' ~/.swarmforge/state.json
+          if grep -qF "$(jq -r .db_password ~/.swarmforge/secrets.json)" ~/.swarmforge/install.log; then
+            echo "a secret reached install.log"; exit 1
+          fi
+      - name: second run changes nothing
+        run: |
+          ./install.sh --non-interactive --health-timeout 600
+          ./install.sh status --non-interactive
+      - name: diagnostics
+        if: failure()
+        run: |
+          docker ps -a
+          docker compose -p swarmforge logs --tail 200 || true
+          tail -n 200 ~/.swarmforge/install.log || true
+
+  swarm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: swarm and answers
+        run: |
+          ip=$(hostname -I | awk '{print $1}')
+          echo "HOST_IP=$ip" >> "$GITHUB_ENV"
+          docker swarm init --advertise-addr "$ip"
+          cat > "$RUNNER_TEMP/answers.json" <<JSON
+          {"target": "swarm", "host_ip": "$ip",
+           "dns": {"mode": "internal", "domain": "swarmforge.internal", "port": 5354},
+           "tls": {"mode": "internal"}, "postgres": {"mode": "bundled"},
+           "ports": {"http": 80, "https": 443}, "images": {"source": "build"}}
+          JSON
+      - name: install
+        run: ./install.sh --answers "$RUNNER_TEMP/answers.json" --non-interactive --health-timeout 1500
+      - name: check from outside
+        run: |
+          set -eux
+          dig +short @"$HOST_IP" -p 5354 auth.swarmforge.internal | grep -x "$HOST_IP"
+          curl -fsS --cacert ~/.swarmforge/certs/ca.crt --resolve api.swarmforge.internal:443:$HOST_IP \
+            https://api.swarmforge.internal/readyz
+          jq -e '.seed.org_id' ~/.swarmforge/state.json
+      - name: second run changes nothing
+        run: ./install.sh --non-interactive --health-timeout 900
+      - name: diagnostics
+        if: failure()
+        run: |
+          docker stack services swarmforge || true
+          docker stack ps --no-trunc swarmforge || true
+          for s in $(docker stack services -q swarmforge); do docker service logs --tail 80 "$s" || true; done
+          tail -n 200 ~/.swarmforge/install.log || true
+
+  k3d:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.19.0
+      - name: k3d cluster
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/k3d-io/k3d/v5.9.0/install.sh | TAG=v5.9.0 bash
+          k3d cluster create sf --wait -p "8443:443@loadbalancer" -p "8080:80@loadbalancer"
+          kubectl get nodes
+      - name: answers
+        run: |
+          ip=$(hostname -I | awk '{print $1}')
+          echo "HOST_IP=$ip" >> "$GITHUB_ENV"
+          cat > "$RUNNER_TEMP/answers.json" <<JSON
+          {"target": "kubernetes", "host_ip": "$ip",
+           "dns": {"mode": "internal", "domain": "swarmforge.internal", "port": 5354},
+           "tls": {"mode": "internal"}, "postgres": {"mode": "bundled"},
+           "ports": {"http": 8080, "https": 8443}, "images": {"source": "build"},
+           "kubernetes": {"namespace": "swarmforge"}}
+          JSON
+      - name: install
+        run: ./install.sh --answers "$RUNNER_TEMP/answers.json" --non-interactive --health-timeout 1200
+      - name: check from outside
+        run: |
+          set -eux
+          curl -fsS --cacert ~/.swarmforge/certs/ca.crt --resolve api.swarmforge.internal:8443:$HOST_IP \
+            https://api.swarmforge.internal:8443/readyz
+          jq -e '.seed.org_id' ~/.swarmforge/state.json
+          org=$(jq -r .seed.org_id ~/.swarmforge/state.json)
+          kubectl -n swarmforge get deploy api -o json | jq -e --arg org "$org" \
+            '.spec.template.spec.containers[0].env[] | select(.name == "SWARMFORGE_UNLIMITED_ORG_ID") | .value == $org'
+      - name: second run changes nothing
+        run: ./install.sh --non-interactive --health-timeout 900
+      - name: diagnostics
+        if: failure()
+        run: |
+          kubectl -n swarmforge get all,ingress,pvc || true
+          kubectl -n swarmforge describe pods | tail -n 150 || true
+          for d in api worker zitadel temporal; do kubectl -n swarmforge logs deploy/$d --all-containers --tail 80 || true; done
+          tail -n 200 ~/.swarmforge/install.log || true

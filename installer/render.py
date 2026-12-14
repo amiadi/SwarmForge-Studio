@@ -1,0 +1,234 @@
+"""Turns the answers and secrets into what each target reads: the compose
+env file, the Helm values, the Kubernetes Secret, and the DNS zone. Pure
+functions — no commands, no network — so they're easy to test."""
+
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+from urllib.parse import quote
+
+from installer import config
+
+INTERNAL_CERT = "/certs/tls.crt /certs/tls.key"
+
+
+def db_host(answers: dict) -> str:
+    pg = answers["postgres"]
+    return "postgres" if pg["mode"] == "bundled" else pg["host"]
+
+
+def db_user(answers: dict) -> str:
+    return answers["postgres"].get("user") or "postgres"
+
+
+def db_sslmode(answers: dict) -> str:
+    return "disable" if answers["postgres"]["mode"] == "bundled" else answers["postgres"]["sslmode"]
+
+
+def asyncpg_query(sslmode: str) -> str:
+    # asyncpg takes `ssl=` rather than libpq's `sslmode=`.
+    return "" if sslmode == "disable" else f"?ssl={sslmode}"
+
+
+def database_url(answers: dict, secrets: dict) -> str:
+    user = quote(db_user(answers), safe="")
+    password = quote(secrets["db_password"], safe="")
+    port = answers["postgres"]["port"] if answers["postgres"]["mode"] == "external" else 5432
+    return (
+        f"postgresql+asyncpg://{user}:{password}@{db_host(answers)}:{port}/swarmforge"
+        f"{asyncpg_query(db_sslmode(answers))}"
+    )
+
+
+def zitadel_dsn(answers: dict, secrets: dict) -> str:
+    user = quote(db_user(answers), safe="")
+    password = quote(secrets["db_password"], safe="")
+    port = answers["postgres"]["port"] if answers["postgres"]["mode"] == "external" else 5432
+    return f"postgresql://{user}:{password}@{db_host(answers)}:{port}/zitadel?sslmode={db_sslmode(answers)}"
+
+
+def caddy_tls(answers: dict) -> str:
+    if answers["tls"]["mode"] == "letsencrypt":
+        return answers["tls"]["email"]
+    return INTERNAL_CERT
+
+
+def compose_env(
+    answers: dict, secrets: dict, state: dict, workdir: Path, images: dict
+) -> dict[str, str]:
+    """Every variable deploy/compose/*.yml reads."""
+    pg = answers["postgres"]
+    sslmode = db_sslmode(answers)
+    env = {
+        "SWARMFORGE_WORKDIR": str(workdir),
+        "SWARMFORGE_API_IMAGE": images["api"],
+        "SWARMFORGE_WORKER_IMAGE": images["worker"],
+        "SWARMFORGE_API_HOST": answers["dns"]["api_host"],
+        "SWARMFORGE_AUTH_HOST": answers["dns"]["auth_host"],
+        "SWARMFORGE_AUTH_URL": config.auth_url(answers),
+        "SWARMFORGE_HTTP_PORT": str(answers["ports"]["http"]),
+        "SWARMFORGE_HTTPS_PORT": str(answers["ports"]["https"]),
+        "SWARMFORGE_CADDY_TLS": caddy_tls(answers),
+        "SWARMFORGE_DB_HOST": db_host(answers),
+        "SWARMFORGE_DB_PORT": str(pg["port"] if pg["mode"] == "external" else 5432),
+        "SWARMFORGE_DB_USER": db_user(answers),
+        "SWARMFORGE_DB_USER_URLENC": quote(db_user(answers), safe=""),
+        "SWARMFORGE_DB_PASSWORD": secrets["db_password"],
+        "SWARMFORGE_DB_PASSWORD_URLENC": quote(secrets["db_password"], safe=""),
+        "SWARMFORGE_DB_SSLMODE": sslmode,
+        "SWARMFORGE_DB_TLS": "false" if sslmode == "disable" else "true",
+        "SWARMFORGE_DB_URL_QUERY": asyncpg_query(sslmode),
+        "SWARMFORGE_ZITADEL_MASTERKEY": secrets["zitadel_masterkey"],
+        "SWARMFORGE_ZITADEL_ADMIN_PASSWORD": secrets["zitadel_admin_password"],
+        "SWARMFORGE_LOGIN_COOKIE_SECRET": secrets["login_cookie_secret"],
+        "SWARMFORGE_SECRETS_KEYS": secrets["swarmforge_secrets_keys"],
+        "SWARMFORGE_SEED_PAT_EXPIRES": state["seed_pat_expires"],
+        "SWARMFORGE_UNLIMITED_ORG_ID": (state.get("seed") or {}).get("org_id", ""),
+        "SWARMFORGE_NETWORK_DRIVER": "overlay" if answers["target"] == "swarm" else "bridge",
+    }
+    if answers["dns"]["mode"] == "internal":
+        env["SWARMFORGE_DNS_PORT"] = str(answers["dns"]["port"])
+        if answers["dns"].get("bind_ip"):
+            env["SWARMFORGE_DNS_BIND_IP"] = answers["dns"]["bind_ip"]
+    return env
+
+
+def env_file_text(env: dict[str, str]) -> str:
+    """A compose env file. Values are single-quoted, which compose reads
+    literally (no ${...} expansion)."""
+    lines = ["# Written by the SwarmForge installer. Holds secrets: keep it private."]
+    for key in sorted(env):
+        value = env[key]
+        if "'" in value or "\n" in value:
+            raise ValueError(
+                f"{key} contains a quote or a line break, which an env file can't hold"
+            )
+        lines.append(f"{key}='{value}'")
+    return "\n".join(lines) + "\n"
+
+
+def compose_files(answers: dict, repo: Path) -> list[Path]:
+    base = repo / "deploy" / "compose"
+    files = [base / "docker-compose.prod.yml"]
+    if answers["postgres"]["mode"] == "bundled":
+        files.append(base / "docker-compose.postgres.yml")
+    if answers["dns"]["mode"] == "internal":
+        swarm = answers["target"] == "swarm"
+        files.append(base / ("docker-compose.dns.swarm.yml" if swarm else "docker-compose.dns.yml"))
+    return files
+
+
+def zone_names(answers: dict) -> list[tuple[str, str]]:
+    """(relative name, host) for every SwarmForge host inside the zone."""
+    zone = answers["dns"]["domain"].lower().rstrip(".")
+    names = []
+    for host in (answers["dns"]["api_host"], answers["dns"]["auth_host"]):
+        host = host.lower().rstrip(".")
+        if host.endswith("." + zone):
+            names.append((host[: -len(zone) - 1], host))
+    return names
+
+
+def zone_file(answers: dict, serial: int | None = None) -> str:
+    zone = answers["dns"]["domain"].lower().rstrip(".")
+    ip = answers["host_ip"]
+    serial = serial or int(time.strftime("%Y%m%d01"))
+    record = "AAAA" if ":" in ip else "A"
+    lines = [
+        f"$ORIGIN {zone}.",
+        "$TTL 300",
+        f"@ IN SOA ns.{zone}. hostmaster.{zone}. {serial} 3600 600 86400 300",
+        f"@ IN NS ns.{zone}.",
+        f"ns IN {record} {ip}",
+    ]
+    lines += [f"{name} IN {record} {ip}" for name, _ in zone_names(answers)]
+    return "\n".join(lines) + "\n"
+
+
+def corefile(answers: dict) -> str:
+    zone = answers["dns"]["domain"].lower().rstrip(".")
+    return (
+        "# The system's own DNS server: answers for this zone only, never\n"
+        "# forwards or recurses.\n"
+        f"{zone}:53 {{\n    file /etc/coredns/zone.db\n    errors\n}}\n"
+    )
+
+
+def helm_values(answers: dict, state: dict, images: dict, *, target_ip: str | None = None) -> dict:
+    pg = answers["postgres"]
+    kube = answers["kubernetes"]
+    tls_mode = answers["tls"]["mode"]
+    values: dict = {
+        "images": {
+            "api": images["api"],
+            "worker": images["worker"],
+            "pullPolicy": images.get("pullPolicy", "IfNotPresent"),
+        },
+        "secrets": {"existingSecret": "swarmforge-secrets"},
+        "hosts": {
+            "api": answers["dns"]["api_host"],
+            "auth": answers["dns"]["auth_host"],
+            "httpsPort": int(answers["ports"]["https"]),
+        },
+        "database": {
+            "bundled": pg["mode"] == "bundled",
+            "host": pg.get("host") or "",
+            "port": int(pg["port"]) if pg["mode"] == "external" else 5432,
+            "user": db_user(answers),
+            "sslmode": db_sslmode(answers),
+        },
+        "ingress": {
+            "enabled": True,
+            "className": kube.get("ingress_class") or "",
+            "tls": {
+                "mode": "letsencrypt" if tls_mode == "letsencrypt" else "existing",
+                "secretName": "swarmforge-tls",
+                "letsencrypt": {"email": answers["tls"].get("email") or ""},
+            },
+        },
+        "dns": {"enabled": False},
+        "api": {"unlimitedOrgId": (state.get("seed") or {}).get("org_id", "")},
+        "zitadel": {"seedPatExpires": state["seed_pat_expires"]},
+    }
+    if kube.get("storage_class"):
+        values["database"]["storageClass"] = kube["storage_class"]
+        values["zitadel"]["storageClass"] = kube["storage_class"]
+    if answers["dns"]["mode"] == "internal":
+        values["dns"] = {
+            "enabled": True,
+            "zone": answers["dns"]["domain"],
+            "targetIP": target_ip or answers["host_ip"],
+            "service": {"type": "LoadBalancer", "port": int(answers["dns"]["port"])},
+        }
+    return values
+
+
+def kubernetes_secret(answers: dict, secrets: dict, namespace: str) -> dict:
+    """The one Secret the chart reads (applied with kubectl, never put in
+    the Helm values, so it isn't stored in Helm's release history)."""
+    data = {
+        "db-password": secrets["db_password"],
+        "zitadel-masterkey": secrets["zitadel_masterkey"],
+        "zitadel-admin-password": secrets["zitadel_admin_password"],
+        "login-cookie-secret": secrets["login_cookie_secret"],
+        "swarmforge-secrets-keys": secrets["swarmforge_secrets_keys"],
+        "database-url": database_url(answers, secrets),
+        "zitadel-database-dsn": zitadel_dsn(answers, secrets),
+    }
+    return {
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "metadata": {
+            "name": "swarmforge-secrets",
+            "namespace": namespace,
+            "labels": {"app.kubernetes.io/part-of": "swarmforge"},
+        },
+        "type": "Opaque",
+        "stringData": data,
+    }
+
+
+def to_json(obj: dict) -> str:
+    return json.dumps(obj, indent=2, sort_keys=True) + "\n"

@@ -1,0 +1,32 @@
+{
+  "_comment": "Answers for ./install.sh --answers <file> --non-interactive. Any key left out takes its default; see docs/deployment/README.md. Secrets never go here: they are generated into secrets.json in the work directory (an external Postgres password comes from SWARMFORGE_DB_PASSWORD).",
+  "target": "compose",
+  "host_ip": "192.168.1.50",
+  "dns": {
+    "mode": "internal",
+    "domain": "swarmforge.internal",
+    "api_host": "api.swarmforge.internal",
+    "auth_host": "auth.swarmforge.internal",
+    "bind_ip": "192.168.1.50",
+    "port": 53
+  },
+  "tls": {
+    "mode": "internal"
+  },
+  "postgres": {
+    "mode": "bundled"
+  },
+  "ports": {
+    "http": 80,
+    "https": 443
+  },
+  "images": {
+    "source": "build"
+  },
+  "kubernetes": {
+    "namespace": "swarmforge",
+    "install_cert_manager": false
+  },
+  "seed": true,
+  "allow_host_changes": false
+}

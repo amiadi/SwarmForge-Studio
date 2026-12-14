@@ -1,0 +1,103 @@
+{{- if .Values.dns.enabled }}
+{{- $ip := required "dns.targetIP is required when dns.enabled is true" .Values.dns.targetIP }}
+{{- $zone := .Values.dns.zone }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: swarmforge-dns
+  labels:
+    {{- include "swarmforge.labels" . | nindent 4 }}
+data:
+  # Authoritative for one zone only; never forwards or recurses.
+  Corefile: |
+    {{ $zone }}:5353 {
+        file /etc/coredns/zone.db
+        errors
+    }
+  zone.db: |
+    $ORIGIN {{ $zone }}.
+    $TTL 300
+    @ IN SOA ns.{{ $zone }}. hostmaster.{{ $zone }}. 1 3600 600 86400 300
+    @ IN NS ns.{{ $zone }}.
+    ns IN A {{ $ip }}
+    {{- range (list .Values.hosts.api .Values.hosts.auth) }}
+    {{- if hasSuffix (printf ".%s" $zone) . }}
+    {{ trimSuffix (printf ".%s" $zone) . }} IN A {{ $ip }}
+    {{- end }}
+    {{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: swarmforge-dns
+  labels:
+    {{- include "swarmforge.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "swarmforge.selector" "dns" | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "swarmforge.selector" "dns" | nindent 8 }}
+      annotations:
+        checksum/config: {{ printf "%s%s%s" $zone $ip .Values.hosts.api .Values.hosts.auth | sha256sum }}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: coredns
+          image: {{ .Values.images.coredns }}
+          args: ["-conf", "/etc/coredns/Corefile"]
+          ports:
+            - name: dns-udp
+              containerPort: 5353
+              protocol: UDP
+            - name: dns-tcp
+              containerPort: 5353
+              protocol: TCP
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            # The coredns binary carries the file capability
+            # cap_net_bind_service; with it outside the bounding set the
+            # kernel refuses to run it ("exec /coredns: operation not
+            # permitted"), even on a high port like this one.
+            capabilities:
+              drop: ["ALL"]
+              add: ["NET_BIND_SERVICE"]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/coredns
+      volumes:
+        - name: config
+          configMap:
+            name: swarmforge-dns
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: swarmforge-dns
+  labels:
+    {{- include "swarmforge.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.dns.service.type }}
+  {{- with .Values.dns.service.loadBalancerIP }}
+  loadBalancerIP: {{ . }}
+  {{- end }}
+  selector:
+    {{- include "swarmforge.selector" "dns" | nindent 4 }}
+  ports:
+    - name: dns-udp
+      port: {{ .Values.dns.service.port }}
+      targetPort: 5353
+      protocol: UDP
+    - name: dns-tcp
+      port: {{ .Values.dns.service.port }}
+      targetPort: 5353
+      protocol: TCP
+{{- end }}
