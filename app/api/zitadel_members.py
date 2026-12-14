@@ -419,7 +419,7 @@ class ZitadelMembers:
         if previous != role:
             await self._call(
                 "PUT",
-                f"/management/v1/users/{user_id}/grants/{member.grant_id}",
+                f"/management/v1/users/{member.user_id}/grants/{member.grant_id}",
                 {"roleKeys": [role]},
             )
         member.role = role
@@ -436,12 +436,14 @@ class ZitadelMembers:
             raise MemberNotFound(f"no member with user id {user_id!r} in this org")
         if member.role == "admin":
             self._keep_an_admin(members, user_id)
-        await self._call("DELETE", f"/management/v1/users/{user_id}/grants/{member.grant_id}")
+        await self._call(
+            "DELETE", f"/management/v1/users/{member.user_id}/grants/{member.grant_id}"
+        )
         if delete_user:
-            found = await self._call("GET", f"/v2/users/{user_id}", in_org=False)
+            found = await self._call("GET", f"/v2/users/{member.user_id}", in_org=False)
             owner = ((found.get("user") or {}).get("details") or {}).get("resourceOwner")
             if owner == self.org_id:
-                await self._call("DELETE", f"/v2/users/{user_id}", in_org=False)
+                await self._call("DELETE", f"/v2/users/{member.user_id}", in_org=False)
         return member
 
     @staticmethod

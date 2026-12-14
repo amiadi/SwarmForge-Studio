@@ -230,8 +230,8 @@ async def resend_invitation(
 ) -> MemberInvitationSent:
     client = _client(user)
     try:
-        await client.get(user_id)
-        link = await client.send_invitation(user_id)
+        member = await client.get(user_id)
+        link = await client.send_invitation(member.user_id)
     except (MemberNotFound, MemberConflict, ZitadelError, MembersNotConfigured) as exc:
         raise await _fail(request, user, "member.invitation_resend", exc, user_id, {}) from exc
     await audit_user_action(

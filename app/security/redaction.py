@@ -54,7 +54,13 @@ _LABELLED = re.compile(
 )
 
 # URL userinfo: scheme://user:password@host
-_URL_PASSWORD = re.compile(r"(?P<prefix>[a-z][a-z0-9+.-]*://[^\s:/@]+:)(?P<pw>[^\s@/]+)(?=@)", re.I)
+# Bounded, and anchored at the start of a scheme, so a long run of
+# letters can't make it backtrack (it also runs on untrusted text).
+_URL_PASSWORD = re.compile(
+    r"(?P<prefix>(?<![a-z0-9+.-])[a-z][a-z0-9+.-]{0,31}://[^\s:/@]{1,256}:)"
+    r"(?P<pw>[^\s@/]{1,256})(?=@)",
+    re.I,
+)
 
 
 def redact(text: str) -> str:
