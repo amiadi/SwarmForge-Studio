@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.orm import DeclarativeBase
 
 from app.api.config import get_settings
+from app.observability import instrument_sqlalchemy
 
 
 class Base(DeclarativeBase):
@@ -24,7 +25,10 @@ class Base(DeclarativeBase):
 
 
 def make_engine(database_url: str | None = None) -> AsyncEngine:
-    return create_async_engine(database_url or get_settings().database_url)
+    engine = create_async_engine(database_url or get_settings().database_url)
+    # Database spans when tracing is on (statements only, never values).
+    instrument_sqlalchemy(engine)
+    return engine
 
 
 _engine: AsyncEngine | None = None

@@ -1,7 +1,8 @@
 # Deploying SwarmForge Studio
 
 `./install.sh` deploys the whole platform (API, worker, Postgres, Temporal,
-Zitadel and its login UI, and an HTTPS entry point) onto what the host
+Zitadel and its login UI, an HTTPS entry point, and monitoring with
+Prometheus, Loki, Tempo and Grafana) onto what the host
 already has: plain Docker, Docker Swarm, k3s, or any Kubernetes cluster
 `kubectl` can reach. It asks only what it can't work out itself, checks the
 host before it changes anything, checks the result over HTTPS the way a
@@ -42,6 +43,9 @@ It needs Python 3.8 or newer and nothing else (no pip packages).
      own volume) **or** *your existing server* (host, port, user, TLS mode;
      the password is asked for hidden, or read from
      `SWARMFORGE_DB_PASSWORD`, and never written to the answers file).
+   - **Monitoring** (on by default): Grafana's hostname (default
+     `grafana.<domain>`) and how many days to keep metrics, logs and
+     traces (default 14). See [the monitoring guide](../observability/README.md).
    - Ports (when 80/443 are taken it says by what and offers others),
      where the images come from, the Kubernetes namespace, and optionally
      the first admin's email.
@@ -55,8 +59,9 @@ It needs Python 3.8 or newer and nothing else (no pip packages).
    this checkout (or uses yours from a registry), and starts the stack.
    Database creation and migrations run as part of the stack.
 6. **Health check over HTTPS**: `/healthz` and `/readyz` (Postgres and
-   Temporal), Zitadel, its login page and its OpenID configuration, through
-   the real entry point with the real certificate.
+   Temporal), Zitadel, its login page and its OpenID configuration, and
+   Grafana when monitoring is on, through the real entry point with the
+   real certificate.
 7. **First organization and admin**: Zitadel creates a short-lived
    instance-owner token on its very first start; the installer uses it once
    to run `deploy/seed_admin_org.py` (organization, project, roles, admin
@@ -117,12 +122,12 @@ The installer is built to leave what's already there alone:
 and sign-in hostnames, pointing at this host. To use it, add a
 *conditional forwarder* for that one zone on your network's DNS (the
 installer prints the exact line for dnsmasq, systemd-resolved and Windows
-Server), or add the two hostnames to `/etc/hosts` on a single machine. On
+Server), or add the hostnames (three with Grafana) to `/etc/hosts` on a single machine. On
 Docker it listens on one address you choose (so it doesn't collide with a
 local resolver on 127.0.0.53); on Kubernetes it's a LoadBalancer Service.
 
 **CA.** The installer creates a CA (kept in `certs/ca.crt` and `ca.key` in
-the work directory) and a server certificate for both hostnames, renewed by
+the work directory) and a server certificate for all the hostnames (API, sign-in, Grafana), renewed by
 re-running the installer when it nears expiry. **Every machine and browser
 that uses SwarmForge must trust `ca.crt` once.** The installer prints how.
 
@@ -143,6 +148,7 @@ its default or is asked for. The installer saves the answers it used to
 | `ports` | `http`, `https` (Docker targets) |
 | `images.source` | `build` (from this checkout) or `registry` (`api`, `worker`); `push_registry` for a remote cluster |
 | `kubernetes` | `context`, `namespace`, `ingress_class`, `storage_class`, `install_cert_manager` |
+| `observability` | `enabled` (default `true`), `grafana_host` (default `grafana.<domain>`), `retention_days` (default 14) |
 | `admin` | `email`, `username` of the first SwarmForge admin (empty: the seed script's defaults) |
 | `seed` | `true` to create the first organization and admin |
 | `allow_host_changes` | `true` lets a non-interactive run install Docker, k3s or Helm |
@@ -185,17 +191,21 @@ provider keys and connector secrets, and the CA.
   one-time token on its very first start, and the token is valid for one
   day. For an instance set up before, run `deploy/seed_admin_org.py` by
   hand as its instructions describe.
-- **Temporal** uses the `temporalio/auto-setup` image (pinned), the last of
-  which upstream has stopped publishing new versions of; moving to
-  Temporal's Helm chart or `temporalio/server` with a schema job is a
-  follow-up.
+- **Temporal** runs the official `temporalio/server` image. Its database
+  schema is created and upgraded by a one-time job with
+  `temporalio/admin-tools` (a container in compose and Swarm, an init
+  container on Kubernetes), and the `default` namespace is registered once
+  the server is up. Re-runs leave an up-to-date schema alone.
 - **Swarm** runs on a single manager node here (bundled Postgres and
   Zitadel's bootstrap volume are local volumes, so they're placed on a
   manager). Locally built images exist only on this node; for a multi-node
   Swarm use `images.source: registry`.
 - A **remote Kubernetes cluster** can't see images built on this host: set
   `images.push_registry` or use `images.source: registry`.
-- Logging, tracing and metrics (the rest of Phase 6) aren't part of this.
+- **Monitoring** keeps one replica of Prometheus, Loki, Tempo and Grafana
+  with local storage (on Swarm, on the manager node). It needs about 1 GB
+  more memory and 10 GB more disk. Alerts reach nobody until you set a
+  contact point in Grafana.
 
 ## Why Python and Helm
 

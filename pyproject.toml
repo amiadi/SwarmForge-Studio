@@ -22,6 +22,13 @@ dependencies = [
     "pydantic-settings>=2.4",
     "pyjwt[crypto]>=2.8",
     "python-multipart>=0.0.9",
+    # Phase 6 observability: traces and metrics over OTLP/HTTP.
+    "opentelemetry-api>=1.30",
+    "opentelemetry-sdk>=1.30",
+    "opentelemetry-exporter-otlp-proto-http>=1.30",
+    "opentelemetry-instrumentation-fastapi>=0.51b0",
+    "opentelemetry-instrumentation-sqlalchemy>=0.51b0",
+    "opentelemetry-instrumentation-httpx>=0.51b0",
 ]
 
 [project.optional-dependencies]

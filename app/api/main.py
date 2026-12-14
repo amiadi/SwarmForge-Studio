@@ -29,19 +29,25 @@ from app.api.db import get_session_factory
 from app.api.ratelimit import limit_api_requests
 from app.api.routers import connections, runs, security, swarms, webhooks
 from app.api.routers import integrations as integrations_router
+from app.observability import configure_logging, instrument_fastapi, setup_telemetry
+from app.observability.http import RequestContextMiddleware
 from app.security.headers import SecurityHeadersMiddleware
-from app.security.redaction import install_log_redaction
 
 logger = logging.getLogger(__name__)
 
 # How long /readyz waits on each dependency before calling it unavailable.
 READINESS_TIMEOUT_SECONDS = 3.0
 
-# Phase 5: every log line this process writes has credential-looking
-# values redacted first (app/security/redaction.py).
-install_log_redaction()
+# Phase 6: JSON log lines (with the request id and trace id) and, when
+# an OTLP endpoint is configured, traces and metrics. Phase 5's
+# redaction of credential-looking values in every log line comes with
+# configure_logging (app/security/redaction.py).
+SERVICE_NAME = "swarmforge-api"
+configure_logging(SERVICE_NAME)
+setup_telemetry(SERVICE_NAME)
 
 app = FastAPI(title="SwarmForge Studio API", version="0.1.0")
+app.add_middleware(RequestContextMiddleware)
 if get_settings().security_headers:
     app.add_middleware(
         SecurityHeadersMiddleware, hsts_max_age_seconds=get_settings().hsts_max_age_seconds
@@ -53,6 +59,7 @@ app.include_router(webhooks.router)
 app.include_router(integrations_router.router)
 app.include_router(integrations_router.public_router)
 app.include_router(security.router)
+instrument_fastapi(app)
 
 
 @app.get("/healthz")

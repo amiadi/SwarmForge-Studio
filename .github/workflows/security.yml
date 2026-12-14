@@ -1,0 +1,120 @@
+name: Security
+
+# Scans the code, the Python dependencies and the container images on
+# every pull request, on main, and once a week (new advisories appear
+# without any change here).
+#
+# - CodeQL: Python and the workflow files themselves. Findings show under
+#   the repository's Security tab.
+# - pip-audit: known vulnerabilities in the resolved Python dependencies.
+#   Fails the check, since a fix is usually a version bump.
+# - Trivy: the api and worker images (OS packages and Python packages),
+#   plus the Dockerfile, Helm chart and compose files for risky settings.
+#   Results go to the Security tab; only a CRITICAL finding that already
+#   has a fixed version fails the check.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  codeql:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [python, actions]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: github/codeql-action/init@v3
+        with:
+          languages: ${{ matrix.language }}
+          queries: security-extended
+      - uses: github/codeql-action/analyze@v3
+        with:
+          category: /language:${{ matrix.language }}
+
+  pip-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: audit the project's dependencies
+        run: |
+          pip install pip-audit
+          pip-audit --progress-spinner off .
+
+  trivy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        role: [api, worker]
+    env:
+      # Trivy runs from its own image, pinned by digest: in March 2026 the
+      # trivy-action / setup-trivy tags and Trivy 0.69.4-0.69.6 were
+      # replaced with malicious builds (GHSA-69fq-xp46-6x23). 0.69.3 is a
+      # known-good release; a digest can't be swapped like a tag can.
+      TRIVY: aquasec/trivy:0.69.3@sha256:bcc376de8d77cfe086a917230e818dc9f8528e3c852f7b1aff648949b6258d1c
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - name: build the ${{ matrix.role }} image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          target: ${{ matrix.role }}
+          load: true
+          tags: swarmforge-${{ matrix.role }}:scan
+      - name: scan for the Security tab
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/out" "$TRIVY" \
+            image --format sarif --output /out/trivy-${{ matrix.role }}.sarif \
+            --severity CRITICAL,HIGH,MEDIUM --ignore-unfixed swarmforge-${{ matrix.role }}:scan
+      - uses: github/codeql-action/upload-sarif@v3
+        if: always() && hashFiles(format('trivy-{0}.sarif', matrix.role)) != ''
+        with:
+          sarif_file: trivy-${{ matrix.role }}.sarif
+          category: trivy-image-${{ matrix.role }}
+      - name: fail on a fixable critical
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY" \
+            image --severity CRITICAL --ignore-unfixed --exit-code 1 swarmforge-${{ matrix.role }}:scan
+
+  trivy-config:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    env:
+      TRIVY: aquasec/trivy:0.69.3@sha256:bcc376de8d77cfe086a917230e818dc9f8528e3c852f7b1aff648949b6258d1c
+    steps:
+      - uses: actions/checkout@v4
+      - name: scan the Dockerfile, Helm chart and compose files
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src "$TRIVY" \
+            config --format sarif --output trivy-config.sarif .
+      - uses: github/codeql-action/upload-sarif@v3
+        if: always() && hashFiles('trivy-config.sarif') != ''
+        with:
+          sarif_file: trivy-config.sarif
+          category: trivy-config

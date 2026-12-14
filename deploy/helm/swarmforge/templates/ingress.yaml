@@ -22,6 +22,9 @@ spec:
     - hosts:
         - {{ .Values.hosts.api | quote }}
         - {{ .Values.hosts.auth | quote }}
+        {{- if .Values.observability.enabled }}
+        - {{ .Values.hosts.grafana | quote }}
+        {{- end }}
       secretName: {{ $tls.secretName }}
   {{- end }}
   rules:
@@ -52,6 +55,18 @@ spec:
                 name: zitadel
                 port:
                   number: 8080
+    {{- if .Values.observability.enabled }}
+    - host: {{ .Values.hosts.grafana | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: grafana
+                port:
+                  number: 3000
+    {{- end }}
 {{- if eq $tls.mode "letsencrypt" }}
 ---
 # A namespaced Issuer (not a ClusterIssuer), so the chart changes nothing

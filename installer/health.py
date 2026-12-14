@@ -12,6 +12,8 @@ import ssl
 import time
 from dataclasses import dataclass
 
+from installer import config
+
 
 @dataclass
 class Probe:
@@ -56,13 +58,16 @@ def https_get(
 
 def probes(answers: dict) -> list[Probe]:
     api, auth = answers["dns"]["api_host"], answers["dns"]["auth_host"]
-    return [
+    found = [
         Probe("API is up (/healthz)", api, "/healthz", expect_json_ok=True),
         Probe("API reaches Postgres and Temporal (/readyz)", api, "/readyz", expect_json_ok=True),
         Probe("Sign-in service (Zitadel)", auth, "/debug/ready"),
         Probe("Sign-in page (login UI)", auth, "/ui/v2/login/healthy"),
         Probe("OpenID configuration", auth, "/.well-known/openid-configuration"),
     ]
+    if config.observability_enabled(answers):
+        found.append(Probe("Monitoring (Grafana)", config.grafana_host(answers), "/api/health"))
+    return found
 
 
 def wait_healthy(

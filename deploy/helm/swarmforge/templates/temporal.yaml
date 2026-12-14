@@ -10,6 +10,34 @@ spec:
   ports:
     - name: grpc
       port: 7233
+{{- if .Values.observability.enabled }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: temporal-metrics
+  labels:
+    {{- include "swarmforge.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  selector:
+    {{- include "swarmforge.selector" "temporal" | nindent 4 }}
+  ports:
+    - name: metrics
+      port: 9464
+{{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: swarmforge-temporal-setup
+  labels:
+    {{- include "swarmforge.labels" . | nindent 4 }}
+data:
+  temporal-schema.sh: |
+{{ .Files.Get "files/temporal-schema.sh" | indent 4 }}
+  temporal-namespace.sh: |
+{{ .Files.Get "files/temporal-namespace.sh" | indent 4 }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -26,46 +54,60 @@ spec:
     metadata:
       labels:
         {{- include "swarmforge.selector" "temporal" | nindent 8 }}
+      annotations:
+        checksum/setup: {{ printf "%s%s" (.Files.Get "files/temporal-schema.sh") (.Files.Get "files/temporal-namespace.sh") | sha256sum }}
     spec:
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets: {{- toYaml . | nindent 8 }}
       {{- end }}
       enableServiceLinks: false
+      # The Temporal images run as their "temporal" user (1000).
+      securityContext:
+        {{- include "swarmforge.podSecurityAs" (dict "uid" 1000 "gid" 1000) | nindent 8 }}
       initContainers:
         {{- include "swarmforge.dbInit" (dict "root" . "databases" "") | nindent 8 }}
+        # Creates or upgrades Temporal's two databases before the server
+        # starts (what the deprecated auto-setup image used to do).
+        - name: temporal-schema
+          image: {{ .Values.images.temporalAdmin }}
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "/setup/temporal-schema.sh"]
+          env:
+            {{- include "swarmforge.temporalDbEnv" . | nindent 12 }}
+          resources:
+            requests: {cpu: 10m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          securityContext:
+            {{- include "swarmforge.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - name: setup
+              mountPath: /setup
+            - name: tmp
+              mountPath: /tmp
       containers:
         - name: temporal
           image: {{ .Values.images.temporal }}
           imagePullPolicy: IfNotPresent
           env:
-            - name: DB
-              value: postgres12
-            - name: DB_PORT
-              value: {{ .Values.database.port | quote }}
-            - name: POSTGRES_SEEDS
-              value: {{ include "swarmforge.dbHost" . | quote }}
-            - name: POSTGRES_USER
-              value: {{ .Values.database.user | quote }}
-            - name: POSTGRES_PWD
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.secrets.existingSecret }}
-                  key: db-password
-            - name: POSTGRES_TLS_ENABLED
-              value: {{ ne .Values.database.sslmode "disable" | quote }}
-            - name: DBNAME
-              value: temporal
-            - name: VISIBILITY_DBNAME
-              value: temporal_visibility
-            # auto-setup listens on the pod IP.
+            {{- include "swarmforge.temporalDbEnv" . | nindent 12 }}
+            # Listen on every address; tell the cluster the pod's own.
             - name: BIND_ON_IP
               value: 0.0.0.0
             - name: TEMPORAL_BROADCAST_ADDRESS
               valueFrom:
                 fieldRef:
                   fieldPath: status.podIP
+            {{- if .Values.observability.enabled }}
+            - name: PROMETHEUS_ENDPOINT
+              value: 0.0.0.0:9464
+            {{- end }}
           ports:
-            - containerPort: 7233
+            - name: grpc
+              containerPort: 7233
+            {{- if .Values.observability.enabled }}
+            - name: metrics
+              containerPort: 9464
+            {{- end }}
           readinessProbe:
             tcpSocket:
               port: 7233
@@ -75,5 +117,32 @@ spec:
             allowPrivilegeEscalation: false
             capabilities:
               drop: ["ALL"]
+        # Registers the "default" namespace SwarmForge's workflows run in
+        # once the server answers (an existing one is left alone), then
+        # stays idle so the pod keeps running.
+        - name: namespace
+          image: {{ .Values.images.temporalAdmin }}
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "-c", "/bin/sh /setup/temporal-namespace.sh && exec sleep 2147483647"]
+          env:
+            - name: TEMPORAL_ADDRESS
+              value: 127.0.0.1:7233
+          resources:
+            requests: {cpu: 5m, memory: 16Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: setup
+              mountPath: /setup
+            - name: tmp
+              mountPath: /tmp
       volumes:
         {{- include "swarmforge.dbInitVolume" . | nindent 8 }}
+        - name: setup
+          configMap:
+            name: swarmforge-temporal-setup
+        - name: tmp
+          emptyDir: {}

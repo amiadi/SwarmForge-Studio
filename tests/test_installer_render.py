@@ -51,6 +51,7 @@ SECRETS = {
     "zitadel_admin_password": "Admin-pass-1!aA",
     "login_cookie_secret": "c" * 48,
     "swarmforge_secrets_keys": "a2V5" * 11,
+    "grafana_admin_password": "grafana-pass-1",
 }
 STATE = {"seed_pat_expires": "2030-01-01T00:00:00Z", "seed": {"org_id": "123"}}
 IMAGES = {"api": "swarmforge/api:abc", "worker": "swarmforge/worker:abc"}
@@ -113,7 +114,8 @@ def referenced_variables() -> set[str]:
         for match in re.finditer(r"\$\{([A-Z0-9_]+)([^}]*)\}", path.read_text()):
             if not match.group(2).startswith(":-"):
                 names.add(match.group(1))
-    names |= set(re.findall(r"\{\$([A-Z0-9_]+)\}", (COMPOSE / "Caddyfile").read_text()))
+    for caddyfile in ("Caddyfile", "Caddyfile.grafana"):
+        names |= set(re.findall(r"\{\$([A-Z0-9_]+)\}", (COMPOSE / caddyfile).read_text()))
     return names
 
 
@@ -156,9 +158,15 @@ def test_compose_files_follow_the_answers():
     assert names == [
         "docker-compose.prod.yml",
         "docker-compose.postgres.yml",
+        "docker-compose.observability.yml",
         "docker-compose.dns.yml",
     ]
-    swarm = answers(target="swarm", postgres={"mode": "external"}, dns={"mode": "existing"})
+    swarm = answers(
+        target="swarm",
+        postgres={"mode": "external"},
+        dns={"mode": "existing"},
+        observability={"enabled": False},
+    )
     assert [p.name for p in render.compose_files(swarm, REPO)] == ["docker-compose.prod.yml"]
     for path in render.compose_files(answers(), REPO):
         assert path.exists()
@@ -310,3 +318,134 @@ def test_failing_containers_picks_the_ones_to_read_logs_from():
     ]
     assert failing_containers("") == []
     assert failing_containers("not json") == []
+
+
+# -- observability -------------------------------------------------------------
+OBS = CHART / "files" / "observability"
+
+
+def test_grafana_host_defaults_to_the_domain():
+    assert config.grafana_host(answers()) == "grafana.swarmforge.internal"
+    existing = answers(dns={"mode": "existing", "domain": None, "api_host": "api.corp.example.com"})
+    assert config.grafana_host(existing) == "grafana.corp.example.com"
+    named = answers(observability={"grafana_host": "Metrics.Example.com."})
+    assert config.grafana_host(named) == "metrics.example.com"
+    assert config.grafana_url(answers(ports={"https": 8443})).endswith(":8443")
+
+
+def test_observability_answers_are_checked():
+    assert config.validate(answers()) == []
+    clash = answers(observability={"grafana_host": "api.swarmforge.internal"})
+    assert any("grafana_host must differ" in e for e in config.validate(clash))
+    bad_days = answers(observability={"retention_days": 0})
+    assert any("retention_days" in e for e in config.validate(bad_days))
+    off = answers(observability={"enabled": False, "grafana_host": "not a host"})
+    assert config.validate(off) == []
+
+
+def test_grafana_gets_a_name_a_certificate_and_a_record():
+    a = answers()
+    assert config.public_hosts(a)[-1] == "grafana.swarmforge.internal"
+    assert "grafana IN A 192.168.50.10" in render.zone_file(a, serial=1)
+    off = answers(observability={"enabled": False})
+    assert config.public_hosts(off) == ["api.swarmforge.internal", "auth.swarmforge.internal"]
+    assert "grafana" not in render.zone_file(off, serial=1)
+
+
+def test_compose_env_for_observability(tmp_path):
+    env = render.compose_env(
+        answers(observability={"retention_days": 30}), SECRETS, STATE, tmp_path, IMAGES
+    )
+    assert env["SWARMFORGE_GRAFANA_HOST"] == "grafana.swarmforge.internal"
+    assert env["SWARMFORGE_GRAFANA_URL"] == "https://grafana.swarmforge.internal"
+    assert env["SWARMFORGE_OBS_RETENTION"] == "720h"
+    off = render.compose_env(
+        answers(observability={"enabled": False}), SECRETS, STATE, tmp_path, IMAGES
+    )
+    assert not any(k.startswith(("SWARMFORGE_GRAFANA", "SWARMFORGE_OBS")) for k in off)
+
+
+def test_prometheus_finds_the_worker_on_each_target():
+    template = (OBS / "prometheus.yml").read_text()
+    compose = render.prometheus_config(template, "compose")
+    swarm = render.prometheus_config(template, "swarm")
+    assert '"worker"' in compose and '"temporal"' in compose
+    assert '"tasks.worker"' in swarm and '"tasks.temporal"' in swarm
+    assert "_DNS__\"" not in compose and "_DNS__\"" not in swarm
+
+
+def test_helm_values_for_observability():
+    values = render.helm_values(answers(target="k3s"), STATE, IMAGES)
+    assert values["observability"] == {"enabled": True, "retention": "336h"}
+    assert values["hosts"]["grafana"] == "grafana.swarmforge.internal"
+    off = render.helm_values(answers(target="k3s", observability={"enabled": False}), STATE, IMAGES)
+    assert off["observability"] == {"enabled": False}
+    assert "grafana" not in off["hosts"]
+
+
+def test_health_check_includes_grafana():
+    from installer import health
+
+    hosts = {p.host for p in health.probes(answers())}
+    assert "grafana.swarmforge.internal" in hosts
+    off = {p.host for p in health.probes(answers(observability={"enabled": False}))}
+    assert "grafana.swarmforge.internal" not in off
+
+
+def test_dashboards_are_up_to_date():
+    import subprocess
+    import sys
+
+    result = subprocess.run(
+        [sys.executable, str(REPO / "scripts" / "grafana_dashboards.py"), "--check"],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_dashboards_and_alerts_use_the_provisioned_data_sources():
+    yaml = pytest.importorskip("yaml")
+    known = {"prometheus", "loki", "tempo", "__expr__"}
+    for path in (OBS / "dashboards").glob("*.json"):
+        board = json.loads(path.read_text())
+        for panel in board["panels"]:
+            for target in panel.get("targets", []):
+                assert target["datasource"]["uid"] in known, (path.name, panel["title"])
+    rules = yaml.safe_load((OBS / "grafana-alerts.yml").read_text())["groups"][0]["rules"]
+    uids = [rule["uid"] for rule in rules]
+    assert len(uids) == len(set(uids))
+    for rule in rules:
+        assert {d["datasourceUid"] for d in rule["data"]} <= known
+    datasources = yaml.safe_load((OBS / "grafana-datasources.yml").read_text())["datasources"]
+    assert {d["uid"] for d in datasources} == {"prometheus", "loki", "tempo"}
+
+
+def test_compose_target_writes_the_observability_files(tmp_path):
+    from installer.targets.base import Context
+    from installer.targets.docker import ComposeTarget
+
+    secrets = dict(SECRETS)
+    ctx = Context(
+        ui=None,
+        runner=None,
+        workdir=Workdir(tmp_path),
+        answers=answers(),
+        secrets=secrets,
+        state=STATE,
+        host=None,
+        repo=REPO,
+        images=IMAGES,
+    )
+    ComposeTarget(ctx).write_files()
+    out = tmp_path / "observability"
+    assert '"worker"' in (out / "prometheus.yml").read_text()
+    assert (out / "grafana" / "provisioning" / "alerting" / "swarmforge.yml").exists()
+    assert len(list((out / "grafana" / "dashboards").glob("*.json"))) == 3
+    caddy = (tmp_path / "compose" / "Caddyfile").read_text()
+    assert "{$SWARMFORGE_GRAFANA_HOST}" in caddy
+    for name in ("temporal-schema.sh", "temporal-namespace.sh", "db-init.sh"):
+        assert (tmp_path / "compose" / name).exists()
+    env = (tmp_path / "swarmforge.env").read_text()
+    assert "grafana-pass-1" in env
+    assert stat.S_IMODE((tmp_path / "swarmforge.env").stat().st_mode) == 0o600

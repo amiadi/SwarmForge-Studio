@@ -77,6 +77,7 @@ spec:
               value: {{ .Values.api.hstsMaxAgeSeconds | int64 | quote }}
             - name: SWARMFORGE_UNLIMITED_ORG_ID
               value: {{ .Values.api.unlimitedOrgId | quote }}
+            {{- include "swarmforge.telemetryEnv" . | nindent 12 }}
           ports:
             - containerPort: 8000
           # Importing the app can be slow on a busy node; the liveness
@@ -157,6 +158,15 @@ spec:
               value: {{ .Values.worker.toolSandbox | default "strict" | quote }}
             - name: SWARMFORGE_TOOL_EGRESS_ALLOWED_HOSTS
               value: {{ .Values.worker.toolEgressAllowedHosts | default "*" | quote }}
+            {{- include "swarmforge.telemetryEnv" . | nindent 12 }}
+            {{- if .Values.observability.enabled }}
+            # The Temporal SDK's own metrics, scraped by Prometheus.
+            - name: SWARMFORGE_TEMPORAL_METRICS_BIND
+              value: 0.0.0.0:9464
+          ports:
+            - name: metrics
+              containerPort: 9464
+            {{- end }}
           {{- with .Values.worker.resources }}
           resources: {{- toYaml . | nindent 12 }}
           {{- end }}
@@ -169,3 +179,20 @@ spec:
         - name: tmp
           emptyDir:
             medium: Memory
+{{- if .Values.observability.enabled }}
+---
+# One address per worker pod, so Prometheus scrapes every replica.
+apiVersion: v1
+kind: Service
+metadata:
+  name: worker-metrics
+  labels:
+    {{- include "swarmforge.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  selector:
+    {{- include "swarmforge.selector" "worker" | nindent 4 }}
+  ports:
+    - name: metrics
+      port: 9464
+{{- end }}

@@ -15,6 +15,7 @@ from temporalio.client import Client
 
 from app.durable.worker import TASK_QUEUE
 from app.durable.workflows import SwarmWorkflow, SwarmWorkflowInput, SwarmWorkflowResult
+from app.observability import temporal_interceptors
 
 
 async def submit_swarm_run(
@@ -29,7 +30,10 @@ async def submit_swarm_run(
     defaults to a fresh UUID-suffixed id; pass a stable one if the caller
     wants to dedupe or look the run up later via the Temporal UI/CLI.
     """
-    client = await Client.connect(address or os.environ.get("TEMPORAL_ADDRESS", "localhost:7233"))
+    client = await Client.connect(
+        address or os.environ.get("TEMPORAL_ADDRESS", "localhost:7233"),
+        interceptors=temporal_interceptors(),
+    )
     handle = await client.start_workflow(
         SwarmWorkflow.run,
         workflow_input,

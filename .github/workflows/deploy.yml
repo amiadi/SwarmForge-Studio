@@ -4,7 +4,9 @@ name: Deploy
 # (deploy/compose, deploy/helm) for real: a full install on Docker
 # (compose), Docker Swarm and Kubernetes (k3d, i.e. k3s in Docker), each
 # with the system's own DNS and CA, a health check over HTTPS, the
-# Zitadel seed, and a second run to show re-runs change nothing.
+# Zitadel seed, the monitoring stack (Grafana with Prometheus, Loki and
+# Tempo, checked for real metrics, logs and traces), and a second run to
+# show re-runs change nothing.
 
 on:
   push:
@@ -18,6 +20,8 @@ on:
       - pyproject.toml
       - app/**
       - migrations/**
+      - scripts/check_observability.sh
+      - scripts/grafana_dashboards.py
       - .github/workflows/deploy.yml
   pull_request:
     paths:
@@ -29,6 +33,8 @@ on:
       - pyproject.toml
       - app/**
       - migrations/**
+      - scripts/check_observability.sh
+      - scripts/grafana_dashboards.py
       - .github/workflows/deploy.yml
   workflow_dispatch:
 
@@ -45,7 +51,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: shellcheck
-        run: shellcheck install.sh deploy/compose/db-init.sh deploy/helm/swarmforge/files/db-init.sh
+        run: |
+          shellcheck install.sh deploy/compose/db-init.sh scripts/check_observability.sh \
+            deploy/helm/swarmforge/files/db-init.sh \
+            deploy/helm/swarmforge/files/temporal-schema.sh \
+            deploy/helm/swarmforge/files/temporal-namespace.sh
       - uses: azure/setup-helm@v4
         with:
           version: v3.19.0
@@ -58,11 +68,17 @@ jobs:
           helm template t "$chart" > /tmp/default.yaml
           # Helm turns big numbers into floats (15552000 -> 1.5552e+07),
           # which the apps can't parse; no rendered value may look like that.
-          ! grep -nE '[0-9]e[+-][0-9]' /tmp/default.yaml
+          # (`! grep` would not stop the step: set -e ignores negated commands.)
+          if grep -nE '[0-9]e[+-][0-9]' /tmp/default.yaml; then exit 1; fi
           helm template t "$chart" --set dns.enabled=true --set dns.targetIP=10.0.0.5 \
             --set ingress.tls.mode=letsencrypt --set ingress.tls.letsencrypt.email=ops@example.com > /dev/null
           helm template t "$chart" --set database.bundled=false --set database.host=db.example.com \
             --set database.sslmode=require --set ingress.tls.mode=none > /dev/null
+          helm template t "$chart" --set observability.enabled=false > /tmp/noobs.yaml
+          if grep -nE 'grafana|prometheus|loki|tempo:4318' /tmp/noobs.yaml; then exit 1; fi
+          grep -q 'name: grafana' /tmp/default.yaml
+      - name: Grafana dashboards match their generator
+        run: python3 scripts/grafana_dashboards.py --check
       - name: installer runs on Python 3.8
         run: |
           docker run --rm -v "$PWD:/w" -w /w python:3.8-slim \
@@ -95,9 +111,22 @@ jobs:
           curl -fsS --cacert $ca --resolve auth.swarmforge.internal:443:$HOST_IP \
             https://auth.swarmforge.internal/.well-known/openid-configuration | jq -e .issuer
           jq -e '.seed.org_id' ~/.swarmforge/state.json
-          if grep -qF "$(jq -r .db_password ~/.swarmforge/secrets.json)" ~/.swarmforge/install.log; then
-            echo "a secret reached install.log"; exit 1
-          fi
+          for secret in db_password grafana_admin_password; do
+            if grep -qF "$(jq -r .$secret ~/.swarmforge/secrets.json)" ~/.swarmforge/install.log; then
+              echo "a secret reached install.log"; exit 1
+            fi
+          done
+      - name: monitoring works
+        run: |
+          # Health probes aren't recorded, so send a few real (unauthenticated,
+          # so 401) API requests for metrics, logs and traces to show up.
+          for i in 1 2 3 4 5; do
+            curl -sS -o /dev/null --cacert ~/.swarmforge/certs/ca.crt \
+              --resolve api.swarmforge.internal:443:$HOST_IP https://api.swarmforge.internal/v1/me
+          done
+          GRAFANA_PASSWORD=$(jq -r .grafana_admin_password ~/.swarmforge/secrets.json) \
+            scripts/check_observability.sh https://grafana.swarmforge.internal \
+            --cacert ~/.swarmforge/certs/ca.crt --resolve grafana.swarmforge.internal:443:$HOST_IP
       - name: second run changes nothing
         run: |
           ./install.sh --non-interactive --health-timeout 600
@@ -134,6 +163,17 @@ jobs:
           curl -fsS --cacert ~/.swarmforge/certs/ca.crt --resolve api.swarmforge.internal:443:$HOST_IP \
             https://api.swarmforge.internal/readyz
           jq -e '.seed.org_id' ~/.swarmforge/state.json
+      - name: monitoring works
+        run: |
+          # Health probes aren't recorded, so send a few real (unauthenticated,
+          # so 401) API requests for metrics, logs and traces to show up.
+          for i in 1 2 3 4 5; do
+            curl -sS -o /dev/null --cacert ~/.swarmforge/certs/ca.crt \
+              --resolve api.swarmforge.internal:443:$HOST_IP https://api.swarmforge.internal/v1/me
+          done
+          GRAFANA_PASSWORD=$(jq -r .grafana_admin_password ~/.swarmforge/secrets.json) \
+            scripts/check_observability.sh https://grafana.swarmforge.internal \
+            --cacert ~/.swarmforge/certs/ca.crt --resolve grafana.swarmforge.internal:443:$HOST_IP
       - name: second run changes nothing
         run: ./install.sh --non-interactive --health-timeout 900
       - name: diagnostics
@@ -179,6 +219,15 @@ jobs:
           org=$(jq -r .seed.org_id ~/.swarmforge/state.json)
           kubectl -n swarmforge get deploy api -o json | jq -e --arg org "$org" \
             '.spec.template.spec.containers[0].env[] | select(.name == "SWARMFORGE_UNLIMITED_ORG_ID") | .value == $org'
+      - name: monitoring works
+        run: |
+          for i in 1 2 3 4 5; do
+            curl -sS -o /dev/null --cacert ~/.swarmforge/certs/ca.crt \
+              --resolve api.swarmforge.internal:8443:$HOST_IP https://api.swarmforge.internal:8443/v1/me
+          done
+          GRAFANA_PASSWORD=$(jq -r .grafana_admin_password ~/.swarmforge/secrets.json) \
+            scripts/check_observability.sh https://grafana.swarmforge.internal:8443 \
+            --cacert ~/.swarmforge/certs/ca.crt --resolve grafana.swarmforge.internal:8443:$HOST_IP
       - name: second run changes nothing
         run: ./install.sh --non-interactive --health-timeout 900
       - name: diagnostics
@@ -186,5 +235,7 @@ jobs:
         run: |
           kubectl -n swarmforge get all,ingress,pvc || true
           kubectl -n swarmforge describe pods | tail -n 150 || true
-          for d in api worker zitadel temporal; do kubectl -n swarmforge logs deploy/$d --all-containers --tail 80 || true; done
+          for d in deploy/api deploy/worker deploy/zitadel deploy/temporal sts/prometheus sts/loki sts/tempo sts/grafana; do
+            kubectl -n swarmforge logs "$d" --all-containers --tail 80 || true
+          done
           tail -n 200 ~/.swarmforge/install.log || true

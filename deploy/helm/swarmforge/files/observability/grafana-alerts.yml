@@ -1,0 +1,302 @@
+# Grafana alert rules for SwarmForge, set up on every start (they show
+# under Alerting > Alert rules, in the "SwarmForge" folder). Grafana sends
+# them to its default contact point, which has no address until you set
+# one: add your email, Slack or webhook under Alerting > Contact points.
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: swarmforge
+    folder: SwarmForge
+    interval: 1m
+    rules:
+      - uid: swarmforge-api-errors
+        title: "API: more than 5% of requests fail"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 900, to: 0}
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: '(sum(rate(http_server_request_duration_seconds_count{service_name="swarmforge-api",http_response_status_code=~"5.."}[5m])) or vector(0)) / (sum(rate(http_server_request_duration_seconds_count{service_name="swarmforge-api"}[5m])) > 0)'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [0.05]}
+        noDataState: OK
+        execErrState: Error
+        for: 5m
+        labels:
+          severity: critical
+          service: swarmforge
+        annotations:
+          summary: "API: more than 5% of requests fail"
+          description: "More than 5% of API requests answered with a server error (5xx) over the last 5 minutes."
+        isPaused: false
+      - uid: swarmforge-api-slow
+        title: "API: responses are slow"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 900, to: 0}
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 'histogram_quantile(0.95, sum by (le) (rate(http_server_request_duration_seconds_bucket{service_name="swarmforge-api"}[5m])))'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [2]}
+        noDataState: OK
+        execErrState: Error
+        for: 10m
+        labels:
+          severity: warning
+          service: swarmforge
+        annotations:
+          summary: "API: responses are slow"
+          description: "The slowest 5% of API requests took more than 2 seconds for 10 minutes."
+        isPaused: false
+      - uid: swarmforge-api-silent
+        title: "API: no metrics arriving"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 900, to: 0}
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 'count(count by (instance) (target_info{service_name="swarmforge-api"})) or vector(0)'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: lt, params: [1]}
+        noDataState: Alerting
+        execErrState: Error
+        for: 5m
+        labels:
+          severity: critical
+          service: swarmforge
+        annotations:
+          summary: "API: no metrics arriving"
+          description: "No API instance has sent metrics for 5 minutes. The API may be down, or it can't reach Prometheus."
+        isPaused: false
+      - uid: swarmforge-worker-silent
+        title: "Worker: no metrics arriving"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 900, to: 0}
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 'count(up{job="temporal-worker"} == 1) or vector(0)'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: lt, params: [1]}
+        noDataState: Alerting
+        execErrState: Error
+        for: 5m
+        labels:
+          severity: critical
+          service: swarmforge
+        annotations:
+          summary: "Worker: no metrics arriving"
+          description: "Prometheus can't reach any worker replica. Runs won't make progress."
+        isPaused: false
+      - uid: swarmforge-temporal-down
+        title: "Temporal server is down"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 900, to: 0}
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 'max(up{job="temporal-server"}) or vector(0)'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: lt, params: [1]}
+        noDataState: Alerting
+        execErrState: Error
+        for: 5m
+        labels:
+          severity: critical
+          service: swarmforge
+        annotations:
+          summary: "Temporal server is down"
+          description: "Prometheus can't reach the Temporal server. Runs can't start or continue."
+        isPaused: false
+      - uid: swarmforge-runs-failing
+        title: "Runs: more than 25% fail"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 900, to: 0}
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: '(sum(increase(swarmforge_runs_finished_total{status="failed"}[30m])) or vector(0)) / (sum(increase(swarmforge_runs_finished_total[30m])) > 0)'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [0.25]}
+        noDataState: OK
+        execErrState: Error
+        for: 15m
+        labels:
+          severity: warning
+          service: swarmforge
+        annotations:
+          summary: "Runs: more than 25% fail"
+          description: "More than a quarter of the runs that finished in the last 30 minutes failed."
+        isPaused: false
+      - uid: swarmforge-llm-errors
+        title: "Models: calls are failing"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 900, to: 0}
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: '(sum(rate(gen_ai_client_operation_duration_seconds_count{error_type!=""}[10m])) or vector(0)) / (sum(rate(gen_ai_client_operation_duration_seconds_count[10m])) > 0)'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [0.2]}
+        noDataState: OK
+        execErrState: Error
+        for: 10m
+        labels:
+          severity: warning
+          service: swarmforge
+        annotations:
+          summary: "Models: calls are failing"
+          description: "More than 20% of model calls failed over 10 minutes (provider outage, a wrong or expired key, or rate limits)."
+        isPaused: false
+      - uid: swarmforge-tool-timeouts
+        title: "Tools: calls are timing out"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 900, to: 0}
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 'sum(increase(swarmforge_tool_call_duration_seconds_count{outcome="timeout"}[15m]))'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [5]}
+        noDataState: OK
+        execErrState: Error
+        for: 10m
+        labels:
+          severity: warning
+          service: swarmforge
+        annotations:
+          summary: "Tools: calls are timing out"
+          description: "More than 5 tool calls timed out in 15 minutes."
+        isPaused: false
+      - uid: swarmforge-audit-failures
+        title: "Audit log: writes are failing"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 900, to: 0}
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 'sum(increase(swarmforge_audit_write_failures_total[10m]))'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [0]}
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        labels:
+          severity: critical
+          service: swarmforge
+        annotations:
+          summary: "Audit log: writes are failing"
+          description: "Actions happened without their audit record in the last 10 minutes. Check the database."
+        isPaused: false
+      - uid: swarmforge-task-backlog
+        title: "Worker: tasks are waiting too long"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 900, to: 0}
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 'histogram_quantile(0.95, sum by (le) (rate(temporal_workflow_task_schedule_to_start_latency_bucket{job="temporal-worker"}[5m])))'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [5]}
+        noDataState: OK
+        execErrState: Error
+        for: 10m
+        labels:
+          severity: warning
+          service: swarmforge
+        annotations:
+          summary: "Worker: tasks are waiting too long"
+          description: "Workflow tasks waited more than 5 seconds before a worker picked them up. Add worker replicas."
+        isPaused: false
