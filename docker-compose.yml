@@ -2,19 +2,15 @@
 # microservices — `docker compose up -d` is the entire deploy. LOCAL
 # DEVELOPMENT ONLY: plaintext credentials, no TLS.
 #
-# Zitadel's current login UI (Login v2) runs as its own service
+# Zitadel's newer login UI (Login v2) runs as its own service
 # (`zitadel-login`), separate from the main `zitadel` API/console
 # service — that's Zitadel's own architecture, not a choice made here.
-# Zitadel's official quickstart puts a Traefik reverse proxy in front of
-# both so they share one origin; this skips Traefik (one less moving
-# part to deploy/maintain) by pointing `zitadel`'s login-redirect env
-# vars straight at `zitadel-login`'s own directly-published port instead
-# — simpler, at the cost of the two running on different ports instead
-# of one shared domain. Fine for local dev and small deployments; a
-# production rollout behind one public domain would still want a real
-# reverse proxy (Traefik, nginx, or whatever's already in front of the
-# rest of this stack) unifying them — see
-# https://zitadel.com/docs/self-hosting/manage/reverseproxy/nginx.
+# This stack does NOT force every login through it (see the
+# ZITADEL_EXTERNALDOMAIN/login-redirect comments below for why); by
+# default, logins go through Zitadel's own built-in login UI (Login
+# v1), served directly by `zitadel` at /ui/login with relative,
+# host-agnostic redirects. `zitadel-login` still runs and is reachable
+# directly at its own port for anyone who wants Login v2 specifically.
 #
 # Usage:
 #   docker compose up -d --build
@@ -24,11 +20,31 @@
 #   Temporal UI:      http://localhost:8080
 #   Zitadel console:  http://localhost:8081 (default login:
 #                     zitadel-admin@zitadel.localhost / Password1!)
-#   Zitadel login UI: http://localhost:3001 (what end users actually see)
 #
 # The two existing split-out compose files (docker-compose.api.yml,
 # docker-compose.temporal.yml) remain for running just one piece during
 # development; this file is for running the whole system at once.
+#
+# Reaching this from another machine on the network (no real domain
+# configured): Zitadel resolves itself by the exact host the browser
+# used, so "localhost" only ever works from the Docker host itself. Set
+# SWARMFORGE_EXTERNAL_HOST to this host's LAN IP before starting the
+# stack to use it from elsewhere instead — e.g.
+#   SWARMFORGE_EXTERNAL_HOST=192.168.1.159 docker compose up -d
+# then open http://192.168.1.159:8081/ui/console (etc.) from any
+# machine on the network.
+#
+# This only picks ONE value for ZITADEL_EXTERNALDOMAIN, so it's still
+# one deploy = one externally-reachable host for *API token
+# validation* (SWARMFORGE_ZITADEL_ISSUER, below): a token obtained by
+# logging in via one host's address will only be accepted by this API
+# if that same host is the one configured here. The Zitadel
+# console/login UI itself, however, is reachable from both localhost
+# and the LAN IP at the same time (see the Login v1/v2 note above) —
+# it's specifically the API's own issuer check that's still
+# single-host-at-a-time without a real domain or a reverse proxy in
+# front of everything (see the installer's `dns.mode: internal` in
+# docs/deployment/README.md for that).
 
 services:
   postgres:
@@ -85,17 +101,46 @@ services:
         condition: service_healthy
     environment:
       ZITADEL_DATABASE_POSTGRES_DSN: postgresql://postgres:postgres@postgres:5432/zitadel?sslmode=disable
-      ZITADEL_EXTERNALDOMAIN: localhost
+      # Zitadel's ExternalDomain is single-valued: whichever host name
+      # or IP the browser uses to reach it has to match this exactly,
+      # or every request 404s with "Instance not found" (Zitadel
+      # resolves the instance by Host header). There is no real domain
+      # in a local/LAN deploy, so this picks one: "localhost" by
+      # default (same-machine access only), or set SWARMFORGE_EXTERNAL_HOST
+      # to this host's LAN IP (e.g. `SWARMFORGE_EXTERNAL_HOST=192.168.1.159
+      # docker compose up -d`) to reach it from another machine on the
+      # network instead — the two are mutually exclusive without a real
+      # DNS name or a reverse proxy in front of both (see
+      # docs/deployment/README.md's installer, which sets up exactly
+      # that via its `dns.mode: internal`).
+      ZITADEL_EXTERNALDOMAIN: ${SWARMFORGE_EXTERNAL_HOST:-localhost}
       ZITADEL_EXTERNALPORT: 8081
       ZITADEL_EXTERNALSECURE: "false"
       ZITADEL_TLS_ENABLED: "false"
-      # Point the login-redirect URLs zitadel-api hands out at
-      # zitadel-login's own port directly, instead of its own
-      # domain+port (which is what Traefik's path-based routing would
-      # otherwise be needed to split) — see the file header.
-      ZITADEL_DEFAULTINSTANCE_FEATURES_LOGINV2_BASEURI: http://localhost:3001/ui/v2/login/
-      ZITADEL_OIDC_DEFAULTLOGINURLV2: "http://localhost:3001/ui/v2/login/login?authRequest="
-      ZITADEL_OIDC_DEFAULTLOGOUTURLV2: "http://localhost:3001/ui/v2/login/logout?post_logout_redirect="
+      # Deliberately NOT setting ZITADEL_DEFAULTINSTANCE_FEATURES_LOGINV2_BASEURI
+      # / ZITADEL_OIDC_DEFAULTLOGINURLV2 / ZITADEL_OIDC_DEFAULTLOGOUTURLV2
+      # here. Those would force every login redirect to an absolute,
+      # single-host URL (zitadel-login's own port) — and, worse, they
+      # only ever apply on first container init: changing
+      # SWARMFORGE_EXTERNAL_HOST and restarting does NOT update them on
+      # an already-initialized instance, so the browser keeps getting
+      # redirected to whatever host was first used, even from a
+      # different machine. Leaving them unset means Zitadel falls back
+      # to its own built-in login UI (Login V1, served directly by this
+      # service) which redirects with a *relative* path
+      # (`/ui/login/...`) — host-agnostic, so it works from localhost
+      # AND from this host's LAN IP (or any other host that resolves to
+      # this instance) at the same time, with no restart needed per
+      # host. zitadel-login (below) stays available at its own port for
+      # anyone who wants the newer Login V2 UI directly, just not as the
+      # default redirect target.
+      #
+      # If you already ran this stack before this change, your instance
+      # may still have an old absolute Login V2 override baked in from
+      # that first init. Clear it once with (using any instance-admin
+      # token, e.g. a PAT generated from the console as the admin user):
+      #   curl -X DELETE http://<this host>:8081/v2/features/instance \
+      #     -H "Authorization: Bearer <token>"
       # Issues zitadel-login a machine-user access token on first start
       # (ZITADEL_FIRSTINSTANCE_* only ever applies then) so it can call
       # zitadel-api as itself — written to the shared `zitadel-bootstrap`
@@ -151,7 +196,7 @@ services:
       # above) — but fetching its JWKS from inside this container needs
       # the internal docker-network address instead, since "localhost"
       # from inside this container means itself, not the zitadel service.
-      SWARMFORGE_ZITADEL_ISSUER: http://localhost:8081
+      SWARMFORGE_ZITADEL_ISSUER: http://${SWARMFORGE_EXTERNAL_HOST:-localhost}:8081
       SWARMFORGE_ZITADEL_JWKS_URL: http://zitadel:8080/oauth/v2/keys
       # Phase 4, both optional: SWARMFORGE_SECRETS_KEY encrypts
       # connector credentials (GitHub/Slack tokens) at rest — generate
