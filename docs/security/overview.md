@@ -4,14 +4,16 @@
 
 - **Credentials the platform keeps**: org connector secrets (GitHub
   tokens, Slack bot tokens and signing secrets), users' personal
-  Slack/Confluence OAuth tokens, and OAuth results waiting for
-  confirmation. All are encrypted at rest (see
-  [Key management](key-management.md)).
-- **Credentials the platform only passes through**: the LLM key or
-  subscription token supplied with each run. It travels in the Temporal
-  workflow input and is never written to the API database. Anyone who
-  can read Temporal's history can read it, so Temporal must be treated
-  as sensitive infrastructure (see "Known limits" below).
+  Slack/Confluence OAuth tokens, OAuth results waiting for
+  confirmation, and saved model credentials (LLM keys and self-hosted
+  model servers, `model_credentials`). All are encrypted at rest (see
+  [Key management](key-management.md)). A run that uses a saved model
+  credential carries only its id; the worker decrypts the key inside the
+  activity.
+- **Credentials the platform only passes through**: an LLM key or
+  subscription token sent inline with a run. It travels in the Temporal
+  workflow input, encrypted by the payload codec when a key ring is
+  configured, and is never written to the API database.
 - **Org data**: swarm definitions, run inputs and outputs, connection
   configuration, audit events. Every row carries an `org_id` and every
   query filters on the caller's org.
@@ -59,10 +61,13 @@ flowchart LR
 
 ## Known limits
 
-- **Temporal history holds run credentials.** The per-run LLM key is part
-  of the workflow input. Restrict access to Temporal (its UI on port
-  8080 has no login in the development compose file) and consider
-  Temporal's payload codec for encryption. Not done in this phase.
+- **Temporal metadata is not encrypted.** Payloads (inputs, results,
+  errors) are encrypted with the key ring, but workflow ids, activity
+  names, timings and the order of agent steps are visible to anyone
+  with access to Temporal. Restrict access to it (its UI on port 8080
+  has no login in the development compose file). With no key ring
+  configured, payloads are stored in the clear; set
+  `SWARMFORGE_TEMPORAL_PAYLOAD_ENCRYPTION=required` to refuse that.
 - **The tool sandbox is not a virtual machine.** The kernel sandbox
   limits a plugin to its own files and to allowed public hosts, but a
   kernel vulnerability could break out of it, and built-in tools run

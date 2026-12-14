@@ -4,14 +4,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api import service
 from app.api.auth import AuthContext, require_role
 from app.api.db import get_session
+from app.api.model_credentials import ModelCredentialNotFoundError, NoDefaultCredentialError
 from app.api.ratelimit import limit_api_requests
 from app.api.schemas import RunCreate, RunRead, SwarmDefinitionCreate, SwarmDefinitionRead
 from app.api.service import NotEntitledError, NotFoundError, ToolPolicyRefused
 from app.security.audit import OUTCOME_DENIED, audit_user_action
 
-router = APIRouter(
-    prefix="/v1/swarms", tags=["swarms"], dependencies=[Depends(limit_api_requests)]
-)
+router = APIRouter(prefix="/v1/swarms", tags=["swarms"], dependencies=[Depends(limit_api_requests)])
 
 # List endpoints page with `limit`/`offset` query parameters and report
 # the total number of matching rows in this header, so the response body
@@ -90,6 +89,7 @@ async def start_run(
         swarm = await service.get_swarm(session, user.org_id, swarm_id)
     except NotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    credential_kind = data.credential.kind if data.credential else "default"
     try:
         run = await service.start_run(
             session, swarm, data.task, data.credential, owner_user_id=user.user_id
@@ -102,17 +102,26 @@ async def start_run(
             outcome=OUTCOME_DENIED,
             resource_type="swarm",
             resource_id=swarm_id,
-            details={"credential_kind": data.credential.kind, "reason": str(exc)},
+            details={"credential_kind": credential_kind, "reason": str(exc)},
         )
         raise HTTPException(status_code=403, detail=str(exc)) from exc
-    # Never the credential itself — only which kind was used.
+    except ModelCredentialNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except NoDefaultCredentialError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    # Never the credential itself — only which kind (and, for a saved
+    # one, which id) was used.
     await audit_user_action(
         request,
         user,
         "run.start",
         resource_type="run",
         resource_id=run.id,
-        details={"swarm_id": swarm_id, "credential_kind": data.credential.kind},
+        details={
+            "swarm_id": swarm_id,
+            "credential_kind": "stored" if run.credential_id else credential_kind,
+            "credential_id": run.credential_id,
+        },
     )
     return RunRead.model_validate(run)
 

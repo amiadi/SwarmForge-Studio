@@ -53,3 +53,6 @@ venv.bak/
 # IDEs
 .vscode/
 .idea/
+
+# scripts/dev_stack_up.sh's generated dev secrets key
+.swarmforge-dev/

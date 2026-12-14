@@ -13,6 +13,7 @@ import uuid
 
 from temporalio.client import Client
 
+from app.durable.codec import data_converter
 from app.durable.worker import TASK_QUEUE
 from app.durable.workflows import SwarmWorkflow, SwarmWorkflowInput, SwarmWorkflowResult
 from app.observability import temporal_interceptors
@@ -33,6 +34,7 @@ async def submit_swarm_run(
     client = await Client.connect(
         address or os.environ.get("TEMPORAL_ADDRESS", "localhost:7233"),
         interceptors=temporal_interceptors(),
+        data_converter=data_converter(),
     )
     handle = await client.start_workflow(
         SwarmWorkflow.run,

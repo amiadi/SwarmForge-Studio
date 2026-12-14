@@ -101,6 +101,12 @@ def set_key_provider(provider: KeyProvider | None) -> None:
     _fernet.cache_clear()
 
 
+def configured_keys() -> list[str]:
+    """The key ring as configured, primary first; empty when none is.
+    For other encryption that shares these keys (app/durable/codec.py)."""
+    return _key_provider()
+
+
 def _load_keys() -> list[str]:
     keys = _key_provider()
     if not keys:

@@ -124,18 +124,24 @@ job queue here — `POST /v1/swarms/{id}/runs` starts a `SwarmWorkflow` run
 and returns immediately with the Temporal workflow id, instead of
 standing up a second queue (Redis/Celery) for the same job. A swarm
 definition and its runs are persisted in Postgres (`app/api/models.py`);
-a run's credential (`api_key`/`api_base`/etc.) is accepted on the request
-that starts it and handed straight to `SwarmWorkflowInput` — never
-written to the database, matching the no-stored-credentials rule the
-provider layer already follows.
+a run's credential is either a saved model credential (see "Saved model
+credentials" below — only its id reaches the workflow) or one sent inline
+with the request that starts it (`api_key`/`api_base`/etc.), which is
+handed straight to `SwarmWorkflowInput` and never written to the
+database. Everything handed to Temporal is encrypted (see "Temporal
+payload encryption" below).
 
 Endpoints:
 - `POST /v1/swarms` — define a reusable swarm (agents, `max_steps`)
 - `GET /v1/swarms`, `GET /v1/swarms/{id}` — list (paged, see below) /
   fetch a definition
-- `POST /v1/swarms/{id}/runs` — start a run; body is `{"task": "...",
-  "credential": {"kind": "api_key" | "subscription" | "local", ...}}`
-  (same three kinds `RunAgentStepInput.to_credential` understands)
+- `POST /v1/swarms/{id}/runs` — start a run; body is `{"task": "..."}`
+  to use the org's default saved model credential, or `{"task": "...",
+  "credential": {"kind": "stored", "credential_id": "..."}}` for another
+  saved one, or `{"task": "...", "credential": {"kind": "api_key" |
+  "subscription" | "local", ...}}` to send one inline (same three kinds
+  `RunAgentStepInput.to_credential` understands). The run's
+  `credential_id` says which saved credential it used.
 - `GET /v1/swarms/{id}/runs` — list a swarm's runs (paged, see below)
 - `GET /v1/runs/{id}` — fetch one run; if it's still `pending`/`running`,
   this is also what syncs its status/result from Temporal (write-through
@@ -155,6 +161,60 @@ A run's final status is written with a conditional update (only from
 its outbound webhooks fire exactly once. Note that those webhooks still
 fire when a run is first read after it finishes (a `GET`, or an open
 event stream), not on their own.
+
+### Saved model credentials
+
+`/v1/model-credentials` (`app/api/model_credentials.py`, migration 0006)
+keeps an org's model keys so runs don't have to send one each time. A
+user who belongs to no org keeps their own, under their personal scope.
+
+- `POST /v1/model-credentials` — save one (`admin`, or the personal
+  user). `{"name", "kind": "api_key", "provider", "api_key"}` for a
+  vendor key, or `{"name", "kind": "local", "provider": "vllm",
+  "api_base": "http://vllm-host:8010/v1", "api_key"?}` for a self-hosted
+  OpenAI-compatible server (vLLM, Ollama, LM Studio), where the key is
+  optional. `"is_default": true` makes it the one runs use when they name
+  none; the first one saved becomes the default anyway.
+- `GET /v1/model-credentials`, `GET /v1/model-credentials/{id}` — any
+  member. Never return the key: `has_api_key` and `secret_hint` (its
+  last four characters) instead.
+- `PATCH /v1/model-credentials/{id}` — rename, change `api_base`, replace
+  the key (`api_key`), drop it (`clear_api_key`, local only), or make it
+  the default (`admin`).
+- `DELETE /v1/model-credentials/{id}` (`admin`). A run already using it
+  fails at its next agent step with a clear, non-retried error.
+- `POST /v1/model-credentials/{id}/check` (`admin`, local only) — asks
+  the server for `GET {api_base}/models` with the saved key and returns
+  the model ids, to confirm the address and key work.
+
+Agents that use a local server name their model with a litellm prefix
+matching its API, e.g. `openai/<served model name>` for vLLM. In the
+development stack a server on the same machine is reachable as
+`http://host.docker.internal:<port>/v1`.
+
+The key is encrypted with the secrets key ring (Fernet, same as
+connector tokens) and every query filters by the caller's org. A run
+carries only `credential_kind="stored"`, the credential's id and its
+org; the worker reads and decrypts the key inside the activity
+(`app/durable/stored_credentials.py`), checking that the credential
+belongs to the run's org. So the worker needs `SWARMFORGE_DATABASE_URL`
+and the same key ring as the API. Saving, changing and deleting are
+audited (`model_credential.*`), without the key. `python -m
+app.security.secrets_cli rotate` re-encrypts these too.
+
+### Temporal payload encryption
+
+`app/durable/codec.py` is a Temporal payload codec that the API's client
+and the worker both use. Every payload — workflow and activity inputs
+and results, and error messages — is encrypted before it reaches the
+Temporal server, so Temporal's database and UI hold only ciphertext (the
+UI shows `binary/encrypted` payloads). It uses the secrets key ring by
+default, or `SWARMFORGE_TEMPORAL_PAYLOAD_KEYS` if set.
+`SWARMFORGE_TEMPORAL_PAYLOAD_ENCRYPTION` is `auto` (the default: encrypt
+when a key is configured), `required` or `off`. Payloads written before
+it was turned on still read back. The API and worker must be upgraded
+together and share the keys. See docs/security/key-management.md for
+rotation.
 
 Both list endpoints take `limit` (1–500, default 100) and `offset`
 (default 0) query parameters, oldest first, and return the total number of
@@ -430,7 +490,7 @@ their user id travels in the Temporal workflow input
 (`SwarmWorkflowInput.owner_user_id`); the activity reads and, if needed,
 refreshes their tokens from the database itself, so tokens never sit in
 Temporal's history. The worker therefore needs
-`SWARMFORGE_DATABASE_URL` and `SWARMFORGE_SECRETS_KEY` (and the OAuth
+`SWARMFORGE_DATABASE_URL` and the secrets key ring (and the OAuth
 client settings below, to refresh tokens). A run that asks for a service
 its owner hasn't connected, or whose connection has expired, fails at
 once without retrying, with a message saying what to connect. A run

@@ -55,6 +55,21 @@ Secrets Manager or similar; no such adapter ships in this phase.
 `status` exits with code 1 when any value can't be decrypted with the
 configured keys, so it can run as a scheduled check.
 
+## Temporal payloads
+
+The same ring also encrypts every payload handed to Temporal
+(`app/durable/codec.py`), unless `SWARMFORGE_TEMPORAL_PAYLOAD_KEYS` gives
+Temporal keys of its own (same format, primary first). Temporal keeps a
+finished workflow's history for its namespace's retention period, so
+after a rotation keep the old key in the ring until that period has
+passed, or those histories (and the result of any run not yet read back
+by the API) can no longer be decrypted. `secrets_cli rotate` does not
+touch Temporal's history.
+
+`SWARMFORGE_TEMPORAL_PAYLOAD_ENCRYPTION`: `auto` (default) encrypts when
+a key is configured, `required` refuses to start the API's Temporal
+client or the worker without one, `off` never encrypts.
+
 ## Suggested practice
 
 - Rotate at least yearly, and at once if a key may have leaked or a

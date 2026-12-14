@@ -63,7 +63,7 @@ flowchart LR
 
 In plain words: something asks for a run (your code, a pull request, a Slack command). The API checks who is asking and which organisation they belong to, saves the request, and hands the run to Temporal. A worker then runs the agents one after another (or wherever the routing sends them), each calling its own model and tools. If a worker dies, Temporal resumes the run. When it finishes, the result is stored and, if configured, sent back to Slack or to your callback URL.
 
-A run's model credentials are passed with the request and are never stored. Connector credentials (GitHub and Slack tokens, webhook secrets) are stored encrypted, because the platform needs them later to react on its own.
+Model keys can be saved once per organisation (or per user without one), encrypted, including the address of a self-hosted server such as vLLM or Ollama; a run then needs no key at all and uses the saved default, or names a saved key. A run can still pass a key with the request instead, which is never stored. Either way the key never shows in Temporal: a saved key travels only as its id, and everything handed to Temporal is encrypted. Connector credentials (GitHub and Slack tokens, webhook secrets) are stored encrypted too, because the platform needs them later to react on its own.
 
 ## Quick start
 

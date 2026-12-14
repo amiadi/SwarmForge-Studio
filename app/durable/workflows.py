@@ -79,11 +79,14 @@ class StepResult:
 class SwarmWorkflowInput:
     task: str
     agents: list[SwarmAgentConfig]
-    credential_kind: str  # "api_key" | "subscription" | "local"
+    credential_kind: str  # "api_key" | "subscription" | "local" | "stored"
     api_key: str | None = None
     subscription_provider: str | None = None
     access_token: str | None = None
     api_base: str | None = None
+    # credential_kind="stored": a saved model credential's id (never the
+    # key) — see RunAgentStepInput.credential_id.
+    credential_id: str | None = None
     max_steps: int = DEFAULT_MAX_STEPS
     # Phase 8: who started the run (a Zitadel user id, not a secret) —
     # see RunAgentStepInput.owner_user_id.
@@ -162,6 +165,7 @@ class SwarmWorkflow:
                 subscription_provider=input.subscription_provider,
                 access_token=input.access_token,
                 api_base=input.api_base,
+                credential_id=input.credential_id,
                 tool_names=agent.tool_names,
                 max_tool_rounds=agent.max_tool_rounds,
                 owner_user_id=input.owner_user_id,
