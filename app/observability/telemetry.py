@@ -266,8 +266,9 @@ def temporal_runtime() -> Any:
 
         _state["temporal_runtime"] = Runtime(
             telemetry=TelemetryConfig(
-                metrics=PrometheusConfig(bind_address=bind),
-                global_tags={"service_name": _state["service"] or "swarmforge"},
+                # The SDK labels its own metrics service_name="temporal-core-sdk";
+                # Prometheus tells the worker apart by its scrape job.
+                metrics=PrometheusConfig(bind_address=bind, durations_as_seconds=True),
             )
         )
     return _state["temporal_runtime"]

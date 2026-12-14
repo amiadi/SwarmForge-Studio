@@ -8,7 +8,7 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from installer import tls
+from installer import config, tls
 from installer.detect import HostInfo
 from installer.runner import Runner
 from installer.state import Workdir
@@ -129,7 +129,7 @@ class Target:
         mode = self.answers["tls"]["mode"]
         certs = self.ctx.workdir.certs
         certs.mkdir(parents=True, exist_ok=True)
-        hosts = [self.answers["dns"]["api_host"], self.answers["dns"]["auth_host"]]
+        hosts = config.public_hosts(self.answers)
         if mode == "internal":
             if self.run.dry_run:
                 return certs / "ca.crt"

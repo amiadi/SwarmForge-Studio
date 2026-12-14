@@ -1,0 +1,15 @@
+# Loads SwarmForge's dashboards from files into the "SwarmForge" folder.
+apiVersion: 1
+
+providers:
+  - name: swarmforge
+    orgId: 1
+    folder: SwarmForge
+    folderUid: swarmforge
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 60
+    options:
+      path: /etc/grafana/dashboards
+      foldersFromFilesStructure: false

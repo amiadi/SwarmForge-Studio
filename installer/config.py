@@ -74,6 +74,14 @@ DEFAULTS: dict[str, Any] = {
         "email": None,
         "username": None,
     },
+    "observability": {
+        # Prometheus (metrics), Loki (logs), Tempo (traces) and Grafana to
+        # show them, deployed with the stack. Grafana is reached at
+        # grafana_host (default grafana.<domain>) through the same proxy.
+        "enabled": True,
+        "grafana_host": None,
+        "retention_days": 14,
+    },
     "seed": True,  # run the one-time Zitadel seed (org, project, roles, admin)
     # Consent for changes to this host outside the SwarmForge stack itself
     # (installing Docker, k3s or Helm). Interactive runs ask each time.
@@ -219,6 +227,20 @@ def validate(answers: dict) -> list[str]:
             bool(images.get("api")) and bool(images.get("worker")),
             "images.api and images.worker are required when images.source is registry",
         )
+    obs = answers.get("observability") or {}
+    if obs.get("enabled"):
+        host = grafana_host(answers)
+        need(
+            bool(host) and valid_hostname(host) is None,
+            "observability.grafana_host must be a host name",
+        )
+        if host and host in (dns.get("api_host"), dns.get("auth_host")):
+            errors.append("observability.grafana_host must differ from the API and auth names")
+        days = obs.get("retention_days")
+        need(
+            isinstance(days, int) and 1 <= days <= 3650,
+            "observability.retention_days must be a whole number of days (1-3650)",
+        )
     admin_email = answers["admin"].get("email")
     if admin_email:
         need(valid_email(admin_email) is None, "admin.email must be an email address")
@@ -241,6 +263,36 @@ def auth_url(answers: dict) -> str:
 
 def api_url(answers: dict) -> str:
     return f"https://{answers['dns']['api_host']}{https_suffix(answers)}"
+
+
+def observability_enabled(answers: dict) -> bool:
+    return bool((answers.get("observability") or {}).get("enabled"))
+
+
+def grafana_host(answers: dict) -> str | None:
+    """observability.grafana_host, or grafana.<domain>: the internal zone,
+    or else the API name without its first label."""
+    obs = answers.get("observability") or {}
+    if obs.get("grafana_host"):
+        return str(obs["grafana_host"]).lower().rstrip(".")
+    dns = answers.get("dns") or {}
+    domain = dns.get("domain") if dns.get("mode") == "internal" else None
+    if not domain and dns.get("api_host") and "." in dns["api_host"]:
+        domain = dns["api_host"].split(".", 1)[1]
+    return f"grafana.{domain.lower().rstrip('.')}" if domain else None
+
+
+def grafana_url(answers: dict) -> str:
+    return f"https://{grafana_host(answers)}{https_suffix(answers)}"
+
+
+def public_hosts(answers: dict) -> list[str]:
+    """Every name the proxy or ingress answers for (and the certificate
+    must cover)."""
+    hosts = [answers["dns"]["api_host"], answers["dns"]["auth_host"]]
+    if observability_enabled(answers) and grafana_host(answers):
+        hosts.append(grafana_host(answers))
+    return hosts
 
 
 def is_kubernetes(answers: dict) -> bool:

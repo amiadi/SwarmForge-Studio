@@ -88,11 +88,40 @@ def compose_env(
         "SWARMFORGE_UNLIMITED_ORG_ID": (state.get("seed") or {}).get("org_id", ""),
         "SWARMFORGE_NETWORK_DRIVER": "overlay" if answers["target"] == "swarm" else "bridge",
     }
+    if config.observability_enabled(answers):
+        env.update(
+            {
+                "SWARMFORGE_GRAFANA_HOST": config.grafana_host(answers) or "",
+                "SWARMFORGE_GRAFANA_URL": config.grafana_url(answers),
+                "SWARMFORGE_GRAFANA_ADMIN_PASSWORD": secrets["grafana_admin_password"],
+                "SWARMFORGE_OBS_RETENTION": retention(answers),
+            }
+        )
     if answers["dns"]["mode"] == "internal":
         env["SWARMFORGE_DNS_PORT"] = str(answers["dns"]["port"])
         if answers["dns"].get("bind_ip"):
             env["SWARMFORGE_DNS_BIND_IP"] = answers["dns"]["bind_ip"]
     return env
+
+
+def retention(answers: dict) -> str:
+    """How long Prometheus, Loki and Tempo keep data, in hours ("336h")."""
+    days = int((answers.get("observability") or {}).get("retention_days") or 14)
+    return f"{days * 24}h"
+
+
+# Where Prometheus finds the worker replicas and the Temporal server on
+# each target's private network (deploy/helm/swarmforge/files/observability).
+SCRAPE_NAMES = {
+    "compose": {"__WORKER_DNS__": "worker", "__TEMPORAL_DNS__": "temporal"},
+    "swarm": {"__WORKER_DNS__": "tasks.worker", "__TEMPORAL_DNS__": "tasks.temporal"},
+}
+
+
+def prometheus_config(template: str, target: str) -> str:
+    for placeholder, name in SCRAPE_NAMES[target].items():
+        template = template.replace(placeholder, name)
+    return template
 
 
 def env_file_text(env: dict[str, str]) -> str:
@@ -114,6 +143,8 @@ def compose_files(answers: dict, repo: Path) -> list[Path]:
     files = [base / "docker-compose.prod.yml"]
     if answers["postgres"]["mode"] == "bundled":
         files.append(base / "docker-compose.postgres.yml")
+    if config.observability_enabled(answers):
+        files.append(base / "docker-compose.observability.yml")
     if answers["dns"]["mode"] == "internal":
         swarm = answers["target"] == "swarm"
         files.append(base / ("docker-compose.dns.swarm.yml" if swarm else "docker-compose.dns.yml"))
@@ -124,7 +155,7 @@ def zone_names(answers: dict) -> list[tuple[str, str]]:
     """(relative name, host) for every SwarmForge host inside the zone."""
     zone = answers["dns"]["domain"].lower().rstrip(".")
     names = []
-    for host in (answers["dns"]["api_host"], answers["dns"]["auth_host"]):
+    for host in config.public_hosts(answers):
         host = host.lower().rstrip(".")
         if host.endswith("." + zone):
             names.append((host[: -len(zone) - 1], host))
@@ -191,10 +222,15 @@ def helm_values(answers: dict, state: dict, images: dict, *, target_ip: str | No
         "dns": {"enabled": False},
         "api": {"unlimitedOrgId": (state.get("seed") or {}).get("org_id", "")},
         "zitadel": {"seedPatExpires": state["seed_pat_expires"]},
+        "observability": {"enabled": config.observability_enabled(answers)},
     }
+    if config.observability_enabled(answers):
+        values["hosts"]["grafana"] = config.grafana_host(answers)
+        values["observability"]["retention"] = retention(answers)
     if kube.get("storage_class"):
         values["database"]["storageClass"] = kube["storage_class"]
         values["zitadel"]["storageClass"] = kube["storage_class"]
+        values["observability"]["storageClass"] = kube["storage_class"]
     if answers["dns"]["mode"] == "internal":
         values["dns"] = {
             "enabled": True,
@@ -214,6 +250,7 @@ def kubernetes_secret(answers: dict, secrets: dict, namespace: str) -> dict:
         "zitadel-admin-password": secrets["zitadel_admin_password"],
         "login-cookie-secret": secrets["login_cookie_secret"],
         "swarmforge-secrets-keys": secrets["swarmforge_secrets_keys"],
+        "grafana-admin-password": secrets["grafana_admin_password"],
         "database-url": database_url(answers, secrets),
         "zitadel-database-dsn": zitadel_dsn(answers, secrets),
     }

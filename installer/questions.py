@@ -56,6 +56,21 @@ def ask_host_ip(ui: UI, answers: dict, host: HostInfo) -> None:
     )
 
 
+def warn_dns(ui: UI, answers: dict, hosts: list[str]) -> None:
+    """Says which of `hosts` don't point at this host yet (existing DNS)."""
+    for host in hosts:
+        found = resolves_to(host)
+        if answers["host_ip"] in found:
+            ui.ok(f"{host} already points at {answers['host_ip']}")
+        elif found:
+            ui.warn(
+                f"{host} points at {', '.join(found)}, not {answers['host_ip']}. "
+                "Update the record at your DNS provider (the installer can't)."
+            )
+        else:
+            ui.warn(f"{host} doesn't resolve yet. Create an A record: {host} -> {answers['host_ip']}")
+
+
 def ask_dns(ui: UI, answers: dict) -> None:
     dns = answers["dns"]
     ui.section("DNS: the names people use to reach SwarmForge")
@@ -104,20 +119,7 @@ def ask_dns(ui: UI, answers: dict) -> None:
     ).lower()
 
     if dns["mode"] == "existing":
-        for host in (dns["api_host"], dns["auth_host"]):
-            found = resolves_to(host)
-            if answers["host_ip"] in found:
-                ui.ok(f"{host} already points at {answers['host_ip']}")
-            elif found:
-                ui.warn(
-                    f"{host} points at {', '.join(found)}, not {answers['host_ip']}. "
-                    "Update the record at your DNS provider (the installer can't)."
-                )
-            else:
-                ui.warn(
-                    f"{host} doesn't resolve yet. Create an A "
-                    f"record: {host} -> {answers['host_ip']}"
-                )
+        warn_dns(ui, answers, [dns["api_host"], dns["auth_host"]])
     else:
         if answers["target"] == "compose":
             dns["bind_ip"] = ui.ask(
@@ -277,6 +279,40 @@ def ask_images(ui: UI, answers: dict, host: HostInfo) -> None:
         )
 
 
+def ask_observability(ui: UI, answers: dict) -> None:
+    obs = answers["observability"]
+    ui.section("Monitoring")
+    ui.info(
+        "Prometheus collects and stores the metrics, Loki the logs and Tempo the traces; "
+        "Grafana shows them in ready-made dashboards and alerts."
+    )
+    obs["enabled"] = ui.confirm(
+        "Deploy monitoring (Prometheus, Loki, Tempo and Grafana) with the stack?",
+        bool(obs.get("enabled", True)),
+        assume=bool(obs.get("enabled", True)),
+    )
+    if not obs["enabled"]:
+        return
+    obs["grafana_host"] = ui.ask(
+        "Grafana hostname",
+        config.grafana_host(answers),
+        validate=config.valid_hostname,
+        key="observability.grafana_host",
+    ).lower()
+    obs["retention_days"] = int(
+        ui.ask(
+            "Days to keep metrics, logs and traces",
+            str(obs.get("retention_days") or 14),
+            validate=lambda v: None
+            if v.isdigit() and 1 <= int(v) <= 3650
+            else "a whole number of days, 1-3650",
+            key="observability.retention_days",
+        )
+    )
+    if answers["dns"]["mode"] == "existing":
+        warn_dns(ui, answers, [obs["grafana_host"]])
+
+
 def ask_kubernetes(ui: UI, answers: dict) -> None:
     if not config.is_kubernetes(answers):
         return
@@ -307,6 +343,7 @@ def ask_admin(ui: UI, answers: dict) -> None:
 def ask_all(ui: UI, answers: dict, host: HostInfo, provided: dict, our_ports: set[int]) -> dict:
     ask_host_ip(ui, answers, host)
     ask_dns(ui, answers)
+    ask_observability(ui, answers)
     ask_tls(ui, answers)
     ask_postgres(ui, answers, provided)
     ask_ports(ui, answers, our_ports)

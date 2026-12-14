@@ -1,0 +1,61 @@
+# Prometheus for SwarmForge: collects and stores every metric; Grafana
+# shows them. The installer and the Helm chart replace the two
+# __..._DNS__ names below with the worker's and Temporal's addresses on
+# the stack's private network (they differ between Compose, Swarm and
+# Kubernetes).
+#
+# Two ways metrics arrive:
+# - pushed: the API and the worker send their own metrics with
+#   OpenTelemetry (OTLP) to /api/v1/otlp, and Tempo writes the metrics it
+#   derives from traces to /api/v1/write (both receivers are switched on
+#   by command-line flags);
+# - scraped: everything below.
+global:
+  scrape_interval: 30s
+  evaluation_interval: 30s
+
+otlp:
+  # Labels kept from the sender's OpenTelemetry resource, so dashboards
+  # can tell the API from the worker and one replica from another.
+  promote_resource_attributes:
+    - service.name
+    - service.instance.id
+    - service.version
+  keep_identifying_resource_attributes: true
+
+storage:
+  tsdb:
+    # Pushed metrics can arrive a little late or out of order.
+    out_of_order_time_window: 30m
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # The worker's Temporal SDK metrics (task queues, workflow and activity
+  # timings), one target per worker replica.
+  - job_name: temporal-worker
+    dns_sd_configs:
+      - names: ["__WORKER_DNS__"]
+        type: A
+        port: 9464
+        refresh_interval: 30s
+
+  # The Temporal server's own metrics.
+  - job_name: temporal-server
+    dns_sd_configs:
+      - names: ["__TEMPORAL_DNS__"]
+        type: A
+        port: 9464
+        refresh_interval: 30s
+
+  - job_name: loki
+    static_configs:
+      - targets: ["loki:3100"]
+  - job_name: tempo
+    static_configs:
+      - targets: ["tempo:3200"]
+  - job_name: grafana
+    static_configs:
+      - targets: ["grafana:3000"]

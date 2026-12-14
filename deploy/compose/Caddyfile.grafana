@@ -1,0 +1,8 @@
+
+# Added by the installer when observability is on: Grafana on its own
+# hostname, behind the same certificate settings as the API.
+{$SWARMFORGE_GRAFANA_HOST} {
+	tls {$SWARMFORGE_CADDY_TLS}
+	encode gzip
+	reverse_proxy grafana:3000
+}

@@ -169,7 +169,7 @@ def dns_instructions(ui: UI, answers: dict) -> None:
     ui.heading("DNS")
     if dns["mode"] == "existing":
         ui.info("At your DNS provider, these records must exist:")
-        for host in (dns["api_host"], dns["auth_host"]):
+        for host in config.public_hosts(answers):
             ui.info(f"  {host}  A  {ip}")
         return
     server = dns.get("bind_ip") or ip
@@ -188,7 +188,7 @@ def dns_instructions(ui: UI, answers: dict) -> None:
         f"-MasterServers {server}"
     )
     ui.info("For a single machine, /etc/hosts lines work too:")
-    ui.info(f"  {ip} {dns['api_host']} {dns['auth_host']}")
+    ui.info(f"  {ip} {' '.join(config.public_hosts(answers))}")
 
 
 def summary(
@@ -197,6 +197,11 @@ def summary(
     ui.heading("SwarmForge is running")
     ui.info(f"API:      {config.api_url(answers)}   (health: /healthz, /readyz, docs: /docs)")
     ui.info(f"Sign-in:  {config.auth_url(answers)}/ui/console")
+    if config.observability_enabled(answers):
+        ui.info(
+            f"Grafana:  {config.grafana_url(answers)}   (user 'admin', password = "
+            "grafana_admin_password in secrets.json)"
+        )
     if ca:
         ui.heading("Trust the system's CA")
         ui.info(f"Certificates are signed by the system's own CA: {ca}")

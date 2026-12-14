@@ -28,6 +28,7 @@ SECRET_NAMES = (
     "zitadel_admin_password",
     "login_cookie_secret",
     "swarmforge_secrets_keys",
+    "grafana_admin_password",
 )
 
 
@@ -107,6 +108,7 @@ class Workdir:
             "zitadel_admin_password": lambda: generate_password(20) + "!1aA",
             "login_cookie_secret": lambda: generate_password(48),
             "swarmforge_secrets_keys": generate_fernet_key,
+            "grafana_admin_password": lambda: generate_password(24),
         }
         for name in SECRET_NAMES:
             if not current.get(name):

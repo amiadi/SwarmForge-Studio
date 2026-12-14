@@ -8,7 +8,7 @@ import shutil
 import time
 from pathlib import Path
 
-from installer import render
+from installer import config, render
 from installer.runner import CommandError
 from installer.state import write_private
 from installer.targets.base import SEED_SHELL, DeployError, Target, parse_seed_output, seed_args
@@ -47,9 +47,18 @@ class DockerTarget(Target):
         compose_dir = wd / "compose"
         compose_dir.mkdir(parents=True, exist_ok=True)
         src = self.ctx.repo / "deploy" / "compose"
-        for name in ("Caddyfile", "db-init.sh"):
-            shutil.copyfile(src / name, compose_dir / name)
-            (compose_dir / name).chmod(0o644)
+        files = self.ctx.repo / "deploy" / "helm" / "swarmforge" / "files"
+        shutil.copyfile(src / "db-init.sh", compose_dir / "db-init.sh")
+        for name in ("temporal-schema.sh", "temporal-namespace.sh"):
+            shutil.copyfile(files / name, compose_dir / name)
+        caddyfile = (src / "Caddyfile").read_text()
+        if config.observability_enabled(self.answers):
+            caddyfile += (src / "Caddyfile.grafana").read_text()
+            self.write_observability(files / "observability")
+        (compose_dir / "Caddyfile").write_text(caddyfile)
+        for path in compose_dir.iterdir():
+            if path.name != "stack.json":
+                path.chmod(0o644)
         compose_dir.chmod(0o755)
         if self.answers["dns"]["mode"] == "internal":
             dns_dir = wd / "dns"
@@ -59,6 +68,49 @@ class DockerTarget(Target):
             for path in (dns_dir, dns_dir / "Corefile", dns_dir / "zone.db"):
                 path.chmod(0o755 if path.is_dir() else 0o644)
         write_private(self.env_path, render.env_file_text(self.env()))
+
+    def write_observability(self, src: Path) -> None:
+        """Prometheus, Loki, Tempo and Grafana settings, readable by their
+        containers (none of them holds a secret)."""
+        out = self.ctx.workdir.path / "observability"
+        provisioning = out / "grafana" / "provisioning"
+        dashboards = out / "grafana" / "dashboards"
+        for directory in (
+            out,
+            out / "grafana",
+            provisioning,
+            provisioning / "datasources",
+            provisioning / "dashboards",
+            provisioning / "alerting",
+            provisioning / "plugins",
+            dashboards,
+        ):
+            directory.mkdir(parents=True, exist_ok=True)
+            directory.chmod(0o755)
+        target = "swarm" if self.swarm else "compose"
+        written = {
+            out / "prometheus.yml": render.prometheus_config(
+                (src / "prometheus.yml").read_text(), target
+            ),
+            out / "loki.yml": (src / "loki.yml").read_text(),
+            out / "tempo.yml": (src / "tempo.yml").read_text(),
+            provisioning / "datasources" / "swarmforge.yml": (
+                src / "grafana-datasources.yml"
+            ).read_text(),
+            provisioning / "dashboards" / "swarmforge.yml": (
+                src / "grafana-dashboards.yml"
+            ).read_text(),
+            provisioning / "alerting" / "swarmforge.yml": (
+                src / "grafana-alerts.yml"
+            ).read_text(),
+        }
+        for path in dashboards.glob("*.json"):
+            path.unlink()
+        for path in sorted((src / "dashboards").glob("*.json")):
+            written[dashboards / path.name] = path.read_text()
+        for path, text in written.items():
+            path.write_text(text)
+            path.chmod(0o644)
 
     def our_ports(self) -> set[int]:
         return published_ports(self.run)
@@ -273,7 +325,7 @@ class SwarmTarget(DockerTarget):
                 self.run.run(["docker", "volume", "rm", volume], check=False)
 
 
-ONE_SHOT = ("db-init", "migrate")
+ONE_SHOT = ("db-init", "migrate", "temporal-schema", "temporal-namespace")
 SWARM_UNSUPPORTED = ("depends_on", "restart", "security_opt", "container_name", "pull_policy")
 
 

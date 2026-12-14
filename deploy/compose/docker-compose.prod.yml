@@ -70,22 +70,61 @@ services:
     networks: [internal]
     restart: "no"
 
-  temporal:
-    image: ${SWARMFORGE_TEMPORAL_IMAGE:-temporalio/auto-setup:1.29.7}
-    environment:
+  # Temporal's databases: created on the first start and upgraded on
+  # later ones, before the server starts (this used to be done by the
+  # deprecated temporalio/auto-setup image).
+  temporal-schema:
+    image: ${SWARMFORGE_TEMPORAL_ADMIN_IMAGE:-temporalio/admin-tools:1.29.7-tctl-1.18.4-cli-1.7.2}
+    entrypoint: ["/bin/sh", "/scripts/temporal-schema.sh"]
+    environment: &temporal-db-env
       DB: postgres12
       DB_PORT: ${SWARMFORGE_DB_PORT:-5432}
       POSTGRES_USER: ${SWARMFORGE_DB_USER:?}
       POSTGRES_PWD: ${SWARMFORGE_DB_PASSWORD:?}
+      SQL_PASSWORD: ${SWARMFORGE_DB_PASSWORD:?}
       POSTGRES_SEEDS: ${SWARMFORGE_DB_HOST:?}
       POSTGRES_TLS_ENABLED: ${SWARMFORGE_DB_TLS:-false}
       DBNAME: temporal
       VISIBILITY_DBNAME: temporal_visibility
+    volumes:
+      - type: bind
+        source: ${SWARMFORGE_WORKDIR:?}/compose/temporal-schema.sh
+        target: /scripts/temporal-schema.sh
+        read_only: true
     depends_on:
       db-init:
         condition: service_completed_successfully
     networks: [internal]
+    restart: "no"
+
+  temporal:
+    image: ${SWARMFORGE_TEMPORAL_IMAGE:-temporalio/server:1.29.7}
+    environment:
+      <<: *temporal-db-env
+      BIND_ON_IP: 0.0.0.0
+    depends_on:
+      temporal-schema:
+        condition: service_completed_successfully
+    networks: [internal]
     restart: unless-stopped
+
+  # Registers the "default" namespace SwarmForge's workflows run in, once
+  # the server answers. Leaves an existing one alone.
+  temporal-namespace:
+    image: ${SWARMFORGE_TEMPORAL_ADMIN_IMAGE:-temporalio/admin-tools:1.29.7-tctl-1.18.4-cli-1.7.2}
+    entrypoint: ["/bin/sh", "/scripts/temporal-namespace.sh"]
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+    volumes:
+      - type: bind
+        source: ${SWARMFORGE_WORKDIR:?}/compose/temporal-namespace.sh
+        target: /scripts/temporal-namespace.sh
+        read_only: true
+    depends_on:
+      temporal:
+        condition: service_started
+    networks: [internal]
+    restart: "no"
 
   zitadel:
     image: ${SWARMFORGE_ZITADEL_IMAGE:-ghcr.io/zitadel/zitadel:v4.16.0}
@@ -223,8 +262,8 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
-      temporal:
-        condition: service_started
+      temporal-namespace:
+        condition: service_completed_successfully
     networks: [internal]
     restart: unless-stopped
     deploy:
