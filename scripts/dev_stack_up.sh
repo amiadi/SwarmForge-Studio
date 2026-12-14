@@ -81,14 +81,18 @@ for d in "${domains[@]:1}"; do
 	extra_issuers="${extra_issuers:+$extra_issuers,}http://$d:8081"
 done
 
-system_key=".secrets/zitadel-system-user.pem"
-if [ -f "$system_key" ] && [ -n "${SWARMFORGE_ZITADEL_SYSTEMAPIUSERS_JSON:-}" ]; then
-	echo "==> Found a system-API key — enabling live domain-adding at /admin/deployment"
-	export SWARMFORGE_ZITADEL_SYSTEM_USER_ID="${SWARMFORGE_ZITADEL_SYSTEM_USER_ID:-swarmforge-system-admin}"
-elif [ -f "$system_key" ]; then
-	echo "==> Found $system_key but SWARMFORGE_ZITADEL_SYSTEMAPIUSERS_JSON isn't set" >&2
-	echo "    — re-run ./scripts/zitadel_system_key.sh and export what it prints, or" >&2
-	echo "    live domain-adding stays off this run (everything else still works)." >&2
+# The key itself lives only in the swarmforge-system-key Docker volume
+# (see scripts/zitadel_system_key.sh), not on the host filesystem — this
+# just checks whether that volume exists yet.
+if docker volume inspect swarmforge-system-key >/dev/null 2>&1; then
+	if [ -n "${SWARMFORGE_ZITADEL_SYSTEMAPIUSERS_JSON:-}" ]; then
+		echo "==> Found a system-API key — enabling live domain-adding at /admin/deployment"
+		export SWARMFORGE_ZITADEL_SYSTEM_USER_ID="${SWARMFORGE_ZITADEL_SYSTEM_USER_ID:-swarmforge-system-admin}"
+	else
+		echo "==> Found the swarmforge-system-key volume but SWARMFORGE_ZITADEL_SYSTEMAPIUSERS_JSON isn't set" >&2
+		echo "    — re-run ./scripts/zitadel_system_key.sh and export what it prints, or" >&2
+		echo "    live domain-adding stays off this run (everything else still works)." >&2
+	fi
 fi
 
 echo "==> Starting the rest of the stack (ExternalDomain stays $primary; API trusts: ${domains[*]})"
