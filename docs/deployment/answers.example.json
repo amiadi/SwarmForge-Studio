@@ -27,6 +27,11 @@
     "namespace": "swarmforge",
     "install_cert_manager": false
   },
+  "observability": {
+    "enabled": true,
+    "grafana_host": "grafana.swarmforge.internal",
+    "retention_days": 14
+  },
   "seed": true,
   "allow_host_changes": false
 }

@@ -130,7 +130,7 @@ This starts Postgres, Temporal, Zitadel (with its login UI), the API and a worke
 ./install.sh
 ```
 
-The installer finds what the host already runs (Docker, Docker Swarm, k3s or a Kubernetes cluster), asks only what it can't work out itself (DNS, TLS certificate, Postgres), checks the host before changing anything, deploys the whole stack behind HTTPS, checks its health, and creates the first organization and admin. It can also provide its own private DNS zone and certificate authority without touching your network's DNS or firewall, and run fully unattended from an answers file. See the [deployment guide](docs/deployment/README.md).
+The installer finds what the host already runs (Docker, Docker Swarm, k3s or a Kubernetes cluster), asks only what it can't work out itself (DNS, TLS certificate, Postgres), checks the host before changing anything, deploys the whole stack behind HTTPS, checks its health, and creates the first organization and admin. It can also provide its own private DNS zone and certificate authority without touching your network's DNS or firewall, and run fully unattended from an answers file. Monitoring comes with it: Grafana at its own address, showing metrics (Prometheus), logs (Loki) and traces (Tempo), with ready dashboards and alerts. See the [deployment guide](docs/deployment/README.md) and the [monitoring guide](docs/observability/README.md).
 
 ## Project status and roadmap
 
@@ -142,7 +142,7 @@ The installer finds what the host already runs (Docker, Docker Swarm, k3s or a K
 | 3. Auth & multi-tenancy | Self-hosted Zitadel, organisation isolation, admin/editor/viewer roles, full Docker Compose stack | ✅ Done |
 | 4. Integrations | GitHub, Slack and webhook connectors, encrypted connector secrets, pip-installable tool plugins | ✅ Done |
 | 5. Security & compliance | Rotatable encryption keys, tamper-evident audit log, org tool policies, sandboxed plugin tools, SOC 2 groundwork | ✅ Done |
-| 6. CI/CD & observability | Automatic installer for Docker, Swarm, k3s and Kubernetes (done); structured logging, tracing, metrics | 🚧 Deployment done |
+| 6. CI/CD & observability | Automatic installer for Docker, Swarm, k3s and Kubernetes; logs, traces and metrics in Grafana (Prometheus, Loki, Tempo) with dashboards and alerts; code and image scanning | ✅ Done |
 | 7. Productization | Billing and metering, usage dashboards, developer docs portal, onboarding | 🔜 Planned |
 | 8. Personal connections | "Connect to Slack / Confluence" for every user, their tools in their runs, an updates inbox | 🚧 First slice done |
 
@@ -150,7 +150,7 @@ The full plan, with the reasoning and trade-offs behind each decision, is in [RO
 
 ## Get involved
 
-SwarmForge is at the stage where a single contributor can shape a whole part of the platform. Security, observability, a user interface, more connectors, more tools, better docs: most of the road ahead is still open.
+SwarmForge is at the stage where a single contributor can shape a whole part of the platform. A user interface, more connectors, more tools, better docs: most of the road ahead is still open.
 
 Ways to help:
 
@@ -185,6 +185,7 @@ To contribute code: fork the repository, create a branch, make your change with 
 
 - [Technical reference](docs/technical-reference.md): providers and credential types, orchestration internals, API endpoints, auth setup and configuration, connectors and plugins, personal service connections.
 - [Deployment](docs/deployment/README.md): installing on Docker, Docker Swarm, k3s or Kubernetes, DNS and TLS options, answers file, limits.
+- [Monitoring](docs/observability/README.md): Grafana, the dashboards and alerts, retention, and what telemetry never records.
 - [Security](docs/security/README.md): threat model, data inventory, key rotation, audit log, tool execution controls and a SOC 2 control mapping. To report a vulnerability, see [SECURITY.md](SECURITY.md).
 - [Roadmap](ROADMAP.md): what's done, what's next, and why.
 
