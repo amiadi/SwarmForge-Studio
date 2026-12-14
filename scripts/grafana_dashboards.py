@@ -266,8 +266,8 @@ def service_health() -> dict:
     )
     b.stat(
         "Server errors (5xx)",
-        f'sum(rate(http_server_request_duration_seconds_count{{{API},http_response_status_code=~"5.."}}[5m]))'
-        f" / clamp_min(sum(rate(http_server_request_duration_seconds_count{{{API}}}[5m])), 1e-9)",
+        f'(sum(rate(http_server_request_duration_seconds_count{{{API},http_response_status_code=~"5.."}}[5m])) or vector(0))'
+        f" / (sum(rate(http_server_request_duration_seconds_count{{{API}}}[5m])) > 0)",
         unit="percentunit",
         thresholds=[(None, "green"), (0.01, "orange"), (0.05, "red")],
     )
@@ -414,8 +414,8 @@ def runs_and_agents() -> dict:
     )
     b.stat(
         "Failed share (1h)",
-        'sum(increase(swarmforge_runs_finished_total{status="failed"}[1h]))'
-        " / clamp_min(sum(increase(swarmforge_runs_finished_total[1h])), 1e-9)",
+        '(sum(increase(swarmforge_runs_finished_total{status="failed"}[1h])) or vector(0))'
+        " / (sum(increase(swarmforge_runs_finished_total[1h])) > 0)",
         unit="percentunit",
         thresholds=[(None, "green"), (0.1, "orange"), (0.25, "red")],
     )

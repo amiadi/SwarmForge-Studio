@@ -20,7 +20,7 @@ groups:
             model:
               refId: A
               instant: true
-              expr: 'sum(rate(http_server_request_duration_seconds_count{service_name="swarmforge-api",http_response_status_code=~"5.."}[5m])) / clamp_min(sum(rate(http_server_request_duration_seconds_count{service_name="swarmforge-api"}[5m])), 1e-9)'
+              expr: '(sum(rate(http_server_request_duration_seconds_count{service_name="swarmforge-api",http_response_status_code=~"5.."}[5m])) or vector(0)) / (sum(rate(http_server_request_duration_seconds_count{service_name="swarmforge-api"}[5m])) > 0)'
           - refId: C
             datasourceUid: __expr__
             model:
@@ -165,7 +165,7 @@ groups:
             model:
               refId: A
               instant: true
-              expr: 'sum(increase(swarmforge_runs_finished_total{status="failed"}[30m])) / clamp_min(sum(increase(swarmforge_runs_finished_total[30m])), 1)'
+              expr: '(sum(increase(swarmforge_runs_finished_total{status="failed"}[30m])) or vector(0)) / (sum(increase(swarmforge_runs_finished_total[30m])) > 0)'
           - refId: C
             datasourceUid: __expr__
             model:
@@ -194,7 +194,7 @@ groups:
             model:
               refId: A
               instant: true
-              expr: 'sum(rate(gen_ai_client_operation_duration_seconds_count{error_type!=""}[10m])) / clamp_min(sum(rate(gen_ai_client_operation_duration_seconds_count[10m])), 1e-9)'
+              expr: '(sum(rate(gen_ai_client_operation_duration_seconds_count{error_type!=""}[10m])) or vector(0)) / (sum(rate(gen_ai_client_operation_duration_seconds_count[10m])) > 0)'
           - refId: C
             datasourceUid: __expr__
             model:

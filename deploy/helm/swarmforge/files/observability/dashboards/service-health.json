@@ -138,7 +138,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(http_server_request_duration_seconds_count{service_name=\"swarmforge-api\",http_response_status_code=~\"5..\"}[5m])) / clamp_min(sum(rate(http_server_request_duration_seconds_count{service_name=\"swarmforge-api\"}[5m])), 1e-9)",
+          "expr": "(sum(rate(http_server_request_duration_seconds_count{service_name=\"swarmforge-api\",http_response_status_code=~\"5..\"}[5m])) or vector(0)) / (sum(rate(http_server_request_duration_seconds_count{service_name=\"swarmforge-api\"}[5m])) > 0)",
           "instant": true,
           "refId": "A"
         }

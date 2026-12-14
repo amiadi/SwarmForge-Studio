@@ -68,7 +68,9 @@ def warn_dns(ui: UI, answers: dict, hosts: list[str]) -> None:
                 "Update the record at your DNS provider (the installer can't)."
             )
         else:
-            ui.warn(f"{host} doesn't resolve yet. Create an A record: {host} -> {answers['host_ip']}")
+            ui.warn(
+                f"{host} doesn't resolve yet. Create an A record: {host} -> {answers['host_ip']}"
+            )
 
 
 def ask_dns(ui: UI, answers: dict) -> None:

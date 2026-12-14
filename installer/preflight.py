@@ -14,7 +14,7 @@ import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from installer.config import is_kubernetes
+from installer.config import is_kubernetes, observability_enabled
 from installer.detect import HostInfo
 
 MIN_RAM_GB = 4.0
@@ -184,6 +184,10 @@ def run_preflight(
         report.add("os", "ok", f"Linux ({host.arch})")
 
     cpus = os.cpu_count() or 1
+    # Prometheus, Loki, Tempo and Grafana: about 1 GB of memory more, and
+    # room for the data they keep.
+    min_ram = MIN_RAM_GB + (1.0 if observability_enabled(answers) else 0.0)
+    min_disk = MIN_DISK_GB + (10.0 if observability_enabled(answers) else 0.0)
     if not is_kubernetes(answers) or target == "k3s":
         report.add(
             "cpu",
@@ -199,9 +203,9 @@ def run_preflight(
                 "fail",
                 f"{ram:.1f} GB of memory; the stack needs at least {HARD_MIN_RAM_GB} GB",
             )
-        elif ram < MIN_RAM_GB:
+        elif ram < min_ram:
             report.add(
-                "memory", "warn", f"{ram:.1f} GB of memory; {MIN_RAM_GB:.0f} GB or more recommended"
+                "memory", "warn", f"{ram:.1f} GB of memory; {min_ram:.0f} GB or more recommended"
             )
         else:
             report.add("memory", "ok", f"{ram:.1f} GB of memory")
@@ -213,9 +217,9 @@ def run_preflight(
             report.add(
                 "disk", "fail", f"{free:.0f} GB free; at least {HARD_MIN_DISK_GB:.0f} GB is needed"
             )
-        elif free < MIN_DISK_GB:
+        elif free < min_disk:
             report.add(
-                "disk", "warn", f"{free:.0f} GB free; {MIN_DISK_GB:.0f} GB or more recommended"
+                "disk", "warn", f"{free:.0f} GB free; {min_disk:.0f} GB or more recommended"
             )
         else:
             report.add("disk", "ok", f"{free:.0f} GB free")

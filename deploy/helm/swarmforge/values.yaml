@@ -9,7 +9,13 @@ images:
   worker: ghcr.io/amiadi/swarmforge-studio-worker:latest
   pullPolicy: IfNotPresent
   postgres: postgres:15.20
-  temporal: temporalio/auto-setup:1.29.7
+  temporal: temporalio/server:1.29.7
+  # Creates and upgrades Temporal's databases and registers its namespace.
+  temporalAdmin: temporalio/admin-tools:1.29.7-tctl-1.18.4-cli-1.7.2
+  prometheus: prom/prometheus:v3.17.0
+  loki: grafana/loki:3.7.11
+  tempo: grafana/tempo:2.10.11
+  grafana: grafana/grafana:13.3.3
   zitadel: ghcr.io/zitadel/zitadel:v4.16.0
   zitadelLogin: ghcr.io/zitadel/zitadel-login:v4.16.0
   coredns: coredns/coredns:1.15.0
@@ -17,13 +23,16 @@ imagePullSecrets: []
 
 secrets:
   # Keys: db-password, zitadel-masterkey, zitadel-admin-password,
-  # login-cookie-secret, swarmforge-secrets-keys. Optional: db-user
+  # login-cookie-secret, swarmforge-secrets-keys, and
+  # grafana-admin-password when observability is on. Optional: db-user
   # (defaults to database.user below).
   existingSecret: swarmforge-secrets
 
 hosts:
   api: api.swarmforge.internal
   auth: auth.swarmforge.internal
+  # Grafana (when observability.enabled).
+  grafana: grafana.swarmforge.internal
   # Public HTTPS port the hostnames are reached on (443 unless your
   # ingress controller listens elsewhere).
   httpsPort: 443
@@ -86,3 +95,30 @@ zitadel:
   seedPatExpires: "2000-01-01T00:00:00Z"
   bootstrapStorageSize: 64Mi
   storageClass: ""
+
+# Monitoring: Prometheus collects and stores the metrics, Loki the logs,
+# Tempo the traces, and Grafana shows them (at hosts.grafana, user
+# "admin", password from the Secret's grafana-admin-password), with
+# SwarmForge's dashboards and alert rules already loaded. Each keeps its
+# data on its own volume.
+observability:
+  enabled: true
+  # How long metrics, logs and traces are kept (hours: 336h = 14 days).
+  retention: 336h
+  storageClass: ""
+  prometheus:
+    storageSize: 10Gi
+    resources:
+      requests: {cpu: 100m, memory: 256Mi}
+  loki:
+    storageSize: 10Gi
+    resources:
+      requests: {cpu: 50m, memory: 128Mi}
+  tempo:
+    storageSize: 10Gi
+    resources:
+      requests: {cpu: 50m, memory: 128Mi}
+  grafana:
+    storageSize: 1Gi
+    resources:
+      requests: {cpu: 50m, memory: 128Mi}

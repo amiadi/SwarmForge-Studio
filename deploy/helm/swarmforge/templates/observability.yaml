@@ -1,0 +1,373 @@
+{{- if .Values.observability.enabled }}
+{{- $obs := .Values.observability }}
+{{- $ns := .Release.Namespace }}
+# Monitoring: Prometheus (metrics), Loki (logs), Tempo (traces) and
+# Grafana (shows all three). Only Grafana is reachable from outside, through
+# the Ingress; the rest answer inside the namespace only.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: swarmforge-observability
+  labels:
+    {{- include "swarmforge.labels" . | nindent 4 }}
+data:
+  prometheus.yml: |
+{{ .Files.Get "files/observability/prometheus.yml" | replace "__WORKER_DNS__" (printf "worker-metrics.%s.svc" $ns) | replace "__TEMPORAL_DNS__" (printf "temporal-metrics.%s.svc" $ns) | indent 4 }}
+  loki.yml: |
+{{ .Files.Get "files/observability/loki.yml" | indent 4 }}
+  tempo.yml: |
+{{ .Files.Get "files/observability/tempo.yml" | indent 4 }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: swarmforge-grafana-provisioning
+  labels:
+    {{- include "swarmforge.labels" . | nindent 4 }}
+data:
+  datasources.yml: |
+{{ .Files.Get "files/observability/grafana-datasources.yml" | indent 4 }}
+  dashboards.yml: |
+{{ .Files.Get "files/observability/grafana-dashboards.yml" | indent 4 }}
+  alerts.yml: |
+{{ .Files.Get "files/observability/grafana-alerts.yml" | indent 4 }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: swarmforge-grafana-dashboards
+  labels:
+    {{- include "swarmforge.labels" . | nindent 4 }}
+data:
+{{- range $path, $_ := .Files.Glob "files/observability/dashboards/*.json" }}
+  {{ base $path }}: |
+{{ $.Files.Get $path | indent 4 }}
+{{- end }}
+{{- range $name := list "prometheus" "loki" "tempo" "grafana" }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "swarmforge.labels" $ | nindent 4 }}
+spec:
+  selector:
+    {{- include "swarmforge.selector" $name | nindent 4 }}
+  ports:
+    {{- if eq $name "prometheus" }}
+    - name: http
+      port: 9090
+    {{- else if eq $name "loki" }}
+    - name: http
+      port: 3100
+    {{- else if eq $name "tempo" }}
+    - name: http
+      port: 3200
+    - name: otlp-http
+      port: 4318
+    - name: otlp-grpc
+      port: 4317
+    {{- else }}
+    - name: http
+      port: 3000
+    {{- end }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: prometheus
+  labels:
+    {{- include "swarmforge.labels" . | nindent 4 }}
+spec:
+  serviceName: prometheus
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "swarmforge.selector" "prometheus" | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "swarmforge.selector" "prometheus" | nindent 8 }}
+      annotations:
+        checksum/config: {{ .Files.Get "files/observability/prometheus.yml" | sha256sum }}
+    spec:
+      enableServiceLinks: false
+      securityContext:
+        {{- include "swarmforge.podSecurityAs" (dict "uid" 65534 "gid" 65534) | nindent 8 }}
+      containers:
+        - name: prometheus
+          image: {{ .Values.images.prometheus }}
+          imagePullPolicy: IfNotPresent
+          args:
+            - --config.file=/etc/prometheus/prometheus.yml
+            - --storage.tsdb.path=/prometheus
+            - --storage.tsdb.retention.time={{ $obs.retention }}
+            - --web.enable-otlp-receiver
+            - --web.enable-remote-write-receiver
+            - --enable-feature=exemplar-storage
+          ports:
+            - name: http
+              containerPort: 9090
+          readinessProbe:
+            httpGet:
+              path: /-/ready
+              port: 9090
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /-/healthy
+              port: 9090
+            periodSeconds: 30
+            failureThreshold: 6
+          {{- with $obs.prometheus.resources }}
+          resources: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            {{- include "swarmforge.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/prometheus/prometheus.yml
+              subPath: prometheus.yml
+            - name: data
+              mountPath: /prometheus
+      volumes:
+        - name: config
+          configMap:
+            name: swarmforge-observability
+  volumeClaimTemplates:
+    {{- include "swarmforge.obsClaim" (dict "root" . "size" $obs.prometheus.storageSize) | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: loki
+  labels:
+    {{- include "swarmforge.labels" . | nindent 4 }}
+spec:
+  serviceName: loki
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "swarmforge.selector" "loki" | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "swarmforge.selector" "loki" | nindent 8 }}
+      annotations:
+        checksum/config: {{ .Files.Get "files/observability/loki.yml" | sha256sum }}
+    spec:
+      enableServiceLinks: false
+      securityContext:
+        {{- include "swarmforge.podSecurityAs" (dict "uid" 10001 "gid" 10001) | nindent 8 }}
+      containers:
+        - name: loki
+          image: {{ .Values.images.loki }}
+          imagePullPolicy: IfNotPresent
+          args: ["-config.file=/etc/loki/loki.yml", "-config.expand-env=true"]
+          env:
+            - name: SWARMFORGE_OBS_RETENTION
+              value: {{ $obs.retention | quote }}
+          ports:
+            - name: http
+              containerPort: 3100
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: 3100
+            periodSeconds: 10
+            initialDelaySeconds: 15
+          {{- with $obs.loki.resources }}
+          resources: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            {{- include "swarmforge.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/loki/loki.yml
+              subPath: loki.yml
+            - name: data
+              mountPath: /loki
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: swarmforge-observability
+        - name: tmp
+          emptyDir: {}
+  volumeClaimTemplates:
+    {{- include "swarmforge.obsClaim" (dict "root" . "size" $obs.loki.storageSize) | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: tempo
+  labels:
+    {{- include "swarmforge.labels" . | nindent 4 }}
+spec:
+  serviceName: tempo
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "swarmforge.selector" "tempo" | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "swarmforge.selector" "tempo" | nindent 8 }}
+      annotations:
+        checksum/config: {{ .Files.Get "files/observability/tempo.yml" | sha256sum }}
+    spec:
+      enableServiceLinks: false
+      securityContext:
+        {{- include "swarmforge.podSecurityAs" (dict "uid" 10001 "gid" 10001) | nindent 8 }}
+      containers:
+        - name: tempo
+          image: {{ .Values.images.tempo }}
+          imagePullPolicy: IfNotPresent
+          args: ["-config.file=/etc/tempo/tempo.yml", "-config.expand-env=true"]
+          env:
+            - name: SWARMFORGE_OBS_RETENTION
+              value: {{ $obs.retention | quote }}
+          ports:
+            - name: http
+              containerPort: 3200
+            - name: otlp-http
+              containerPort: 4318
+            - name: otlp-grpc
+              containerPort: 4317
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: 3200
+            periodSeconds: 10
+            initialDelaySeconds: 15
+          {{- with $obs.tempo.resources }}
+          resources: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            {{- include "swarmforge.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/tempo/tempo.yml
+              subPath: tempo.yml
+            - name: data
+              mountPath: /var/tempo
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: swarmforge-observability
+        - name: tmp
+          emptyDir: {}
+  volumeClaimTemplates:
+    {{- include "swarmforge.obsClaim" (dict "root" . "size" $obs.tempo.storageSize) | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: grafana
+  labels:
+    {{- include "swarmforge.labels" . | nindent 4 }}
+spec:
+  serviceName: grafana
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "swarmforge.selector" "grafana" | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "swarmforge.selector" "grafana" | nindent 8 }}
+      annotations:
+        checksum/provisioning: {{ printf "%s%s%s" (.Files.Get "files/observability/grafana-datasources.yml") (.Files.Get "files/observability/grafana-dashboards.yml") (.Files.Get "files/observability/grafana-alerts.yml") | sha256sum }}
+    spec:
+      enableServiceLinks: false
+      securityContext:
+        {{- include "swarmforge.podSecurityAs" (dict "uid" 472 "gid" 472) | nindent 8 }}
+      containers:
+        - name: grafana
+          image: {{ .Values.images.grafana }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: GF_SECURITY_ADMIN_USER
+              value: admin
+            # Used on the first start only; change it in Grafana afterwards.
+            - name: GF_SECURITY_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: grafana-admin-password
+            - name: GF_SERVER_DOMAIN
+              value: {{ .Values.hosts.grafana | quote }}
+            - name: GF_SERVER_ROOT_URL
+              value: "https://{{ .Values.hosts.grafana }}{{ if ne (int .Values.hosts.httpsPort) 443 }}:{{ .Values.hosts.httpsPort }}{{ end }}"
+            - name: GF_SECURITY_COOKIE_SECURE
+              value: {{ ne .Values.ingress.tls.mode "none" | quote }}
+            - name: GF_SECURITY_DISABLE_GRAVATAR
+              value: "true"
+            - name: GF_USERS_ALLOW_SIGN_UP
+              value: "false"
+            - name: GF_AUTH_ANONYMOUS_ENABLED
+              value: "false"
+            # No calls home and no plugin downloads.
+            - name: GF_ANALYTICS_REPORTING_ENABLED
+              value: "false"
+            - name: GF_ANALYTICS_CHECK_FOR_UPDATES
+              value: "false"
+            - name: GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES
+              value: "false"
+            - name: GF_NEWS_NEWS_FEED_ENABLED
+              value: "false"
+            - name: GF_PLUGINS_PREINSTALL_DISABLED
+              value: "true"
+          ports:
+            - name: http
+              containerPort: 3000
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: 3000
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: 3000
+            periodSeconds: 30
+            initialDelaySeconds: 60
+            failureThreshold: 6
+          {{- with $obs.grafana.resources }}
+          resources: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            {{- include "swarmforge.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - name: provisioning
+              mountPath: /etc/grafana/provisioning/datasources/swarmforge.yml
+              subPath: datasources.yml
+            - name: provisioning
+              mountPath: /etc/grafana/provisioning/dashboards/swarmforge.yml
+              subPath: dashboards.yml
+            - name: provisioning
+              mountPath: /etc/grafana/provisioning/alerting/swarmforge.yml
+              subPath: alerts.yml
+            - name: dashboards
+              mountPath: /etc/grafana/dashboards
+            - name: data
+              mountPath: /var/lib/grafana
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: provisioning
+          configMap:
+            name: swarmforge-grafana-provisioning
+        - name: dashboards
+          configMap:
+            name: swarmforge-grafana-dashboards
+        - name: tmp
+          emptyDir: {}
+  volumeClaimTemplates:
+    {{- include "swarmforge.obsClaim" (dict "root" . "size" $obs.grafana.storageSize) | nindent 4 }}
+{{- end }}

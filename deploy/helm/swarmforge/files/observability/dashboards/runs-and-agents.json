@@ -196,7 +196,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(increase(swarmforge_runs_finished_total{status=\"failed\"}[1h])) / clamp_min(sum(increase(swarmforge_runs_finished_total[1h])), 1e-9)",
+          "expr": "(sum(increase(swarmforge_runs_finished_total{status=\"failed\"}[1h])) or vector(0)) / (sum(increase(swarmforge_runs_finished_total[1h])) > 0)",
           "instant": true,
           "refId": "A"
         }

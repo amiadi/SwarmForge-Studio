@@ -27,6 +27,31 @@ seccompProfile:
   type: RuntimeDefault
 {{- end -}}
 
+{{/* The same for an image that runs as another user: (dict "uid" N "gid" N). */}}
+{{- define "swarmforge.podSecurityAs" -}}
+runAsNonRoot: true
+runAsUser: {{ .uid }}
+runAsGroup: {{ .gid }}
+fsGroup: {{ .gid }}
+fsGroupChangePolicy: OnRootMismatch
+seccompProfile:
+  type: RuntimeDefault
+{{- end -}}
+
+{{/* Where the API and the worker send traces, metrics and logs. */}}
+{{- define "swarmforge.telemetryEnv" -}}
+{{- if .Values.observability.enabled }}
+- name: OTEL_EXPORTER_OTLP_TRACES_ENDPOINT
+  value: http://tempo:4318/v1/traces
+- name: OTEL_EXPORTER_OTLP_METRICS_ENDPOINT
+  value: http://prometheus:9090/api/v1/otlp/v1/metrics
+- name: OTEL_METRIC_EXPORT_INTERVAL
+  value: "15000"
+- name: SWARMFORGE_LOKI_URL
+  value: http://loki:3100
+{{- end }}
+{{- end -}}
+
 {{- define "swarmforge.containerSecurity" -}}
 allowPrivilegeEscalation: false
 readOnlyRootFilesystem: true
@@ -74,4 +99,46 @@ capabilities:
 - name: db-init
   configMap:
     name: swarmforge-db-init
+{{- end -}}
+
+{{/* Database settings for the Temporal server and its schema tool. */}}
+{{- define "swarmforge.temporalDbEnv" -}}
+- name: DB
+  value: postgres12
+- name: DB_PORT
+  value: {{ .Values.database.port | quote }}
+- name: POSTGRES_SEEDS
+  value: {{ include "swarmforge.dbHost" . | quote }}
+- name: POSTGRES_USER
+  value: {{ .Values.database.user | quote }}
+- name: POSTGRES_PWD
+  valueFrom:
+    secretKeyRef:
+      name: {{ .Values.secrets.existingSecret }}
+      key: db-password
+- name: SQL_PASSWORD
+  valueFrom:
+    secretKeyRef:
+      name: {{ .Values.secrets.existingSecret }}
+      key: db-password
+- name: POSTGRES_TLS_ENABLED
+  value: {{ ne .Values.database.sslmode "disable" | quote }}
+- name: DBNAME
+  value: temporal
+- name: VISIBILITY_DBNAME
+  value: temporal_visibility
+{{- end -}}
+
+{{/* A StatefulSet volume claim for the monitoring services. */}}
+{{- define "swarmforge.obsClaim" -}}
+- metadata:
+    name: data
+  spec:
+    accessModes: ["ReadWriteOnce"]
+    {{- with .root.Values.observability.storageClass }}
+    storageClassName: {{ . }}
+    {{- end }}
+    resources:
+      requests:
+        storage: {{ .size }}
 {{- end -}}
