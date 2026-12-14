@@ -36,6 +36,17 @@ class Settings(BaseSettings):
     zitadel_issuer: str = "http://localhost:8081"
     zitadel_jwks_url: str | None = None
     zitadel_audience: str | None = None
+    # Extra issuer values to accept alongside `zitadel_issuer`, comma
+    # separated — e.g. the same self-hosted Zitadel reachable at both
+    # "http://localhost:8081" and "http://192.168.1.50:8081" (see
+    # docker-compose.yml's SWARMFORGE_EXTRA_DOMAINS). All of them must
+    # already be domains Zitadel itself recognizes (its own
+    # ExternalDomain plus any accumulated via repeated
+    # start-from-init boots — see deploy/compose/README or
+    # scripts/register_zitadel_domain.sh), or tokens from them would
+    # have failed Zitadel's own instance resolution before ever
+    # reaching this check.
+    zitadel_extra_issuers: str = ""
 
     # Phase 4: connector credentials (a GitHub token, a Slack bot token,
     # ...) are different from an LLM run credential — nothing calls them
@@ -114,6 +125,13 @@ class Settings(BaseSettings):
     # and load balancers don't close an idle connection.
     run_events_poll_seconds: float = 2.0
     run_events_heartbeat_seconds: float = 15.0
+
+    def trusted_issuers(self) -> list[str]:
+        """Every issuer value this API accepts on a token's `iss`
+        claim: `zitadel_issuer` plus any `zitadel_extra_issuers`.
+        """
+        extras = [v.strip() for v in self.zitadel_extra_issuers.split(",") if v.strip()]
+        return [self.zitadel_issuer, *extras]
 
     def jwks_url(self) -> str:
         return self.zitadel_jwks_url or f"{self.zitadel_issuer}/oauth/v2/keys"

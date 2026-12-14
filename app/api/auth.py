@@ -73,7 +73,7 @@ def decode_access_token(token: str) -> AuthContext:
         token,
         signing_key.key,
         algorithms=["RS256"],
-        issuer=settings.zitadel_issuer,
+        issuer=settings.trusted_issuers(),
         audience=settings.zitadel_audience,
         options={"verify_aud": settings.zitadel_audience is not None},
     )

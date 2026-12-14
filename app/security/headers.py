@@ -19,6 +19,10 @@ Message = MutableMapping[str, Any]
 ASGIApp = Callable[[Scope, Callable[[], Awaitable[Message]], Callable[[Message], Awaitable[None]]], Awaitable[None]]  # noqa: E501
 
 _DOCS_PATHS = ("/docs", "/redoc", "/openapi.json")
+# app/api/routers/deployment.py's static admin page: inline script/style,
+# but same-origin only (no CDN, unlike the docs pages above) — a tighter
+# exception than _DOCS_PATHS, not the same blanket one.
+_ADMIN_PAGE_PATHS = ("/admin/deployment",)
 
 BASE_HEADERS = {
     "x-content-type-options": "nosniff",
@@ -28,6 +32,10 @@ BASE_HEADERS = {
     "cross-origin-resource-policy": "same-origin",
 }
 API_CSP = "default-src 'none'; frame-ancestors 'none'"
+ADMIN_PAGE_CSP = (
+    "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
+    "connect-src 'self'; frame-ancestors 'none'"
+)
 
 
 class SecurityHeadersMiddleware:
@@ -46,6 +54,7 @@ class SecurityHeadersMiddleware:
             return
         path: str = scope.get("path", "")
         is_docs = path.startswith(_DOCS_PATHS)
+        is_admin_page = path.startswith(_ADMIN_PAGE_PATHS)
 
         async def _send(message: Message) -> None:
             if message["type"] == "http.response.start":
@@ -53,7 +62,7 @@ class SecurityHeadersMiddleware:
                 present = {name.lower() for name, _ in headers}
                 extra = dict(BASE_HEADERS)
                 if not is_docs:
-                    extra["content-security-policy"] = API_CSP
+                    extra["content-security-policy"] = ADMIN_PAGE_CSP if is_admin_page else API_CSP
                     extra["cache-control"] = "no-store"
                 if self.hsts_max_age_seconds > 0:
                     extra["strict-transport-security"] = (

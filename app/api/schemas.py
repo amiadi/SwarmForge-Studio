@@ -226,3 +226,9 @@ class AuditChainRead(BaseModel):
     head_hash: str
     first_invalid_seq: int | None = None
     reason: str | None = None
+
+
+class DeploymentSettingsRead(BaseModel):
+    trusted_issuers: list[str]
+    api_base_urls: list[str]
+    add_domain_command: str

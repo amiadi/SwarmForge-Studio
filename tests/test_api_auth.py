@@ -94,6 +94,18 @@ def test_decode_access_token_wrong_issuer_raises(rsa_private_key):
         auth.decode_access_token(token)
 
 
+def test_decode_access_token_accepts_an_extra_issuer(rsa_private_key, monkeypatch):
+    # Phase 9: the same Zitadel reachable at more than one address (e.g.
+    # localhost and a LAN IP) issues tokens with either as `iss` — both
+    # must be accepted once configured via zitadel_extra_issuers.
+    extra_issuer = "http://192.168.1.50:8081"
+    monkeypatch.setenv("SWARMFORGE_ZITADEL_EXTRA_ISSUERS", extra_issuer)
+    token = _sign(rsa_private_key, _base_claims(iss=extra_issuer))
+
+    context = auth.decode_access_token(token)
+    assert context.user_id == "user-123"
+
+
 def test_decode_access_token_missing_roles_claim_means_no_roles(rsa_private_key):
     claims = _base_claims()
     del claims[_PROJECT_ROLES_CLAIM]
