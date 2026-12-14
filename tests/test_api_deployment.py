@@ -62,6 +62,35 @@ async def test_deployment_page_serves_without_auth(api_client):
 
 
 @pytest.mark.asyncio
+async def test_deployment_page_has_no_login_button_without_a_client_id(api_client):
+    resp = await api_client.get("/admin/deployment")
+
+    assert 'const LOGIN_CLIENT_ID = "";' in resp.text
+
+
+@pytest.mark.asyncio
+async def test_deployment_page_embeds_the_configured_client_id(api_client, monkeypatch):
+    monkeypatch.setenv("SWARMFORGE_ZITADEL_LOGIN_CLIENT_ID", "my-client-id-123")
+
+    resp = await api_client.get("/admin/deployment")
+
+    assert 'const LOGIN_CLIENT_ID = "my-client-id-123";' in resp.text
+
+
+@pytest.mark.asyncio
+async def test_deployment_page_escapes_the_client_id(api_client, monkeypatch):
+    # Defensive: a client_id is never going to contain a quote in
+    # practice, but this guarantees it can't break out of the JS string
+    # literal it's interpolated into even if it somehow did.
+    monkeypatch.setenv("SWARMFORGE_ZITADEL_LOGIN_CLIENT_ID", '"; alert(1); "')
+
+    resp = await api_client.get("/admin/deployment")
+
+    assert '<script>alert' not in resp.text.replace(" ", "")
+    assert r'\"; alert(1); \"' in resp.text
+
+
+@pytest.mark.asyncio
 async def test_settings_reports_add_domain_live_disabled_by_default(api_client):
     resp = await api_client.get("/v1/deployment/settings")
 

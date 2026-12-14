@@ -136,7 +136,7 @@ This registers each address you give it with Zitadel (a quick, automatic restart
 
 Setting `SWARMFORGE_EXTERNAL_HOST` by hand and running `docker compose up -d` directly still works for picking exactly one non-default address (what every address used to require); `SWARMFORGE_ZITADEL_EXTRA_ISSUERS` (comma-separated `http://host:8081` values) is what makes the API trust more than one issuer, which `dev_stack_up.sh` sets for you.
 
-`GET /v1/deployment/settings` (admin role; also at `/admin/deployment` as a small page) reports which addresses the running API currently trusts.
+`GET /v1/deployment/settings` (admin role; also at `/admin/deployment` as a small page) reports which addresses the running API currently trusts. That page's "Log in" button is a real OIDC client (Authorization Code + PKCE, registered by `deploy/ensure_login_app.py`) — see [`docs/integration/sample-login-app.md`](docs/integration/sample-login-app.md) if you want to log a person into your own client the same way.
 
 **To add another address later, live, with no restart at all** (instead of re-running `dev_stack_up.sh`), generate a Zitadel System API keypair once:
 
