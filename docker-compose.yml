@@ -235,6 +235,17 @@ services:
       # works. See deploy/ensure_login_app.py, which creates this app
       # and prints the value to set here.
       SWARMFORGE_ZITADEL_LOGIN_CLIENT_ID: ${SWARMFORGE_ZITADEL_LOGIN_CLIENT_ID:-}
+      # Org member management (/v1/members): invite, change role and
+      # remove members through Zitadel's API, as a service account whose
+      # token deploy/ensure_members_account.py writes to
+      # .swarmforge-dev/zitadel-members/members.pat (read on every call,
+      # no restart). No token there: /v1/members answers 501. The dev
+      # stack has no mail server, so invitations come back as a link
+      # for the admin to pass on ("link"); set "email" once Zitadel has
+      # SMTP set up.
+      SWARMFORGE_ZITADEL_API_TOKEN_PATH: /run/secrets/zitadel-members/members.pat
+      SWARMFORGE_ZITADEL_API_URL: http://zitadel:8080
+      SWARMFORGE_MEMBER_INVITES: ${SWARMFORGE_MEMBER_INVITES:-link}
       # Phase 4, both optional: SWARMFORGE_SECRETS_KEY encrypts
       # connector credentials (GitHub/Slack tokens) at rest — generate
       # with `python -c "from cryptography.fernet import Fernet;
@@ -274,6 +285,7 @@ services:
       # Zitadel, as ZITADEL_SYSTEMAPIUSERS above).
       - swarmforge-system-key:/run/secrets/zitadel-system:ro
       - swarmforge-deployment-state:/var/lib/swarmforge/deployment-state
+      - ./.swarmforge-dev/zitadel-members:/run/secrets/zitadel-members:ro
     cap_drop:
       - ALL
     security_opt:

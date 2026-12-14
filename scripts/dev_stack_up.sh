@@ -95,6 +95,12 @@ if docker volume inspect swarmforge-system-key >/dev/null 2>&1; then
 	fi
 fi
 
+# Where deploy/ensure_members_account.py writes the member-management
+# token (mounted read-only into the api container). Created empty here
+# so Docker mounts a directory, not a missing file.
+mkdir -p .swarmforge-dev/zitadel-members
+chmod 755 .swarmforge-dev/zitadel-members
+
 # A secrets key ring for the API and worker (saved model credentials,
 # connector tokens, and the encryption of everything handed to Temporal).
 # Generated once and kept in .swarmforge-dev/ (git-ignored), so stored
@@ -145,3 +151,13 @@ for d in "${domains[@]}"; do
     Temporal UI:      http://$d:8080
 EOF
 done
+
+if [ ! -s .swarmforge-dev/zitadel-members/members.pat ]; then
+	cat <<EOF
+
+Org member management (/v1/members) needs a Zitadel service account
+token once. With an instance admin's token (./scripts/get_admin_token.sh):
+  ZITADEL_SEED_PAT=<token> python -m deploy.ensure_members_account \\
+      --out .swarmforge-dev/zitadel-members/members.pat --world-readable
+EOF
+fi

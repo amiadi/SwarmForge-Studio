@@ -30,6 +30,7 @@ from app.api.ratelimit import limit_api_requests
 from app.api.routers import (
     connections,
     deployment,
+    members,
     model_credentials,
     runs,
     security,
@@ -64,6 +65,7 @@ app.include_router(swarms.router)
 app.include_router(runs.router)
 app.include_router(connections.router)
 app.include_router(model_credentials.router)
+app.include_router(members.router)
 app.include_router(webhooks.router)
 app.include_router(integrations_router.router)
 app.include_router(integrations_router.public_router)

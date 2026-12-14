@@ -14,7 +14,7 @@ import re
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.api.models import ConnectionKind, ModelCredentialKind, RunStatus
 
@@ -402,3 +402,55 @@ class DeploymentDomainCreate(BaseModel):
 class DeploymentDomainCreated(BaseModel):
     domain: str
     trusted_issuers: list[str]
+
+
+# --- Org members (/v1/members, backed by Zitadel) ---------------------------
+
+MemberRole = Literal["admin", "editor", "viewer"]
+_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+class MemberInvite(BaseModel):
+    email: str = Field(max_length=254)
+    role: MemberRole = "viewer"
+    given_name: str | None = Field(default=None, max_length=200)
+    family_name: str | None = Field(default=None, max_length=200)
+
+    @field_validator("email")
+    @classmethod
+    def _valid_email(cls, value: str) -> str:
+        value = value.strip()
+        if not _EMAIL.match(value):
+            raise ValueError("not an email address")
+        return value
+
+
+class MemberRoleUpdate(BaseModel):
+    role: MemberRole
+
+
+class MemberRead(BaseModel):
+    user_id: str
+    grant_id: str
+    role: str
+    roles: list[str]
+    email: str | None
+    username: str | None
+    display_name: str | None
+    state: str
+    is_you: bool = False
+
+
+class MemberInvited(MemberRead):
+    # Whether a new Zitadel user was created for this email (False: an
+    # existing user of this org was given access).
+    created: bool
+    # Link mode only (SWARMFORGE_MEMBER_INVITES=link): the invitation
+    # link to pass on. Null when Zitadel emailed it, or for an existing
+    # user, who just signs in.
+    invite_link: str | None = None
+
+
+class MemberInvitationSent(BaseModel):
+    user_id: str
+    invite_link: str | None = None

@@ -381,6 +381,56 @@ built-in defaults are the maintainer's own account), and `--org-name`,
 org id it prints, to also give that org the platform's own keys for the
 free-tier connectors.
 
+### Org members (`/v1/members`)
+
+An org's admins manage who is in it, and with which role, through the
+API instead of Zitadel's console. Zitadel stays the source of truth:
+each call is made in Zitadel by a service account
+(app/api/zitadel_members.py), so the console and the API always agree.
+
+| Call | What it does in Zitadel |
+| --- | --- |
+| `GET /v1/members` | Lists the users of the caller's org who hold a role on the SwarmForge project, with their role |
+| `POST /v1/members/invitations` `{email, role, given_name?, family_name?}` | Creates the user in the caller's org (no password) and gives them the role, then sends an invitation; an existing user of the same org just gets the role. An email that belongs to a user of another org is refused (409) |
+| `PATCH /v1/members/{user_id}` `{role}` | Changes the role |
+| `DELETE /v1/members/{user_id}` | Takes away their access (the role assignment). `?delete_user=true` also deletes their Zitadel user, only if it belongs to the caller's org |
+| `POST /v1/members/{user_id}/invitation` | Sends the invitation again |
+
+All need `admin` and act only on the caller's org. The last admin can't
+be demoted or removed (409). A user with no org has no members (409).
+A change reaches a member with their next token: a token they hold
+keeps its old roles until it expires or they sign in again. Every
+change, and every refusal, is in the audit log (`member.*`).
+
+**Invitations.** `SWARMFORGE_MEMBER_INVITES=email` (the default) has
+Zitadel email the invitation, which needs SMTP set up in Zitadel
+(console, Default settings, SMTP). `link` sends no mail: the invite
+call returns `invite_link` for the admin to pass on (the dev stack
+uses this). The link opens Zitadel's hosted login
+(`/ui/v2/login/verify`); `SWARMFORGE_ZITADEL_INVITE_URL` points it
+elsewhere.
+
+**Setup.** The API needs a Zitadel service account with the instance
+role `IAM_USER_MANAGER` and a Personal Access Token for it:
+
+```bash
+ZITADEL_SEED_PAT=<instance admin token> python -m deploy.ensure_members_account \
+    --out .swarmforge-dev/zitadel-members/members.pat --world-readable
+```
+
+The dev stack mounts that folder into the API and reads the token on
+every call, so no restart is needed. Elsewhere, set
+`SWARMFORGE_ZITADEL_API_TOKEN_PATH` to the token file and
+`SWARMFORGE_ZITADEL_API_URL` to where the API reaches Zitadel. Without
+a token, `/v1/members` answers 501 and members are managed in Zitadel's
+console as before. The project is found by name
+(`SWARMFORGE_ZITADEL_PROJECT_NAME`, default "SwarmForge Studio API") or
+by `SWARMFORGE_ZITADEL_PROJECT_ID`, and may be owned by the org or
+granted to it.
+
+Still only in Zitadel's console: SMTP and the invitation mail's text,
+sign-in methods and MFA rules, and creating a new org.
+
 ### Configuration (`app/api/config.py`)
 
 - `SWARMFORGE_ZITADEL_ISSUER` — Zitadel's externally-visible URL; must
