@@ -17,6 +17,15 @@ async def test_api_responses_carry_security_headers(api_client):
     assert "strict-transport-security" not in resp.headers
 
 
+async def test_admin_deployment_page_allows_its_own_inline_script_and_style(api_client):
+    resp = await api_client.get("/admin/deployment")
+    assert resp.status_code == 200
+    csp = resp.headers["content-security-policy"]
+    assert "script-src 'unsafe-inline'" in csp
+    assert "style-src 'unsafe-inline'" in csp
+    assert "default-src 'none'" in csp  # still locked down otherwise
+
+
 async def test_docs_page_keeps_working(api_client):
     resp = await api_client.get("/docs")
     assert resp.status_code == 200

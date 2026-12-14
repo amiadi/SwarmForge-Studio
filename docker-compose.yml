@@ -25,26 +25,29 @@
 # docker-compose.temporal.yml) remain for running just one piece during
 # development; this file is for running the whole system at once.
 #
-# Reaching this from another machine on the network (no real domain
-# configured): Zitadel resolves itself by the exact host the browser
-# used, so "localhost" only ever works from the Docker host itself. Set
-# SWARMFORGE_EXTERNAL_HOST to this host's LAN IP before starting the
-# stack to use it from elsewhere instead — e.g.
-#   SWARMFORGE_EXTERNAL_HOST=192.168.1.159 docker compose up -d
-# then open http://192.168.1.159:8081/ui/console (etc.) from any
-# machine on the network.
+# Reaching this from another machine on the network, or from more than
+# one address at once (no real domain needed): plain `docker compose up
+# -d` only ever works from `localhost`, because Zitadel resolves itself
+# by the exact Host header a request used (see ZITADEL_EXTERNALDOMAIN
+# below) and only "localhost" is registered by default. Use
+# scripts/dev_stack_up.sh instead to bring the whole stack up already
+# reachable from `localhost` *and* any LAN IP(s) or hostnames you give
+# it, API calls included, all at the same time:
+#   ./scripts/dev_stack_up.sh 192.168.1.159
+# then open http://192.168.1.159:8081 (etc.) and http://localhost:8081
+# from any machine on the network, interchangeably. See that script's
+# own header for how (it restarts `zitadel` once per address — a quick,
+# automatic step, not a manual one — then starts everything else
+# pointed at all of them via SWARMFORGE_ZITADEL_EXTRA_ISSUERS below).
 #
-# This only picks ONE value for ZITADEL_EXTERNALDOMAIN, so it's still
-# one deploy = one externally-reachable host for *API token
-# validation* (SWARMFORGE_ZITADEL_ISSUER, below): a token obtained by
-# logging in via one host's address will only be accepted by this API
-# if that same host is the one configured here. The Zitadel
-# console/login UI itself, however, is reachable from both localhost
-# and the LAN IP at the same time (see the Login v1/v2 note above) —
-# it's specifically the API's own issuer check that's still
-# single-host-at-a-time without a real domain or a reverse proxy in
-# front of everything (see the installer's `dns.mode: internal` in
-# docs/deployment/README.md for that).
+# Running `docker compose up -d` directly still works too, for plain
+# single-machine local dev, or with SWARMFORGE_EXTERNAL_HOST set to pick
+# one specific non-default address by hand (what this used to require
+# for every address). A real public domain is a separate, later step —
+# see the installer's `dns.mode: internal`/`existing` in
+# docs/deployment/README.md, which is the production path (real TLS
+# certificates, one canonical public hostname) that this dev-only
+# multi-address support doesn't attempt to replace.
 
 services:
   postgres:
@@ -149,6 +152,16 @@ services:
       ZITADEL_FIRSTINSTANCE_ORG_LOGINCLIENT_MACHINE_USERNAME: login-client
       ZITADEL_FIRSTINSTANCE_ORG_LOGINCLIENT_MACHINE_NAME: Automatically Initialized IAM_LOGIN_CLIENT
       ZITADEL_FIRSTINSTANCE_ORG_LOGINCLIENT_PAT_EXPIRATIONDATE: "2099-01-01T00:00:00Z"
+      # Lets the api service add a domain live (no restart) via the admin
+      # page at /admin/deployment, instead of only through
+      # scripts/dev_stack_up.sh's restart dance — see
+      # app/api/zitadel_system.py's docstring and
+      # scripts/zitadel_system_key.sh, which generates the keypair and
+      # prints this value. Unset by default: this feature is entirely
+      # opt-in, the public key it carries can't authenticate as any
+      # human, and no private key material is ever in this file or on
+      # Zitadel's own side.
+      ZITADEL_SYSTEMAPIUSERS: ${SWARMFORGE_ZITADEL_SYSTEMAPIUSERS_JSON:-{}}
     healthcheck:
       test: ["CMD", "/app/zitadel", "ready"]
       interval: 10s
@@ -197,7 +210,24 @@ services:
       # the internal docker-network address instead, since "localhost"
       # from inside this container means itself, not the zitadel service.
       SWARMFORGE_ZITADEL_ISSUER: http://${SWARMFORGE_EXTERNAL_HOST:-localhost}:8081
+      # Set by scripts/dev_stack_up.sh to the http://<host>:8081 form of
+      # every *other* address it registered with Zitadel, comma
+      # separated, so a token obtained by logging in via any of them is
+      # accepted here too — not just the one above. Empty (the default)
+      # means only the one issuer above is trusted, same as before.
+      SWARMFORGE_ZITADEL_EXTRA_ISSUERS: ${SWARMFORGE_ZITADEL_EXTRA_ISSUERS:-}
       SWARMFORGE_ZITADEL_JWKS_URL: http://zitadel:8080/oauth/v2/keys
+      # POST /v1/deployment/domains (app/api/routers/deployment.py): adds
+      # a domain to the running Zitadel instance live, with no restart,
+      # by signing a request as this system user with the private key
+      # below — never a password. All three empty (the default) just
+      # disables that one endpoint; everything else is unaffected. See
+      # scripts/zitadel_system_key.sh (generates the key, prints these)
+      # and app/api/zitadel_system.py (the full design and why).
+      SWARMFORGE_ZITADEL_SYSTEM_USER_ID: ${SWARMFORGE_ZITADEL_SYSTEM_USER_ID:-}
+      SWARMFORGE_ZITADEL_SYSTEM_KEY_PATH: ${SWARMFORGE_ZITADEL_SYSTEM_KEY_PATH:-/run/secrets/zitadel-system/zitadel-system-user.pem}
+      SWARMFORGE_ZITADEL_SYSTEM_API_URL: http://zitadel:8080
+      SWARMFORGE_DEPLOYMENT_STATE_PATH: /var/lib/swarmforge/deployment-state/trusted-domains.json
       # Phase 4, both optional: SWARMFORGE_SECRETS_KEY encrypts
       # connector credentials (GitHub/Slack tokens) at rest — generate
       # with `python -c "from cryptography.fernet import Fernet;
@@ -224,6 +254,14 @@ services:
     read_only: true
     tmpfs:
       - /tmp
+    volumes:
+      # Read-only, and only this container can read it at all: the key
+      # is generated directly inside this volume, owned by exactly this
+      # container's own uid:gid — see scripts/zitadel_system_key.sh.
+      # Only the public half of the pair is ever copied out of it (to
+      # Zitadel, as ZITADEL_SYSTEMAPIUSERS above).
+      - swarmforge-system-key:/run/secrets/zitadel-system:ro
+      - swarmforge-deployment-state:/var/lib/swarmforge/deployment-state
     cap_drop:
       - ALL
     security_opt:
@@ -280,3 +318,15 @@ services:
 volumes:
   swarmforge-postgres:
   zitadel-bootstrap:
+  # Just a small JSON file: which domains POST /v1/deployment/domains
+  # has added live, so they stay trusted after the api container
+  # restarts (see app/api/config.py's trusted_issuers).
+  swarmforge-deployment-state:
+  # The Zitadel system-user private key, generated directly inside this
+  # volume by scripts/zitadel_system_key.sh so it's owned by exactly the
+  # api container's own uid:gid and never touches the host filesystem —
+  # see that script and app/api/zitadel_system.py. Pinned to this exact
+  # name (compose would otherwise prefix it with the project name,
+  # which wouldn't match what that script creates).
+  swarmforge-system-key:
+    name: swarmforge-system-key

@@ -1,0 +1,191 @@
+"""Tests for app/api/routers/deployment.py."""
+
+import pytest
+
+from app.api.routers import deployment
+from app.api.zitadel_system import DomainRejected, SystemApiNotConfigured
+
+
+@pytest.mark.asyncio
+async def test_deployment_settings_reports_the_configured_issuer(api_client):
+    resp = await api_client.get("/v1/deployment/settings")
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["trusted_issuers"] == ["http://localhost:8081"]
+    assert body["api_base_urls"] == ["http://localhost:8000"]
+    assert "dev_stack_up.sh" in body["add_domain_command"]
+
+
+@pytest.mark.asyncio
+async def test_deployment_settings_lists_every_extra_issuer(api_client, monkeypatch):
+    monkeypatch.setenv(
+        "SWARMFORGE_ZITADEL_EXTRA_ISSUERS", "http://192.168.1.50:8081, http://my.domain:8081"
+    )
+
+    resp = await api_client.get("/v1/deployment/settings")
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["trusted_issuers"] == [
+        "http://localhost:8081",
+        "http://192.168.1.50:8081",
+        "http://my.domain:8081",
+    ]
+    assert body["api_base_urls"] == [
+        "http://localhost:8000",
+        "http://192.168.1.50:8000",
+        "http://my.domain:8000",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_deployment_settings_requires_admin(api_client, make_token):
+    token = make_token(roles=("viewer",))
+
+    resp = await api_client.get(
+        "/v1/deployment/settings", headers={"Authorization": f"Bearer {token}"}
+    )
+
+    assert resp.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_deployment_page_serves_without_auth(api_client):
+    # It's a static shell with no data in it; the data call it makes from
+    # the browser is the one that needs a token.
+    resp = await api_client.get("/admin/deployment")
+
+    assert resp.status_code == 200
+    assert "text/html" in resp.headers["content-type"]
+    assert "/v1/deployment/settings" in resp.text
+
+
+@pytest.mark.asyncio
+async def test_settings_reports_add_domain_live_disabled_by_default(api_client):
+    resp = await api_client.get("/v1/deployment/settings")
+
+    assert resp.json()["can_add_domain_live"] is False
+
+
+@pytest.mark.asyncio
+async def test_settings_reports_add_domain_live_enabled_when_configured(
+    api_client, monkeypatch
+):
+    monkeypatch.setenv("SWARMFORGE_ZITADEL_SYSTEM_USER_ID", "sys-user")
+    monkeypatch.setenv("SWARMFORGE_ZITADEL_SYSTEM_KEY_PATH", "/run/secrets/key.pem")
+    monkeypatch.setenv("SWARMFORGE_ZITADEL_SYSTEM_API_URL", "http://zitadel:8080")
+    monkeypatch.setenv("SWARMFORGE_DEPLOYMENT_STATE_PATH", "/tmp/deployment-state.json")
+
+    resp = await api_client.get("/v1/deployment/settings")
+
+    assert resp.json()["can_add_domain_live"] is True
+
+
+@pytest.mark.asyncio
+async def test_add_domain_disabled_by_default(api_client):
+    resp = await api_client.post("/v1/deployment/domains", json={"domain": "my.host"})
+
+    assert resp.status_code == 501
+
+
+@pytest.mark.asyncio
+async def test_add_domain_requires_admin(api_client, make_token):
+    token = make_token(roles=("viewer",))
+
+    resp = await api_client.post(
+        "/v1/deployment/domains",
+        json={"domain": "my.host"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert resp.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_add_domain_rejects_a_malformed_domain(api_client, monkeypatch):
+    monkeypatch.setenv("SWARMFORGE_ZITADEL_SYSTEM_USER_ID", "sys-user")
+    monkeypatch.setenv("SWARMFORGE_ZITADEL_SYSTEM_KEY_PATH", "/run/secrets/key.pem")
+    monkeypatch.setenv("SWARMFORGE_ZITADEL_SYSTEM_API_URL", "http://zitadel:8080")
+    monkeypatch.setenv("SWARMFORGE_DEPLOYMENT_STATE_PATH", "/tmp/deployment-state.json")
+
+    async def fake_add(settings, domain):
+        raise DomainRejected("domain must be a bare hostname or IP address")
+
+    monkeypatch.setattr(deployment, "add_instance_domain", fake_add)
+
+    resp = await api_client.post(
+        "/v1/deployment/domains", json={"domain": "http://evil.example/x"}
+    )
+
+    assert resp.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_add_domain_translates_a_zitadel_failure_to_502(api_client, monkeypatch):
+    monkeypatch.setenv("SWARMFORGE_ZITADEL_SYSTEM_USER_ID", "sys-user")
+    monkeypatch.setenv("SWARMFORGE_ZITADEL_SYSTEM_KEY_PATH", "/run/secrets/key.pem")
+    monkeypatch.setenv("SWARMFORGE_ZITADEL_SYSTEM_API_URL", "http://zitadel:8080")
+    monkeypatch.setenv("SWARMFORGE_DEPLOYMENT_STATE_PATH", "/tmp/deployment-state.json")
+
+    async def fake_add(settings, domain):
+        raise RuntimeError("zitadel is unreachable")
+
+    monkeypatch.setattr(deployment, "add_instance_domain", fake_add)
+
+    resp = await api_client.post("/v1/deployment/domains", json={"domain": "my.host"})
+
+    assert resp.status_code == 502
+
+
+@pytest.mark.asyncio
+async def test_add_domain_persists_and_returns_the_new_issuer(api_client, monkeypatch, tmp_path):
+    state_file = tmp_path / "deployment-state.json"
+    monkeypatch.setenv("SWARMFORGE_ZITADEL_SYSTEM_USER_ID", "sys-user")
+    monkeypatch.setenv("SWARMFORGE_ZITADEL_SYSTEM_KEY_PATH", "/run/secrets/key.pem")
+    monkeypatch.setenv("SWARMFORGE_ZITADEL_SYSTEM_API_URL", "http://zitadel:8080")
+    monkeypatch.setenv("SWARMFORGE_DEPLOYMENT_STATE_PATH", str(state_file))
+
+    async def fake_add(settings, domain):
+        return domain
+
+    monkeypatch.setattr(deployment, "add_instance_domain", fake_add)
+
+    resp = await api_client.post("/v1/deployment/domains", json={"domain": "my.new.host"})
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["domain"] == "my.new.host"
+    assert body["trusted_issuers"][-1] == "http://my.new.host:8081"
+
+    # Survives a fresh Settings() object, same as a process restart would.
+    settings_resp = await api_client.get("/v1/deployment/settings")
+    assert settings_resp.json()["trusted_issuers"][-1] == "http://my.new.host:8081"
+
+
+@pytest.mark.asyncio
+async def test_add_domain_writes_an_audit_event_on_success(api_client, monkeypatch, tmp_path):
+    monkeypatch.setenv("SWARMFORGE_ZITADEL_SYSTEM_USER_ID", "sys-user")
+    monkeypatch.setenv("SWARMFORGE_ZITADEL_SYSTEM_KEY_PATH", "/run/secrets/key.pem")
+    monkeypatch.setenv("SWARMFORGE_ZITADEL_SYSTEM_API_URL", "http://zitadel:8080")
+    monkeypatch.setenv("SWARMFORGE_DEPLOYMENT_STATE_PATH", str(tmp_path / "state.json"))
+
+    async def fake_add(settings, domain):
+        return domain
+
+    monkeypatch.setattr(deployment, "add_instance_domain", fake_add)
+
+    await api_client.post("/v1/deployment/domains", json={"domain": "audited.host"})
+
+    events = await api_client.get("/v1/audit/events?action=deployment.domain.add")
+    bodies = events.json()
+    assert any(
+        e["resource_id"] == "audited.host" and e["outcome"] == "success" for e in bodies
+    )
+
+
+def test_system_api_not_configured_is_raised_without_crashing():
+    # Sanity check on the exception types the router translates — a plain
+    # import/construct check, not an httpx call.
+    assert issubclass(SystemApiNotConfigured, RuntimeError)
+    assert issubclass(DomainRejected, ValueError)
