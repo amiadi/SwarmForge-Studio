@@ -3,7 +3,7 @@
 # sources work, SwarmForge's dashboards and alert rules are loaded, and
 # real metrics, logs and traces from the stack have arrived.
 #
-#   GRAFANA_PASSWORD=... scripts/check_observability.sh https://grafana.example.internal [curl options...]
+#   GRAFANA_PASSWORD=... [CHECK_RUNS=1] scripts/check_observability.sh https://grafana.example.internal [curl options...]
 #
 # Extra arguments go to every curl call, for example
 #   --cacert ~/.swarmforge/certs/ca.crt --resolve grafana.example.internal:443:10.0.0.5
@@ -74,4 +74,14 @@ wait_for "worker metrics" prom 'up{job="temporal-worker"} == 1' "$@"
 wait_for "API metrics" prom 'http_server_request_duration_seconds_count{service_name="swarmforge-api"}' "$@"
 wait_for "API logs in Loki" loki "$@"
 wait_for "API traces in Tempo" tempo "$@"
+
+# With CHECK_RUNS=1, also wait for a swarm run's metrics: the Temporal
+# SDK's workflow and activity metrics and SwarmForge's agent-turn and
+# model-call metrics (start a run first; it may fail, that still counts).
+if [ "${CHECK_RUNS:-0}" = 1 ]; then
+    wait_for "workflow metrics" prom 'temporal_workflow_completed{workflow_type="SwarmWorkflow"}' "$@"
+    wait_for "activity metrics" prom 'temporal_activity_execution_latency_count{activity_type="run_agent_step"}' "$@"
+    wait_for "agent turn metrics" prom 'swarmforge_agent_turn_duration_seconds_count' "$@"
+    wait_for "model call metrics" prom 'gen_ai_client_operation_duration_seconds_count' "$@"
+fi
 echo "monitoring works"
