@@ -86,10 +86,17 @@ capabilities:
     {{- include "swarmforge.pgEnv" .root | nindent 4 }}
     - name: SWARMFORGE_DATABASES
       value: {{ .databases | quote }}
+  # psql only reads: run it as the image's postgres user (999), read-only.
   securityContext:
-    allowPrivilegeEscalation: false
-    capabilities:
-      drop: ["ALL"]
+    runAsNonRoot: true
+    runAsUser: 999
+    runAsGroup: 999
+    seccompProfile:
+      type: RuntimeDefault
+    {{- include "swarmforge.containerSecurity" . | nindent 4 }}
+  resources:
+    requests: {cpu: 10m, memory: 32Mi}
+    limits: {memory: 128Mi}
   volumeMounts:
     - name: db-init
       mountPath: /scripts

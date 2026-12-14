@@ -61,6 +61,9 @@ spec:
       imagePullSecrets: {{- toYaml . | nindent 8 }}
       {{- end }}
       enableServiceLinks: false
+      # The Temporal images run as their "temporal" user (1000).
+      securityContext:
+        {{- include "swarmforge.podSecurityAs" (dict "uid" 1000 "gid" 1000) | nindent 8 }}
       initContainers:
         {{- include "swarmforge.dbInit" (dict "root" . "databases" "") | nindent 8 }}
         # Creates or upgrades Temporal's two databases before the server
@@ -71,10 +74,11 @@ spec:
           command: ["/bin/sh", "/setup/temporal-schema.sh"]
           env:
             {{- include "swarmforge.temporalDbEnv" . | nindent 12 }}
+          resources:
+            requests: {cpu: 10m, memory: 64Mi}
+            limits: {memory: 256Mi}
           securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop: ["ALL"]
+            {{- include "swarmforge.containerSecurity" . | nindent 12 }}
           volumeMounts:
             - name: setup
               mountPath: /setup
