@@ -97,6 +97,9 @@ class SwarmWorkflowInput:
     # Phase 5: the swarm's org (or `personal:<user id>`) — see
     # RunAgentStepInput.org_id.
     org_id: str | None = None
+    # The API's run id, so each agent turn can record its live events
+    # against it (app/durable/run_events.py). Not a secret.
+    run_id: str | None = None
 
 
 @dataclass
@@ -171,6 +174,8 @@ class SwarmWorkflow:
                 owner_user_id=input.owner_user_id,
                 tool_policy=input.tool_policy,
                 org_id=input.org_id,
+                run_id=input.run_id,
+                step=step_count,
             )
             try:
                 output = await workflow.execute_activity(
@@ -190,6 +195,9 @@ class SwarmWorkflow:
                     task=input.task,
                     steps=[{"agent": s.agent, "output": s.output} for s in steps],
                     step_count=step_count,
+                    run_id=input.run_id,
+                    org_id=input.org_id,
+                    agent_name=agent.name,
                 )
                 try:
                     routed = await workflow.execute_activity(

@@ -33,13 +33,20 @@ from app.api.models import (
     ConnectionKind,
     ModelCredential,
     Run,
+    RunEvent,
     RunStatus,
     SwarmDefinition,
 )
-from app.api.schemas import ConnectionCreate, CredentialIn, SwarmDefinitionCreate
+from app.api.schemas import (
+    ConnectionCreate,
+    CredentialIn,
+    RunEventRead,
+    SwarmDefinitionCreate,
+)
 from app.api.secrets import decrypt_secret, encrypt_secret
 from app.connectors import deliver_webhook, generate_webhook_token, hash_webhook_token
 from app.durable.codec import data_converter
+from app.durable.run_events import decode_payload
 from app.durable.workflows import (
     SwarmAgentConfig,
     SwarmWorkflow,
@@ -191,6 +198,7 @@ def _workflow_input(
     credential: CredentialIn,
     owner_user_id: str | None = None,
     tool_policy: dict | None = None,
+    run_id: str | None = None,
 ) -> SwarmWorkflowInput:
     return SwarmWorkflowInput(
         task=task,
@@ -205,6 +213,7 @@ def _workflow_input(
         owner_user_id=owner_user_id,
         tool_policy=tool_policy,
         org_id=swarm.org_id,
+        run_id=run_id,
     )
 
 
@@ -244,7 +253,12 @@ async def start_run(
     await client.start_workflow(
         SwarmWorkflow.run,
         _workflow_input(
-            swarm, task, credential, owner_user_id, policy.to_dict() if policy else None
+            swarm,
+            task,
+            credential,
+            owner_user_id,
+            policy.to_dict() if policy else None,
+            run_id=run.id,
         ),
         id=workflow_id,
         task_queue=TASK_QUEUE,
@@ -290,6 +304,37 @@ async def get_run(session: AsyncSession, org_id: str, run_id: str) -> Run:
     if run.status in (RunStatus.pending, RunStatus.running) and run.temporal_workflow_id:
         await _sync_run_from_temporal(session, run)
     return run
+
+
+async def list_run_events(
+    session: AsyncSession,
+    org_id: str,
+    run_id: str,
+    after: int = 0,
+    limit: int | None = None,
+) -> list[RunEventRead]:
+    """A run's live events with an id above `after`, oldest first,
+    decrypted. Filtered by org like every other read: the caller has
+    already checked the run is theirs, this makes sure of it again."""
+    rows = await session.scalars(
+        select(RunEvent)
+        .where(RunEvent.run_id == run_id, RunEvent.org_id == org_id, RunEvent.id > after)
+        .order_by(RunEvent.id)
+        .limit(limit)
+    )
+    return [
+        RunEventRead(
+            id=row.id,
+            run_id=row.run_id,
+            type=row.type,
+            agent=row.agent,
+            step=row.step,
+            attempt=row.attempt,
+            created_at=row.created_at,
+            data=decode_payload(row.encrypted_payload),
+        )
+        for row in rows.all()
+    ]
 
 
 async def _sync_run_from_temporal(session: AsyncSession, run: Run) -> None:

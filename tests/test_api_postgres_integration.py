@@ -203,3 +203,41 @@ async def test_concurrent_run_syncs_notify_once_against_real_postgres(postgres_s
 
     assert notify.await_count == 1
     assert run_b.status == RunStatus.succeeded
+
+
+async def test_run_events_are_written_in_order_and_listed_by_org_against_real_postgres(
+    postgres_session_factory,
+):
+    from app.durable.run_events import RunEventRecorder
+
+    async with postgres_session_factory() as session:
+        swarm = await service.create_swarm(
+            session,
+            "org-pg-test",
+            SwarmDefinitionCreate(
+                name="pg-events-swarm",
+                agents=[AgentConfigIn(name="planner", model="m", system_prompt="s")],
+            ),
+        )
+        run = Run(
+            org_id="org-pg-test",
+            swarm_id=swarm.id,
+            task="t",
+            status=RunStatus.running,
+            created_at=datetime.now(timezone.utc),
+            updated_at=datetime.now(timezone.utc),
+        )
+        session.add(run)
+        await session.commit()
+        run_id = run.id
+
+    async with RunEventRecorder(run_id, "org-pg-test", "planner", step=1) as recorder:
+        for n in range(20):
+            recorder.emit("tool_call", {"n": n})
+
+    async with postgres_session_factory() as session:
+        events = await service.list_run_events(session, "org-pg-test", run_id)
+        assert [e.data["n"] for e in events] == list(range(20))
+        assert await service.list_run_events(session, "org-other", run_id) == []
+        later = await service.list_run_events(session, "org-pg-test", run_id, after=events[9].id)
+        assert [e.data["n"] for e in later] == list(range(10, 20))

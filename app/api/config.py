@@ -165,6 +165,13 @@ class Settings(BaseSettings):
     # and load balancers don't close an idle connection.
     run_events_poll_seconds: float = 2.0
     run_events_heartbeat_seconds: float = 15.0
+    # What a run's live events (app/durable/run_events.py) keep of each
+    # step. "full": the model's text, tool arguments and tool results,
+    # redacted and cut to `run_event_max_chars` per field, encrypted at
+    # rest. "metadata": only who did what, when and how long it took —
+    # names, outcomes and sizes, no content. Set on the worker.
+    run_events_detail: str = "full"
+    run_event_max_chars: int = 4000
 
     def trusted_issuers(self) -> list[str]:
         """Every issuer value this API accepts on a token's `iss`

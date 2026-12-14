@@ -148,13 +148,52 @@ Endpoints:
   on read, not a background poller)
 - `GET /v1/runs/{id}/events` — follow one run live, as Server-Sent Events
   (`text/event-stream`): an `event: run` with the same JSON as
-  `GET /v1/runs/{id}` right away, another on every status change, then the
-  stream closes once the run is `succeeded` or `failed`. A `: keep-alive`
-  comment goes out while nothing changes. The open stream re-syncs from
-  Temporal every `SWARMFORGE_RUN_EVENTS_POLL_SECONDS` (default 2), keep-alives
-  every `SWARMFORGE_RUN_EVENTS_HEARTBEAT_SECONDS` (default 15). Browsers'
+  `GET /v1/runs/{id}` right away and again on every status change, and,
+  in between, one event per thing an agent did (see "Live agent events"
+  below). It replays what already happened first, so a viewer who joins
+  midway sees the run from the start; a client that reconnects with a
+  `Last-Event-ID` header, or `?after=<id>`, gets only what came after.
+  The stream closes once the run is `succeeded` or `failed`, after every
+  agent event. A `: keep-alive` comment goes out while nothing changes.
+  The open stream checks for new events and re-syncs from Temporal every
+  `SWARMFORGE_RUN_EVENTS_POLL_SECONDS` (default 2), keep-alives every
+  `SWARMFORGE_RUN_EVENTS_HEARTBEAT_SECONDS` (default 15). Browsers'
   built-in `EventSource` can't send the bearer token, so read it with
   `fetch()` or an SSE client that supports headers.
+- `GET /v1/runs/{id}/timeline?after=&limit=` — the same agent events as a
+  JSON list (oldest first, up to 1000 a page), for loading a finished
+  run's history in one request
+
+### Live agent events
+
+Each agent turn runs as one Temporal activity, so the activity itself
+records what happens inside it (`app/durable/run_events.py`, table
+`run_events`, migration 0007) and the event stream above sends those
+rows as they arrive. Every event has `id` (orders the run's events, and
+is the SSE `id:`), `type`, `agent`, `step` (the turn's number in the
+run), `attempt` (a retried turn's events have a higher attempt) and
+`data`:
+
+| `type` | `data` |
+| --- | --- |
+| `agent_started` | `model`, `tools` |
+| `model_response` | `round`, `content`, `tool_calls` (`id`, `name`, `arguments`); the last one of a turn has no tool calls |
+| `tool_call` | `round`, `call_id`, `tool`, `arguments` |
+| `tool_result` | `round`, `call_id`, `tool`, `outcome` (`ok`, `error`, `timeout`, `unknown_tool`), `result`, `duration_ms` |
+| `agent_finished` | `output`, `duration_ms` |
+| `agent_failed` | `error`, `error_type`, `retryable`, `duration_ms` |
+| `routed` | `next_agent` (null = the default next agent) |
+
+Who can read them: whoever can read the run (its org's `viewer`s and up,
+or the one user of a personal scope). What they hold: never a credential,
+the system prompt or the task; every string is redacted like the audit
+log's details and cut to `SWARMFORGE_RUN_EVENT_MAX_CHARS` (default 4000).
+`SWARMFORGE_RUN_EVENTS_DETAIL=metadata` (on the worker) keeps no content
+at all, only names, outcomes, sizes and timings. Payloads are encrypted
+at rest with the secrets key ring, and key rotation (`python -m
+app.security.secrets_cli`) re-encrypts them with the rest. Writing an
+event is best-effort: a failed write is logged and never fails the run.
+Events are kept as long as their run; there's no retention job yet.
 
 A run's final status is written with a conditional update (only from
 `pending`/`running`), so however many readers sync the same run at once,

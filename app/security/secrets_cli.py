@@ -29,7 +29,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.api import secrets
-from app.api.models import Connection, ModelCredential
+from app.api.models import Connection, ModelCredential, RunEvent
 from app.integrations.models import OAuthState, UserConnection
 from app.security.audit import ACTOR_SYSTEM, PLATFORM_ORG, record_event
 
@@ -39,6 +39,7 @@ ENCRYPTED_COLUMNS: list[tuple[Any, str, str]] = [
     (ModelCredential, "id", "encrypted_secret"),
     (UserConnection, "id", "encrypted_tokens"),
     (OAuthState, "state_hash", "pending_result"),
+    (RunEvent, "id", "encrypted_payload"),
 ]
 
 

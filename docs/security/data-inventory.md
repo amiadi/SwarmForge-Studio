@@ -8,6 +8,7 @@
 | Run records (task, status, result) | Postgres `runs` | Org-scoped | Until deleted by the operator |
 | Run inputs and outputs (task, agent outputs, an inline LLM credential if one was sent) | Temporal workflow history | Encrypted payloads (Fernet, key ring) when a key is configured; access to Temporal | Temporal namespace retention |
 | Saved model credentials (LLM keys, self-hosted server addresses) | Postgres `model_credentials` | Key in `encrypted_secret` (Fernet, key ring), org-scoped, admin-only changes, audited | Until deleted |
+| Live run events (model replies, tool arguments and results, agent outputs) | Postgres `run_events` | Redacted and cut to `SWARMFORGE_RUN_EVENT_MAX_CHARS`, or content-free with `SWARMFORGE_RUN_EVENTS_DETAIL=metadata`; payload encrypted (Fernet, key ring); org-scoped, readable by whoever can read the run | As long as the run |
 | Org connector secrets | Postgres `connections.encrypted_secret` | Fernet, key ring | Until the connection is deleted |
 | Generic webhook trigger token | Postgres `connections.token_hash` | SHA-256 only, raw token shown once | Until deleted |
 | Personal OAuth tokens | Postgres `user_connections.encrypted_tokens` | Fernet, key ring | Until the user disconnects |

@@ -12,7 +12,7 @@ it with `kind="stored"` — or names nothing and gets its scope's default.
 
 import re
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -163,6 +163,21 @@ class RunRead(BaseModel):
     updated_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class RunEventRead(BaseModel):
+    """One live event of a run (app/durable/run_events.py has the types
+    and what `data` holds for each). `id` orders a run's events and is
+    the SSE event id to resume from."""
+
+    id: int
+    run_id: str
+    type: str
+    agent: str | None = None
+    step: int | None = None
+    attempt: int = 1
+    created_at: datetime
+    data: dict[str, Any] = {}
 
 
 # --- Saved model credentials ---------------------------------------------------

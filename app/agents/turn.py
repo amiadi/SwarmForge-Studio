@@ -7,6 +7,7 @@ drive the tool-calling loop for any provider.
 
 import logging
 import time
+from collections.abc import Callable
 from typing import Any
 
 from opentelemetry import trace
@@ -33,12 +34,20 @@ class MaxToolRoundsExceeded(RuntimeError):
     """
 
 
+# Receives (event type, data) as the turn goes: see
+# app/durable/run_events.py for the types. Only ever told what the model
+# said and what the tools were given and returned — never the credential,
+# the system prompt or the context.
+EventSink = Callable[[str, dict[str, Any]], None]
+
+
 def run_agent_turn(
     provider: LLMProvider,
     credential: Credential,
     agent: AgentSpec,
     context: str,
     limits: ExecutionLimits | None = None,
+    on_event: EventSink | None = None,
 ) -> str:
     """Calls the model, running any tool calls it asks for, until it gives
     a final text answer or `agent.max_tool_rounds` is exhausted.
@@ -47,6 +56,10 @@ def run_agent_turn(
     under `limits` (the platform's defaults when None): a timeout, an
     output cap, redacted errors, and a separate process for tools marked
     `isolate`.
+
+    `on_event`, when given, hears about each model reply, tool call and
+    tool result as it happens (the live run view). A sink that raises is
+    ignored: watching a run must never break it.
     """
     started = time.perf_counter()
     labels = {"model": m.model_label(agent.model)}
@@ -61,7 +74,9 @@ def run_agent_turn(
         },
     ) as span:
         try:
-            answer, rounds = _run_turn(provider, credential, agent, context, limits)
+            answer, rounds = _run_turn(
+                provider, credential, agent, context, limits, _safe_sink(on_event)
+            )
         except MaxToolRoundsExceeded:
             m.AGENT_TURN_DURATION.record(
                 time.perf_counter() - started, {**labels, "outcome": "max_tool_rounds"}
@@ -80,12 +95,25 @@ def run_agent_turn(
         return answer
 
 
+def _safe_sink(on_event: EventSink | None) -> EventSink:
+    def emit(type: str, data: dict[str, Any]) -> None:
+        if on_event is None:
+            return
+        try:
+            on_event(type, data)
+        except Exception:
+            logger.warning("run event sink failed for %s", type, exc_info=True)
+
+    return emit
+
+
 def _run_turn(
     provider: LLMProvider,
     credential: Credential,
     agent: AgentSpec,
     context: str,
     limits: ExecutionLimits | None,
+    emit: EventSink,
 ) -> tuple[str, int]:
     limits = limits or ExecutionLimits.from_settings()
     tools_by_name = {tool.name: tool for tool in agent.tools}
@@ -99,6 +127,17 @@ def _run_turn(
     for round_number in range(1, agent.max_tool_rounds + 1):
         kwargs = {"tools": tool_schemas} if tool_schemas else {}
         response = _complete(provider, credential, agent.model, messages, kwargs)
+        emit(
+            "model_response",
+            {
+                "round": round_number,
+                "content": response.content,
+                "tool_calls": [
+                    {"id": call.id, "name": call.name, "arguments": call.arguments}
+                    for call in response.tool_calls
+                ],
+            },
+        )
         if not response.tool_calls:
             return response.content, round_number
 
@@ -106,7 +145,30 @@ def _run_turn(
             LLMMessage(role="assistant", content=response.content, tool_calls=response.tool_calls)
         )
         for call in response.tool_calls:
-            result = _call_tool(tools_by_name.get(call.name), call.name, call.arguments, limits)
+            emit(
+                "tool_call",
+                {
+                    "round": round_number,
+                    "call_id": call.id,
+                    "tool": call.name,
+                    "arguments": call.arguments,
+                },
+            )
+            started = time.perf_counter()
+            result, outcome = _call_tool(
+                tools_by_name.get(call.name), call.name, call.arguments, limits
+            )
+            emit(
+                "tool_result",
+                {
+                    "round": round_number,
+                    "call_id": call.id,
+                    "tool": call.name,
+                    "outcome": outcome,
+                    "result": result,
+                    "duration_ms": round((time.perf_counter() - started) * 1000),
+                },
+            )
             messages.append(
                 LLMMessage(role="tool", content=result, tool_call_id=call.id, name=call.name)
             )
@@ -175,7 +237,10 @@ def _complete(
         return response
 
 
-def _call_tool(tool: Any, name: str, arguments: dict, limits: ExecutionLimits) -> str:
+def _call_tool(
+    tool: Any, name: str, arguments: dict, limits: ExecutionLimits
+) -> tuple[str, str]:
+    """Runs one tool call; returns (what to tell the model, outcome)."""
     started = time.perf_counter()
     tool_label = m.bounded("tool", name) if tool is not None else "unknown"
     with tracer.start_as_current_span(
@@ -205,4 +270,4 @@ def _call_tool(tool: Any, name: str, arguments: dict, limits: ExecutionLimits) -
         m.TOOL_CALL_DURATION.record(
             time.perf_counter() - started, {"tool": tool_label, "outcome": outcome}
         )
-        return result
+        return result, outcome
