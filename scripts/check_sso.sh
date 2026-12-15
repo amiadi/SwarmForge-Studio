@@ -45,11 +45,13 @@ printf 'Authorization: Bearer %s\n' "$ZITADEL_ADMIN_TOKEN" >"$admin_header"
 printf 'Authorization: Bearer %s\n' "$LOGIN_CLIENT_TOKEN" >"$login_header"
 app_id=""
 cleanup() {
-    for id in $(cat "$work/users" 2>/dev/null); do
-        # shellcheck disable=SC2086
-        curl -fsS -X DELETE -H "@$admin_header" -H "x-zitadel-orgid: $ORG_ID" $opts \
-            "$auth/management/v1/users/$id" >/dev/null || true
-    done
+    if [ -f "$work/users" ]; then
+        while read -r id; do
+            # shellcheck disable=SC2086
+            curl -fsS -X DELETE -H "@$admin_header" -H "x-zitadel-orgid: $ORG_ID" $opts \
+                "$auth/management/v1/users/$id" >/dev/null </dev/null || true
+        done <"$work/users"
+    fi
     # shellcheck disable=SC2086
     if [ -n "$app_id" ]; then
         curl -fsS -X DELETE -H "@$admin_header" -H "x-zitadel-orgid: $ORG_ID" $opts \
