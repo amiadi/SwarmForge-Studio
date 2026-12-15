@@ -295,3 +295,20 @@ def test_zitadels_nanosecond_times_are_read():
         2027, 1, 2, 3, 4, 5, 123456, tzinfo=timezone.utc
     )
     assert ema._parse_time("2027-01-02T03:04:05Z").year == 2027
+
+
+def test_the_admin_api_account_has_its_own_name_role_and_token_env(
+    zitadel, monkeypatch, capsys
+):
+    monkeypatch.setenv("ZITADEL_SEED_PAT", ADMIN)
+    monkeypatch.setenv("SWARMFORGE_MEMBERS_TOKEN", "not-this-one")
+    monkeypatch.setenv("SWARMFORGE_ADMIN_API_TOKEN", "")
+    try:
+        ema.main(["--account", "admin", "--json", "--if-needed", "--revoke-others"])
+        result = json.loads(capsys.readouterr().out.strip())
+        assert ema.USERNAME == "swarmforge-admin-api"
+        assert zitadel.role == ["IAM_OWNER"]
+        assert result["changed"] is True and result["token"].startswith("new-token")
+    finally:
+        ema.use_account("members")
+    assert ema.USERNAME == "swarmforge-members" and ema.ROLE == "IAM_USER_MANAGER"

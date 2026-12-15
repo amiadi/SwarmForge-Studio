@@ -42,6 +42,14 @@ Credentials:
 Usage (dev stack):
   ZITADEL_SEED_PAT=<token> python -m deploy.ensure_members_account \\
       --out .swarmforge-dev/zitadel-members/members.pat --world-readable
+
+`--account admin` does the same for the system admin API's settings
+account instead (app/admin/zitadel.py): a machine user
+`swarmforge-admin-api` with the instance role `IAM_OWNER`, which may
+change the instance's sign-in settings, identity providers and mail
+server. Its token goes where the API reads
+SWARMFORGE_ZITADEL_ADMIN_TOKEN_PATH; for `--json` the current one comes
+from SWARMFORGE_ADMIN_API_TOKEN. See docs/deployment/admin-api.md.
 """
 
 from __future__ import annotations
@@ -62,6 +70,35 @@ USERNAME = "swarmforge-members"
 ROLE = "IAM_USER_MANAGER"
 SERVICE_ACCOUNT_DIR = Path("/var/run/secrets/kubernetes.io/serviceaccount")
 ROLLOUT_ANNOTATION = "swarmforge.io/members-token"
+TOKEN_ENV = "SWARMFORGE_MEMBERS_TOKEN"
+
+# --account NAME: (user name, instance role, rollout annotation, env var
+# holding the current token for --json)
+ACCOUNTS = {
+    "members": (USERNAME, ROLE, ROLLOUT_ANNOTATION, TOKEN_ENV),
+    "admin": (
+        "swarmforge-admin-api",
+        "IAM_OWNER",
+        "swarmforge.io/admin-api-token",
+        "SWARMFORGE_ADMIN_API_TOKEN",
+    ),
+}
+
+DESCRIPTIONS = {
+    "swarmforge-members": (
+        "SwarmForge member management",
+        "Used by the SwarmForge API to invite and manage org members",
+    ),
+    "swarmforge-admin-api": (
+        "SwarmForge admin API",
+        "Used by the SwarmForge API to change sign-in and mail settings for system admins",
+    ),
+}
+
+
+def use_account(name: str) -> None:
+    global USERNAME, ROLE, ROLLOUT_ANNOTATION, TOKEN_ENV
+    USERNAME, ROLE, ROLLOUT_ANNOTATION, TOKEN_ENV = ACCOUNTS[name]
 
 
 def _log(message: str) -> None:
@@ -140,8 +177,8 @@ def find_or_create_account(pat: str) -> Account:
         "/management/v1/users/machine",
         {
             "userName": USERNAME,
-            "name": "SwarmForge member management",
-            "description": "Used by the SwarmForge API to invite and manage org members",
+            "name": DESCRIPTIONS[USERNAME][0],
+            "description": DESCRIPTIONS[USERNAME][1],
             "accessTokenType": "ACCESS_TOKEN_TYPE_BEARER",
         },
     )
@@ -253,7 +290,7 @@ class EnvStore:
     stdout (in main)."""
 
     def read(self) -> str:
-        return os.environ.get("SWARMFORGE_MEMBERS_TOKEN", "").strip()
+        return os.environ.get(TOKEN_ENV, "").strip()
 
     def write(self, token: str, token_id: str) -> None:
         pass
@@ -263,9 +300,10 @@ class KubernetesSecretStore:
     """Key `token` of a Secret in the pod's own namespace, read and
     written with the pod's service account."""
 
-    def __init__(self, name: str, rollout: str | None) -> None:
+    def __init__(self, name: str, rollout: str | None, annotation: str | None = None) -> None:
         self.name = name
         self.rollout = rollout
+        self.annotation = annotation
         host = os.environ.get("KUBERNETES_SERVICE_HOST", "kubernetes.default.svc")
         port = os.environ.get("KUBERNETES_SERVICE_PORT", "443")
         if ":" in host:
@@ -302,7 +340,7 @@ class KubernetesSecretStore:
                 "name": self.name,
                 "namespace": self.namespace,
                 "labels": {"app.kubernetes.io/part-of": "swarmforge"},
-                "annotations": {ROLLOUT_ANNOTATION: token_id},
+                "annotations": {self.annotation or ROLLOUT_ANNOTATION: token_id},
             },
             "type": "Opaque",
             "data": {"token": base64.b64encode(token.encode()).decode()},
@@ -317,8 +355,9 @@ class KubernetesSecretStore:
         response.raise_for_status()
         _log(f"Wrote the token to Secret {self.namespace}/{self.name}")
         if self.rollout:
+            annotation = self.annotation or ROLLOUT_ANNOTATION
             patch = {
-                "spec": {"template": {"metadata": {"annotations": {ROLLOUT_ANNOTATION: token_id}}}}
+                "spec": {"template": {"metadata": {"annotations": {annotation: token_id}}}}
             }
             response = self.client.patch(
                 f"{self.base}/apis/apps/v1/namespaces/{self.namespace}/deployments/{self.rollout}",
@@ -401,6 +440,13 @@ def main(argv: list[str] | None = None) -> None:
         help="Kubernetes Secret to keep the token in (key: token)",
     )
     parser.add_argument("--k8s-rollout", help="Deployment to restart after a new token")
+    parser.add_argument(
+        "--account",
+        choices=sorted(ACCOUNTS),
+        default="members",
+        help="members: member management (IAM_USER_MANAGER, the default); "
+        "admin: the admin API's settings account (IAM_OWNER)",
+    )
     parser.add_argument("--days", type=int, default=365, help="token lifetime (default 365)")
     parser.add_argument("--world-readable", action="store_true")
     parser.add_argument(
@@ -414,6 +460,7 @@ def main(argv: list[str] | None = None) -> None:
         "--revoke-others", action="store_true", help="delete the account's other tokens"
     )
     args = parser.parse_args(argv)
+    use_account(args.account)
 
     admin = os.environ.get("ZITADEL_SEED_PAT", "").strip()
     if not admin and not args.if_needed:
