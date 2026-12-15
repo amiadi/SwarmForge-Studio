@@ -1,13 +1,15 @@
 {{- if .Values.adminApi.configure }}
 {{- $secret := .Values.secrets.existingSecret -}}
-# The system admin API's service accounts with Helm alone
-# (adminApi.configure): after every install and upgrade, a Job keeps a
-# valid token of the Zitadel account `swarmforge-admin-api`
-# (deploy/ensure_members_account.py --account admin) and, with
-# observability on, of the Grafana service account
-# (deploy/ensure_grafana_access.py) in their Secrets, and restarts the api
-# Deployment when it made a new one. Idempotent. Its service account may
-# only read and write those Secrets and restart the api Deployment.
+{{- /*
+The system admin API's service accounts with Helm alone
+(adminApi.configure): after every install and upgrade, a Job keeps a
+valid token of the Zitadel account `swarmforge-admin-api`
+(deploy/ensure_members_account.py --account admin) and, with
+observability on, of the monitoring service account
+(deploy/ensure_grafana_access.py) in their Secrets, and restarts the api
+Deployment when it made a new one. Idempotent. Its service account may
+only read and write those Secrets and restart the api Deployment.
+*/}}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -26,7 +28,9 @@ rules:
     resources: ["secrets"]
     resourceNames:
       - {{ .Values.adminApi.zitadelSecretName | quote }}
+      {{- if .Values.observability.enabled }}
       - {{ .Values.adminApi.grafanaSecretName | quote }}
+      {{- end }}
     verbs: ["get", "update"]
   # Kubernetes can't limit "create" to a name: the first run creates them.
   - apiGroups: [""]
