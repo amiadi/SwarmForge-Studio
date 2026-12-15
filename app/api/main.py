@@ -15,8 +15,9 @@ authenticates itself instead.
 """
 
 import asyncio
+import contextlib
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 
 from fastapi import Depends, FastAPI
 from fastapi.responses import JSONResponse
@@ -33,6 +34,7 @@ from app.api.config import get_settings
 from app.api.db import get_session_factory
 from app.api.ratelimit import limit_api_requests
 from app.api.routers import (
+    admin,
     connections,
     deployment,
     members,
@@ -61,7 +63,23 @@ configure_logging(SERVICE_NAME)
 setup_telemetry(SERVICE_NAME)
 warn_if_system_admin_unscoped()
 
-app = FastAPI(title="SwarmForge Studio API", version="0.1.0")
+
+@contextlib.asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    # Keeps who may sign in to Grafana and the Temporal UI in step with
+    # who holds system_admin (app/api/routers/admin.py).
+    interval = get_settings().system_admin_sync_seconds
+    task = asyncio.create_task(admin.system_admin_sync_loop(interval)) if interval > 0 else None
+    try:
+        yield
+    finally:
+        if task is not None:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
+
+app = FastAPI(title="SwarmForge Studio API", version="0.1.0", lifespan=lifespan)
 app.add_middleware(RequestContextMiddleware)
 if get_settings().security_headers:
     app.add_middleware(
@@ -77,6 +95,7 @@ app.include_router(integrations_router.router)
 app.include_router(integrations_router.public_router)
 app.include_router(security.router)
 app.include_router(deployment.router)
+app.include_router(admin.router)
 instrument_fastapi(app)
 
 

@@ -193,6 +193,36 @@ class Settings(BaseSettings):
     grafana_url: str | None = None
     temporal_ui_url: str | None = None
 
+    # The system admin API (`/v1/admin/*`, app/api/routers/admin.py;
+    # docs/deployment/admin-api.md). Each part works once its credential
+    # is configured and answers 501 until then.
+    #
+    # Zitadel's instance settings (sign-in methods, identity providers,
+    # the mail server): a token of the Zitadel service account
+    # `swarmforge-admin-api` (instance role IAM_OWNER), read from this
+    # file on every call (deploy/ensure_members_account.py --account
+    # admin). Who is a system admin is managed with the member-management
+    # token above (IAM_USER_MANAGER is enough for role grants).
+    zitadel_admin_token_path: str | None = None
+    # The "SwarmForge System" project (deploy/ensure_system_access.py):
+    # granting system_admin through the API grants it there too, so the
+    # new system admin reaches Grafana and the Temporal UI at once.
+    system_project_id: str | None = None
+    # How often the API itself re-checks that the system project's grants
+    # match who holds system_admin (a grant made in Zitadel's own console
+    # reaches the tools within this time). 0 turns the check off.
+    system_admin_sync_seconds: int = 300
+    # Grafana, reached from inside the deployment (http://grafana:3000),
+    # with the token of a Grafana service account with the Admin role
+    # (deploy/ensure_grafana_access.py), read from this file on every call.
+    grafana_api_url: str | None = None
+    grafana_token_path: str | None = None
+    # Whether Grafana itself can send email (its SMTP is set up): only
+    # then can alerts go to an email address.
+    grafana_email_enabled: bool = False
+    # The Temporal namespace runs live in.
+    temporal_namespace: str = "default"
+
     # Requests per minute (token bucket, so short bursts up to this many
     # are fine) per org for authenticated /v1/* calls, and per endpoint
     # for inbound webhooks — see app/api/ratelimit.py. 0 turns one off.
