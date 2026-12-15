@@ -142,9 +142,27 @@ claims() {
 tries=0
 until sign_in && claims | jq -e '."urn:zitadel:iam:org:project:roles".admin' >/dev/null 2>&1; do
     tries=$((tries + 1))
-    if [ "$tries" -ge 20 ]; then
+    if [ "$tries" -ge 8 ]; then
         echo "the token never carried the admin role; its claims:"
         claims | jq '{claims: keys, roles: with_entries(select(.key | test("roles")))}' || true
+        echo "the user's grants:"
+        zitadel POST /management/v1/users/grants/_search \
+            "{\"queries\": [{\"userIdQuery\": {\"userId\": \"$user_id\"}}]}" |
+            jq '[.result[]? | {projectId, roleKeys, state}]' || true
+        echo "the app's token settings:"
+        # shellcheck disable=SC2086
+        curl -fsS -H "@$admin_header" -H "x-zitadel-orgid: $ORG_ID" $opts \
+            "$auth/management/v1/projects/$PROJECT_ID/apps/$app_id" |
+            jq '.app.oidcConfig | {accessTokenType, accessTokenRoleAssertion, idTokenRoleAssertion}' || true
+        echo "userinfo (claim names and role claims):"
+        # shellcheck disable=SC2086
+        curl -sS -H "@$user_header" $opts "$auth/oidc/v1/userinfo" |
+            jq '{claims: keys, roles: with_entries(select(.key | test("roles")))}' || true
+        echo "the project's settings:"
+        # shellcheck disable=SC2086
+        curl -fsS -H "@$admin_header" -H "x-zitadel-orgid: $ORG_ID" $opts \
+            "$auth/management/v1/projects/$PROJECT_ID" |
+            jq '.project | {projectRoleAssertion, projectRoleCheck, hasProjectCheck}' || true
         exit 1
     fi
     sleep 3
