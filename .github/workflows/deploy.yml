@@ -156,8 +156,10 @@ jobs:
           set -eu
           jq -e '.members.token_id' ~/.swarmforge/state.json
           token=$(docker run --rm -v swarmforge_zitadel-bootstrap:/b:ro --entrypoint cat postgres:15.20 /b/admin.pat)
+          login=$(docker run --rm -v swarmforge_zitadel-bootstrap:/b:ro --entrypoint cat postgres:15.20 /b/login-client.pat)
           echo "::add-mask::$token"
-          ZITADEL_ADMIN_TOKEN=$token ORG_ID=$(jq -r .seed.org_id ~/.swarmforge/state.json) \
+          echo "::add-mask::$login"
+          ZITADEL_ADMIN_TOKEN=$token LOGIN_CLIENT_TOKEN=$login ORG_ID=$(jq -r .seed.org_id ~/.swarmforge/state.json) \
             PROJECT_ID=$(jq -r .seed.project_id ~/.swarmforge/state.json) \
             scripts/check_members.sh https://auth.swarmforge.internal https://api.swarmforge.internal \
             --cacert ~/.swarmforge/certs/ca.crt --resolve auth.swarmforge.internal:443:$HOST_IP \
@@ -222,8 +224,10 @@ jobs:
           test -n "$after" && test "$after" != "$before"
           test "$(jq -r .members.renewed_by ~/.swarmforge/state.json)" = self
           token=$(docker run --rm -v swarmforge_zitadel-bootstrap:/b:ro --entrypoint cat postgres:15.20 /b/admin.pat)
+          login=$(docker run --rm -v swarmforge_zitadel-bootstrap:/b:ro --entrypoint cat postgres:15.20 /b/login-client.pat)
           echo "::add-mask::$token"
-          ZITADEL_ADMIN_TOKEN=$token ORG_ID=$(jq -r .seed.org_id ~/.swarmforge/state.json) \
+          echo "::add-mask::$login"
+          ZITADEL_ADMIN_TOKEN=$token LOGIN_CLIENT_TOKEN=$login ORG_ID=$(jq -r .seed.org_id ~/.swarmforge/state.json) \
             PROJECT_ID=$(jq -r .seed.project_id ~/.swarmforge/state.json) \
             scripts/check_members.sh https://auth.swarmforge.internal https://api.swarmforge.internal \
             --cacert ~/.swarmforge/certs/ca.crt --resolve auth.swarmforge.internal:443:$HOST_IP \
@@ -266,8 +270,10 @@ jobs:
           set -eu
           jq -e '.members.token_id' ~/.swarmforge/state.json
           token=$(docker run --rm -v swarmforge_zitadel-bootstrap:/b:ro --entrypoint cat postgres:15.20 /b/admin.pat)
+          login=$(docker run --rm -v swarmforge_zitadel-bootstrap:/b:ro --entrypoint cat postgres:15.20 /b/login-client.pat)
           echo "::add-mask::$token"
-          ZITADEL_ADMIN_TOKEN=$token ORG_ID=$(jq -r .seed.org_id ~/.swarmforge/state.json) \
+          echo "::add-mask::$login"
+          ZITADEL_ADMIN_TOKEN=$token LOGIN_CLIENT_TOKEN=$login ORG_ID=$(jq -r .seed.org_id ~/.swarmforge/state.json) \
             PROJECT_ID=$(jq -r .seed.project_id ~/.swarmforge/state.json) \
             scripts/check_members.sh https://auth.swarmforge.internal https://api.swarmforge.internal \
             --cacert ~/.swarmforge/certs/ca.crt --resolve auth.swarmforge.internal:443:$HOST_IP \
@@ -339,8 +345,10 @@ jobs:
           kubectl -n swarmforge get deploy api -o json | jq -e --arg rev "$rev" \
             '.spec.template.metadata.annotations["swarmforge.io/members-token"] == $rev'
           token=$(kubectl -n swarmforge exec deploy/zitadel -c login -- cat /zitadel/bootstrap/admin.pat)
+          login=$(kubectl -n swarmforge exec deploy/zitadel -c login -- cat /zitadel/bootstrap/login-client.pat)
           echo "::add-mask::$token"
-          ZITADEL_ADMIN_TOKEN=$token ORG_ID=$(jq -r .seed.org_id ~/.swarmforge/state.json) \
+          echo "::add-mask::$login"
+          ZITADEL_ADMIN_TOKEN=$token LOGIN_CLIENT_TOKEN=$login ORG_ID=$(jq -r .seed.org_id ~/.swarmforge/state.json) \
             PROJECT_ID=$(jq -r .seed.project_id ~/.swarmforge/state.json) \
             scripts/check_members.sh https://auth.swarmforge.internal:8443 https://api.swarmforge.internal:8443 \
             --cacert ~/.swarmforge/certs/ca.crt --resolve auth.swarmforge.internal:8443:$HOST_IP \
@@ -376,7 +384,9 @@ jobs:
           # As an Argo CD user would: the admin token in the chart's Secret,
           # members.configure on, and the chart's own Job does the rest.
           token=$(kubectl -n swarmforge exec deploy/zitadel -c login -- cat /zitadel/bootstrap/admin.pat)
+          login=$(kubectl -n swarmforge exec deploy/zitadel -c login -- cat /zitadel/bootstrap/login-client.pat)
           echo "::add-mask::$token"
+          echo "::add-mask::$login"
           jq -n --arg t "$token" '{stringData: {"zitadel-admin-token": $t}}' > "$RUNNER_TEMP/patch.json"
           kubectl -n swarmforge patch secret swarmforge-secrets --type merge --patch-file "$RUNNER_TEMP/patch.json"
           rm "$RUNNER_TEMP/patch.json"
@@ -388,7 +398,7 @@ jobs:
           kubectl -n swarmforge get deploy api -o json | jq -e --arg rev "$rev" \
             '.spec.template.metadata.annotations["swarmforge.io/members-token"] == $rev'
           kubectl -n swarmforge rollout status deploy/api --timeout=300s
-          ZITADEL_ADMIN_TOKEN=$token ORG_ID=$(jq -r .seed.org_id ~/.swarmforge/state.json) \
+          ZITADEL_ADMIN_TOKEN=$token LOGIN_CLIENT_TOKEN=$login ORG_ID=$(jq -r .seed.org_id ~/.swarmforge/state.json) \
             PROJECT_ID=$(jq -r .seed.project_id ~/.swarmforge/state.json) \
             scripts/check_members.sh https://auth.swarmforge.internal:8443 https://api.swarmforge.internal:8443 \
             --cacert ~/.swarmforge/certs/ca.crt --resolve auth.swarmforge.internal:8443:$HOST_IP \

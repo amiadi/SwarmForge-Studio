@@ -50,6 +50,7 @@ import argparse
 import base64
 import json
 import os
+import re
 import sys
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -177,12 +178,11 @@ def list_pats(pat: str, account: Account) -> list[dict]:
 
 
 def _parse_time(value: str) -> datetime:
+    # Zitadel sends nanoseconds and "Z"; Python 3.10 takes neither.
     value = value.replace("Z", "+00:00")
-    if "." in value:  # Zitadel sends nanoseconds; Python takes microseconds
-        head, _, rest = value.partition(".")
-        digits = "".join(c for c in rest if c.isdigit())
-        tz = rest[len(digits) :]
-        value = f"{head}.{digits[:6]}{tz}"
+    match = re.fullmatch(r"([^.]+)\.(\d+)(.*)", value)
+    if match:
+        value = f"{match.group(1)}.{match.group(2)[:6].ljust(6, '0')}{match.group(3)}"
     parsed = datetime.fromisoformat(value)
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 

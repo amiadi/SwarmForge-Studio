@@ -4,14 +4,20 @@
 # invites someone (the install must hand out invitations as links, the
 # default without a mail server) and removes them again.
 #
-#   ZITADEL_ADMIN_TOKEN=... ORG_ID=... PROJECT_ID=... \
+#   ZITADEL_ADMIN_TOKEN=... LOGIN_CLIENT_TOKEN=... ORG_ID=... PROJECT_ID=... \
 #     scripts/check_members.sh AUTH_URL API_URL [curl options...]
 #
 # ZITADEL_ADMIN_TOKEN is an instance admin's token (on a fresh install,
-# the one-time token Zitadel wrote on its first start); ORG_ID and
-# PROJECT_ID are the seed's (state.json). It signs in as a throwaway
-# machine user that it gives the org's `admin` role and deletes at the
-# end. Meant for CI and test installs: used by .github/workflows/deploy.yml.
+# the one-time token Zitadel wrote on its first start), LOGIN_CLIENT_TOKEN
+# the login UI's own token (login-client.pat next to it); ORG_ID and
+# PROJECT_ID are the seed's (state.json).
+#
+# It signs in the way a person does: a throwaway user with the org's
+# `admin` role and a random password, through a throwaway OIDC app of the
+# project (Zitadel puts the roles claim the API reads only into tokens of
+# the project's own apps), with Zitadel's session API standing in for the
+# login page. Both are deleted at the end. Meant for CI and test
+# installs: used by .github/workflows/deploy.yml.
 set -eu
 # The curl options are split into words on purpose; never glob them ("*").
 set -f
@@ -20,6 +26,7 @@ auth="$1"
 api_url="$2"
 shift 2
 : "${ZITADEL_ADMIN_TOKEN:?set ZITADEL_ADMIN_TOKEN to an instance admin token}"
+: "${LOGIN_CLIENT_TOKEN:?set LOGIN_CLIENT_TOKEN to the login UI token}"
 : "${ORG_ID:?set ORG_ID to the seeded org id}"
 : "${PROJECT_ID:?set PROJECT_ID to the seeded project id}"
 opts="$*"
@@ -29,13 +36,21 @@ work=$(mktemp -d)
 chmod 700 "$work"
 admin_header="$work/admin"
 user_header="$work/user"
+login_header="$work/login"
 printf 'Authorization: Bearer %s\n' "$ZITADEL_ADMIN_TOKEN" >"$admin_header"
+printf 'Authorization: Bearer %s\n' "$LOGIN_CLIENT_TOKEN" >"$login_header"
 user_id=""
+app_id=""
 cleanup() {
+    # shellcheck disable=SC2086
     if [ -n "$user_id" ]; then
-        # shellcheck disable=SC2086
         curl -fsS -X DELETE -H "@$admin_header" -H "x-zitadel-orgid: $ORG_ID" $opts \
             "$auth/management/v1/users/$user_id" >/dev/null || true
+    fi
+    # shellcheck disable=SC2086
+    if [ -n "$app_id" ]; then
+        curl -fsS -X DELETE -H "@$admin_header" -H "x-zitadel-orgid: $ORG_ID" $opts \
+            "$auth/management/v1/projects/$PROJECT_ID/apps/$app_id" >/dev/null || true
     fi
     rm -rf "$work"
 }
@@ -51,21 +66,66 @@ zitadel() {
 }
 
 name="ci-members-check-$(date +%s)"
-user_id=$(zitadel POST /management/v1/users/machine \
-    "{\"userName\": \"$name\", \"name\": \"members check\", \"accessTokenType\": \"ACCESS_TOKEN_TYPE_JWT\"}" |
-    jq -r .userId)
+redirect="https://members-check.invalid/callback"
+SWARMFORGE_CHECK_PASSWORD="Aa1!$(openssl rand -hex 16)"
+export SWARMFORGE_CHECK_PASSWORD
+
+# The admin user, with a password (from the environment, never on a
+# command line) and the org's admin role.
+jq -n --arg org "$ORG_ID" --arg name "$name" '{
+    organization: {orgId: $org}, username: $name,
+    profile: {givenName: "Members", familyName: "Check"},
+    email: {email: ($name + "@example.com"), isVerified: true},
+    password: {password: env.SWARMFORGE_CHECK_PASSWORD, changeRequired: false}}' >"$work/user.json"
+user_id=$(zitadel POST /v2/users/human "@$work/user.json" | jq -r .userId)
 zitadel POST "/management/v1/users/$user_id/grants" \
     "{\"projectId\": \"$PROJECT_ID\", \"roleKeys\": [\"admin\"]}" >/dev/null
-zitadel PUT "/management/v1/users/$user_id/secret" '{}' >"$work/client"
-# A machine user signs in for itself (no application), so it asks for
-# the roles by name: the role scope and the roles of the projects in its
-# audience.
+
+# A public OIDC app of the project (PKCE, signed JWTs with the roles in
+# them, like the app a front end would use).
+zitadel POST "/management/v1/projects/$PROJECT_ID/apps/oidc" "{
+    \"name\": \"$name\", \"redirectUris\": [\"$redirect\"],
+    \"responseTypes\": [\"OIDC_RESPONSE_TYPE_CODE\"],
+    \"grantTypes\": [\"OIDC_GRANT_TYPE_AUTHORIZATION_CODE\"],
+    \"appType\": \"OIDC_APP_TYPE_USER_AGENT\", \"authMethodType\": \"OIDC_AUTH_METHOD_TYPE_NONE\",
+    \"accessTokenType\": \"OIDC_TOKEN_TYPE_JWT\",
+    \"accessTokenRoleAssertion\": true, \"idTokenRoleAssertion\": true}" >"$work/app.json"
+app_id=$(jq -r .appId "$work/app.json")
+client_id=$(jq -r .clientId "$work/app.json")
+
+# The sign-in: an authorization request on behalf of the login client
+# (as the login page does), a session from the user's password, the
+# request finished with that session, and the code traded for a token.
+verifier=$(openssl rand -hex 32)
+challenge=$(printf '%s' "$verifier" | openssl dgst -sha256 -binary | openssl base64 -A | tr '+/' '-_' | tr -d '=')
+# shellcheck disable=SC2086
+login_uid=$(curl -fsS -H "@$login_header" $opts "$auth/auth/v1/users/me" | jq -r .user.id)
 scope="openid urn:zitadel:iam:org:project:id:$PROJECT_ID:aud urn:zitadel:iam:org:project:roles"
-scope="$scope urn:zitadel:iam:org:projects:roles urn:zitadel:iam:org:project:role:admin"
 scope="$scope urn:zitadel:iam:user:resourceowner"
 # shellcheck disable=SC2086
-curl -fsS $opts -u "$(jq -r .clientId "$work/client"):$(jq -r .clientSecret "$work/client")" \
-    --data-urlencode grant_type=client_credentials --data-urlencode "scope=$scope" \
+location=$(curl -sS -o /dev/null -w '%{redirect_url}' -H "x-zitadel-login-client: $login_uid" $opts -G \
+    --data-urlencode "client_id=$client_id" --data-urlencode "redirect_uri=$redirect" \
+    --data-urlencode response_type=code --data-urlencode "scope=$scope" \
+    --data-urlencode "code_challenge=$challenge" --data-urlencode code_challenge_method=S256 \
+    "$auth/oauth/v2/authorize")
+request_id=$(printf '%s' "$location" | sed -n 's/.*[?&]authRequest=\([^&]*\).*/\1/p')
+if [ -z "$request_id" ]; then
+    echo "Zitadel didn't start a sign-in for the login client (redirect: $location)"; exit 1
+fi
+jq -n --arg id "$user_id" '{checks: {user: {userId: $id},
+    password: {password: env.SWARMFORGE_CHECK_PASSWORD}}}' >"$work/session.json"
+# shellcheck disable=SC2086
+curl -fsS -X POST -H "@$login_header" -H 'Content-Type: application/json' $opts \
+    -d "@$work/session.json" "$auth/v2/sessions" >"$work/session"
+jq '{session: {sessionId: .sessionId, sessionToken: .sessionToken}}' "$work/session" >"$work/finish.json"
+# shellcheck disable=SC2086
+code=$(curl -fsS -X POST -H "@$login_header" -H 'Content-Type: application/json' $opts \
+    -d "@$work/finish.json" "$auth/v2/oidc/auth_requests/$request_id" |
+    jq -r .callbackUrl | sed -n 's/.*[?&]code=\([^&]*\).*/\1/p')
+# shellcheck disable=SC2086
+curl -fsS $opts --data-urlencode grant_type=authorization_code --data-urlencode "code=$code" \
+    --data-urlencode "redirect_uri=$redirect" --data-urlencode "client_id=$client_id" \
+    --data-urlencode "code_verifier=$verifier" \
     "$auth/oauth/v2/token" | jq -r '"Authorization: Bearer " + .access_token' >"$user_header"
 echo "signed in as $name (org admin)"
 
