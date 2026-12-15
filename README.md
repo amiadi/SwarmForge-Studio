@@ -218,6 +218,7 @@ To contribute code: fork the repository, create a branch, make your change with 
 - [Sample login app](docs/integration/sample-login-app.md): the Authorization Code + PKCE flow `/admin/deployment`'s "Log in" button uses, as a template for logging a person into your own client.
 - [Deployment](docs/deployment/README.md): installing on Docker, Docker Swarm, k3s or Kubernetes, DNS and TLS options, answers file, limits.
 - [One sign-in for the system tools](docs/deployment/sso.md): system administrators, and how Grafana and the Temporal UI sign in through Zitadel.
+- [The system admin API](docs/deployment/admin-api.md): one API for the deployment's settings in Zitadel, Grafana and Temporal.
 - [Monitoring](docs/observability/README.md): Grafana, the dashboards and alerts, retention, and what telemetry never records.
 - [Security](docs/security/README.md): threat model, data inventory, key rotation, audit log, tool execution controls and a SOC 2 control mapping. To report a vulnerability, see [SECURITY.md](SECURITY.md).
 - [Roadmap](ROADMAP.md): what's done, what's next, and why.

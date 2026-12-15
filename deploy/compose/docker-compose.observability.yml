@@ -30,6 +30,11 @@ services:
       <<: *telemetry-env
       # Linked from the deployment settings page, for system admins.
       SWARMFORGE_GRAFANA_URL: ${SWARMFORGE_GRAFANA_URL:?}
+      # The system admin API reads Grafana (health, alerts, who gets them,
+      # charts) as a Grafana service account, with a token the installer
+      # keeps in <workdir>/admin-api/grafana.token (installer/adminapi.py).
+      SWARMFORGE_GRAFANA_API_URL: http://grafana:3000
+      SWARMFORGE_GRAFANA_TOKEN_PATH: /run/secrets/admin-api/grafana.token
 
   worker:
     environment:

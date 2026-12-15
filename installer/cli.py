@@ -16,6 +16,7 @@ from pathlib import Path
 
 from installer import (
     __version__,
+    adminapi,
     config,
     health,
     hostsetup,
@@ -405,6 +406,8 @@ def run_install(args: argparse.Namespace) -> int:
             restart_for.append("the new invitation mode")
         if ensure_sso(ui, target, answers, secrets, state, workdir):
             restart_for.append("the shared sign-in for Grafana and the Temporal UI")
+        if ensure_admin_api(ui, target, answers, secrets, state, workdir):
+            restart_for.append("the system admin API's tokens")
         if restart_for:
             ui.info("Restarting the API with " + " and ".join(restart_for) + "...")
             target.deploy()
@@ -545,6 +548,68 @@ def ensure_sso(ui: UI, target, answers: dict, secrets: dict, state: dict, workdi
     workdir.save_state(state)
     admins = len(outcome.get("system_admins") or [])
     ui.ok(f"Grafana and the Temporal UI sign in through Zitadel ({admins} system admin(s)).")
+    return changed
+
+
+def ensure_admin_api(ui: UI, target, answers: dict, secrets: dict, state: dict, workdir) -> bool:
+    """Makes sure the system admin API (/v1/admin/*) has its two service
+    accounts: Zitadel's instance settings and, with monitoring on,
+    Grafana (installer/adminapi.py). A failure here doesn't undo the
+    install: the endpoints that need the missing token answer 501 and the
+    warning says how to finish. Returns True when the API has to be given
+    a new token."""
+    if not (state.get("seed") or {}).get("project_id"):
+        return False
+    ui.heading("System admin API (Zitadel and Grafana service accounts)")
+    changed = False
+    admin = target.optional_admin_token()
+    current = secrets.get(adminapi.ZITADEL_SECRET_KEY, "")
+    if admin or current:
+        changed |= _admin_api_step(
+            ui, target, "zitadel", admin + "\n" + current + "\n", secrets, state, workdir
+        )
+    else:
+        ui.warn(
+            "The system admin API can't change Zitadel's settings yet: making its service "
+            "account needs an instance admin's token, and Zitadel's one-time token has expired. "
+            "Run the installer again with ZITADEL_SEED_PAT set to an instance admin's token "
+            "(docs/deployment/admin-api.md)."
+        )
+    if config.observability_enabled(answers):
+        password = secrets.get("grafana_admin_password", "")
+        current = secrets.get(adminapi.GRAFANA_SECRET_KEY, "")
+        changed |= _admin_api_step(
+            ui, target, "grafana", password + "\n" + current + "\n", secrets, state, workdir
+        )
+    return changed
+
+
+def _admin_api_step(
+    ui: UI, target, kind: str, input_text: str, secrets: dict, state: dict, workdir
+) -> bool:
+    label = "Zitadel" if kind == "zitadel" else "Grafana"
+    result = target.run_admin_api_setup(kind, adminapi.script_args(), input_text)
+    progress = target.run.redact((result.stderr or "").strip())
+    if progress:
+        ui.say(progress)
+    try:
+        if result.returncode != 0:
+            raise ValueError(f"the admin API's {label} step failed (see above)")
+        outcome = adminapi.parse_result(result.stdout or "")
+    except ValueError as exc:
+        ui.warn(str(exc))
+        ui.warn(
+            f"The system admin API can't reach {label}'s settings until this step works "
+            "(those endpoints answer 501). Fix the cause and run the installer again "
+            "(docs/deployment/admin-api.md)."
+        )
+        return False
+    if outcome.get("token"):
+        target.run.add_secrets([outcome["token"]])
+    changed = adminapi.record(kind, outcome, secrets, state)
+    workdir.save_secrets(secrets)
+    workdir.save_state(state)
+    ui.ok(f"The system admin API can manage {label}" + (" (new token)." if changed else "."))
     return changed
 
 
@@ -709,10 +774,23 @@ def run_uninstall(args: argparse.Namespace) -> int:
     state.pop("last_good", None)
     if args.purge:
         # A fresh database means a fresh Zitadel first start and seed.
-        for key in ("seed", "seed_pat_expires", "created_at", "members", "email", "sso"):
+        for key in (
+            "seed",
+            "seed_pat_expires",
+            "created_at",
+            "members",
+            "email",
+            "sso",
+            "admin_api",
+        ):
             state.pop(key, None)
         secrets = workdir.load_secrets()
-        for key in (members.SECRET_KEY, "smtp_password_applied", *sso.SECRET_KEYS.values()):
+        for key in (
+            members.SECRET_KEY,
+            "smtp_password_applied",
+            *sso.SECRET_KEYS.values(),
+            *adminapi.SECRET_KEYS,
+        ):
             secrets.pop(key, None)
         workdir.save_secrets(secrets)
     workdir.save_state(state)

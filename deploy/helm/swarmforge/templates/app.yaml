@@ -27,10 +27,16 @@ spec:
     metadata:
       labels:
         {{- include "swarmforge.selector" "api" | nindent 8 }}
-      {{- with .Values.members.tokenRevision }}
+      {{- if or .Values.members.tokenRevision .Values.adminApi.tokenRevision }}
       annotations:
+        {{- with .Values.members.tokenRevision }}
         # A new member-management token restarts the pods (installer/members.py).
         swarmforge.io/members-token: {{ . | quote }}
+        {{- end }}
+        {{- with .Values.adminApi.tokenRevision }}
+        # So does a new admin API token (installer/adminapi.py).
+        swarmforge.io/admin-api-token: {{ . | quote }}
+        {{- end }}
       {{- end }}
     spec:
       {{- with .Values.imagePullSecrets }}
@@ -101,6 +107,19 @@ spec:
               value: /run/secrets/zitadel-members/members.pat
             - name: SWARMFORGE_ZITADEL_API_URL
               value: http://zitadel:8080
+            # The system admin API (/v1/admin/*): its Zitadel and Grafana
+            # tokens, read from these files on every call (no file: the
+            # endpoints that need it answer 501). See `adminApi` in values.yaml.
+            - name: SWARMFORGE_ZITADEL_ADMIN_TOKEN_PATH
+              value: /run/secrets/admin-api/zitadel/token
+            - name: SWARMFORGE_SYSTEM_PROJECT_ID
+              value: {{ .Values.adminApi.systemProjectId | quote }}
+            {{- if .Values.observability.enabled }}
+            - name: SWARMFORGE_GRAFANA_API_URL
+              value: http://grafana:3000
+            - name: SWARMFORGE_GRAFANA_TOKEN_PATH
+              value: /run/secrets/admin-api/grafana/token
+            {{- end }}
             {{- include "swarmforge.telemetryEnv" . | nindent 12 }}
           ports:
             - containerPort: 8000
@@ -134,6 +153,14 @@ spec:
             - name: zitadel-members
               mountPath: /run/secrets/zitadel-members
               readOnly: true
+            - name: admin-api-zitadel
+              mountPath: /run/secrets/admin-api/zitadel
+              readOnly: true
+            {{- if .Values.observability.enabled }}
+            - name: admin-api-grafana
+              mountPath: /run/secrets/admin-api/grafana
+              readOnly: true
+            {{- end }}
       volumes:
         - name: tmp
           emptyDir:
@@ -154,6 +181,38 @@ spec:
             # Until there is a token the pods start anyway (/v1/members: 501).
             optional: true
             defaultMode: 0440
+        - name: admin-api-zitadel
+          secret:
+            {{- if .Values.adminApi.configure }}
+            secretName: {{ .Values.adminApi.zitadelSecretName }}
+            items:
+              - key: token
+                path: token
+            {{- else }}
+            secretName: {{ $secret }}
+            items:
+              - key: zitadel-admin-api-token
+                path: token
+            {{- end }}
+            optional: true
+            defaultMode: 0440
+        {{- if .Values.observability.enabled }}
+        - name: admin-api-grafana
+          secret:
+            {{- if .Values.adminApi.configure }}
+            secretName: {{ .Values.adminApi.grafanaSecretName }}
+            items:
+              - key: token
+                path: token
+            {{- else }}
+            secretName: {{ $secret }}
+            items:
+              - key: grafana-api-token
+                path: token
+            {{- end }}
+            optional: true
+            defaultMode: 0440
+        {{- end }}
         {{- include "swarmforge.dbInitVolume" . | nindent 8 }}
 ---
 apiVersion: apps/v1

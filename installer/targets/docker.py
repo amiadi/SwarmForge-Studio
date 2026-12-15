@@ -8,7 +8,7 @@ import shutil
 import time
 from pathlib import Path
 
-from installer import config, members, render, sso
+from installer import adminapi, config, members, render, sso
 from installer.mailserver import EMAIL_SHELL
 from installer.members import MEMBERS_SHELL
 from installer.runner import CommandError
@@ -81,6 +81,7 @@ class DockerTarget(Target):
             for path in (dns_dir, dns_dir / "Corefile", dns_dir / "zone.db"):
                 path.chmod(0o755 if path.is_dir() else 0o644)
         self.write_members_token()
+        self.write_admin_api_tokens()
         write_private(self.env_path, render.env_file_text(self.env()))
 
     def write_members_token(self) -> None:
@@ -103,6 +104,30 @@ class DockerTarget(Target):
         write_private(tmp, token + "\n")
         tmp.chmod(0o644)
         tmp.replace(path)
+
+    def write_admin_api_tokens(self) -> None:
+        """The system admin API's Zitadel and Grafana tokens
+        (installer/adminapi.py), like the member-management token: a
+        directory mounted read-only into the api container."""
+        directory = self.ctx.workdir.path / adminapi.DIRECTORY
+        directory.mkdir(parents=True, exist_ok=True)
+        directory.chmod(0o755)
+        for name, key in (
+            (adminapi.ZITADEL_FILE, adminapi.ZITADEL_SECRET_KEY),
+            (adminapi.GRAFANA_FILE, adminapi.GRAFANA_SECRET_KEY),
+        ):
+            path = directory / name
+            token = self.ctx.secrets.get(key, "")
+            if not token:
+                if path.exists():
+                    path.unlink()
+                continue
+            if path.exists() and path.read_text(encoding="utf-8").strip() == token:
+                continue
+            tmp = directory / (name + ".tmp")
+            write_private(tmp, token + "\n")
+            tmp.chmod(0o644)
+            tmp.replace(path)
 
     def write_observability(self, src: Path) -> None:
         """Prometheus, Loki, Tempo and Grafana settings, readable by their
@@ -239,6 +264,9 @@ class DockerTarget(Target):
 
     def run_members_setup(self, args: list[str], input_text: str):
         return self._run_in_api(MEMBERS_SHELL, "members", args, input_text)
+
+    def run_admin_api_setup(self, kind: str, args: list[str], input_text: str):
+        return self._run_in_api(adminapi.shell(kind), "admin-api", args, input_text)
 
     def run_sso_setup(self, args: list[str], input_text: str):
         return self._run_in_api(SSO_SHELL, "sso", args, input_text)

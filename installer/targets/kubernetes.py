@@ -17,7 +17,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from installer import render
+from installer import adminapi, render
 from installer.mailserver import EMAIL_SHELL
 from installer.members import MEMBERS_SHELL
 from installer.runner import CommandError
@@ -413,6 +413,9 @@ class KubernetesTarget(Target):
 
     def run_members_setup(self, args: list[str], input_text: str):
         return self._exec_in_api(MEMBERS_SHELL, "members", args, input_text)
+
+    def run_admin_api_setup(self, kind: str, args: list[str], input_text: str):
+        return self._exec_in_api(adminapi.shell(kind), "admin-api", args, input_text)
 
     def run_sso_setup(self, args: list[str], input_text: str):
         return self._exec_in_api(SSO_SHELL, "sso", args, input_text)

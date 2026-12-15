@@ -6,7 +6,9 @@ name: Deploy
 # with the system's own DNS and CA, a health check over HTTPS, the
 # Zitadel seed, org member management (its Zitadel service account,
 # checked with a real list and invitation), one sign-in for Grafana and the
-# Temporal UI (system administrators only), the monitoring stack (Grafana with Prometheus, Loki and
+# Temporal UI (system administrators only), the system admin API (its
+# Zitadel and Grafana service accounts, checked by reading each system and
+# granting and revoking a system admin), the monitoring stack (Grafana with Prometheus, Loki and
 # Tempo, checked for real metrics, logs and traces), and a second run to
 # show re-runs change nothing.
 
@@ -107,6 +109,24 @@ jobs:
           grep -q 'name: members-setup' /tmp/members.yaml
           grep -q 'secretName: swarmforge-zitadel-members' /tmp/members.yaml
           grep -q 'swarmforge.io/members-token: "pat1"' /tmp/members.yaml
+          # The system admin API: the api always mounts its two token files
+          # (optional; Grafana's only with observability on); the setup Job
+          # and its narrow Role only with adminApi.configure.
+          grep -q 'key: zitadel-admin-api-token' /tmp/default.yaml
+          grep -q 'key: grafana-api-token' /tmp/default.yaml
+          grep -A1 'SWARMFORGE_GRAFANA_API_URL' /tmp/default.yaml | grep -q 'http://grafana:3000'
+          if grep -n 'admin-api-setup' /tmp/default.yaml; then exit 1; fi
+          helm template t "$chart" --set adminApi.configure=true --set adminApi.tokenRevision=z1-g1 \
+            --set adminApi.systemProjectId=p1 > /tmp/adminapi.yaml
+          grep -q 'name: admin-api-setup' /tmp/adminapi.yaml
+          grep -q 'deploy.ensure_grafana_access' /tmp/adminapi.yaml
+          grep -q 'secretName: swarmforge-admin-api-zitadel' /tmp/adminapi.yaml
+          grep -q 'swarmforge.io/admin-api-token: "z1-g1"' /tmp/adminapi.yaml
+          grep -A1 'SWARMFORGE_SYSTEM_PROJECT_ID' /tmp/adminapi.yaml | grep -q '"p1"'
+          helm template t "$chart" --set adminApi.configure=true --set observability.enabled=false \
+            > /tmp/adminapi-noobs.yaml
+          grep -q 'name: admin-api-setup' /tmp/adminapi-noobs.yaml
+          if grep -nE 'grafana' /tmp/adminapi-noobs.yaml; then exit 1; fi
           # One sign-in for the system tools: nothing of it by default;
           # with sso on, the gateway, Grafana's OAuth settings, the
           # Temporal UI behind oauth2-proxy and its ingress host.
@@ -164,9 +184,14 @@ jobs:
           curl -fsS --cacert $ca --resolve auth.swarmforge.internal:443:$HOST_IP \
             https://auth.swarmforge.internal/.well-known/openid-configuration | jq -e .issuer
           jq -e '.seed.org_id' ~/.swarmforge/state.json
+          # The system admin API's two service accounts (installer/adminapi.py).
+          jq -e '.admin_api.zitadel.token_id and .admin_api.grafana.token_id' ~/.swarmforge/state.json
+          test -s ~/.swarmforge/admin-api/zitadel-admin.pat
+          test -s ~/.swarmforge/admin-api/grafana.token
           # Without tracing, so the secrets don't land in this log either.
           set +x
-          for secret in db_password grafana_admin_password zitadel_members_token; do
+          for secret in db_password grafana_admin_password zitadel_members_token \
+            zitadel_admin_api_token grafana_api_token; do
             if grep -qF "$(jq -r .$secret ~/.swarmforge/secrets.json)" ~/.swarmforge/install.log; then
               echo "$secret reached install.log"; exit 1
             fi

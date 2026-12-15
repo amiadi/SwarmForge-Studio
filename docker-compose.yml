@@ -255,6 +255,14 @@ services:
       # prints the value and grants its admin the role. Empty (and no
       # SWARMFORGE_UNLIMITED_ORG_ID): nobody is a system administrator.
       SWARMFORGE_PLATFORM_ORG_ID: ${SWARMFORGE_PLATFORM_ORG_ID:-}
+      # The system admin API (/v1/admin/*, docs/deployment/admin-api.md)
+      # changes Zitadel's sign-in, identity provider and mail settings as
+      # the service account `swarmforge-admin-api`, whose token
+      # `python -m deploy.ensure_members_account --account admin` writes
+      # to .swarmforge-dev/admin-api/zitadel-admin.pat. No token: those
+      # endpoints answer 501. (The dev stack has no Grafana.)
+      SWARMFORGE_ZITADEL_ADMIN_TOKEN_PATH: /run/secrets/admin-api/zitadel-admin.pat
+      SWARMFORGE_SYSTEM_PROJECT_ID: ${SWARMFORGE_SYSTEM_PROJECT_ID:-}
       # Phase 4, both optional: SWARMFORGE_SECRETS_KEY encrypts
       # connector credentials (GitHub/Slack tokens) at rest — generate
       # with `python -c "from cryptography.fernet import Fernet;
@@ -295,6 +303,7 @@ services:
       - swarmforge-system-key:/run/secrets/zitadel-system:ro
       - swarmforge-deployment-state:/var/lib/swarmforge/deployment-state
       - ./.swarmforge-dev/zitadel-members:/run/secrets/zitadel-members:ro
+      - ./.swarmforge-dev/admin-api:/run/secrets/admin-api:ro
     cap_drop:
       - ALL
     security_opt:

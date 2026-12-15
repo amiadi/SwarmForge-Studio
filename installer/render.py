@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from urllib.parse import quote
 
-from installer import config, mailserver, members, sso
+from installer import adminapi, config, mailserver, members, sso
 
 INTERNAL_CERT = "/certs/tls.crt /certs/tls.key"
 
@@ -90,6 +90,9 @@ def compose_env(
         # (app/api/auth.py): the one the seed created.
         "SWARMFORGE_PLATFORM_ORG_ID": sso.platform_org_id(state),
         "SWARMFORGE_MEMBER_INVITES": mailserver.member_invites(state),
+        # The system tools' Zitadel project: the admin API grants a new
+        # system admin there too (installer/adminapi.py).
+        "SWARMFORGE_SYSTEM_PROJECT_ID": adminapi.system_project_id(state),
         "SWARMFORGE_NETWORK_DRIVER": "overlay" if answers["target"] == "swarm" else "bridge",
     }
     if config.observability_enabled(answers):
@@ -274,6 +277,12 @@ def helm_values(
         # and puts the token in the Secret; its id (not secret) rolls the
         # api pods when it changes.
         "members": {"configure": False, "tokenRevision": members.token_revision(state)},
+        # The same for the system admin API's two tokens (installer/adminapi.py).
+        "adminApi": {
+            "configure": False,
+            "tokenRevision": adminapi.token_revision(state),
+            "systemProjectId": adminapi.system_project_id(state),
+        },
         "observability": {"enabled": config.observability_enabled(answers)},
     }
     if config.observability_enabled(answers):
@@ -330,6 +339,11 @@ def kubernetes_secret(answers: dict, secrets: dict, namespace: str) -> dict:
         # The member-management service account's token, mounted into the
         # api pods as a file (installer/members.py).
         data["zitadel-members-token"] = secrets[members.SECRET_KEY]
+    # The system admin API's Zitadel and Grafana tokens (installer/adminapi.py).
+    if secrets.get(adminapi.ZITADEL_SECRET_KEY):
+        data["zitadel-admin-api-token"] = secrets[adminapi.ZITADEL_SECRET_KEY]
+    if secrets.get(adminapi.GRAFANA_SECRET_KEY):
+        data["grafana-api-token"] = secrets[adminapi.GRAFANA_SECRET_KEY]
     # The system tools' sign-in (installer/sso.py, the chart's `sso`).
     for tool, key in sso.SECRET_KEYS.items():
         if secrets.get(key):

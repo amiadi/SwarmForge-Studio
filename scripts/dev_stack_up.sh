@@ -100,6 +100,8 @@ fi
 # so Docker mounts a directory, not a missing file.
 mkdir -p .swarmforge-dev/zitadel-members
 chmod 755 .swarmforge-dev/zitadel-members
+mkdir -p .swarmforge-dev/admin-api
+chmod 755 .swarmforge-dev/admin-api
 
 # A secrets key ring for the API and worker (saved model credentials,
 # connector tokens, and the encryption of everything handed to Temporal).
@@ -186,5 +188,15 @@ Org member management (/v1/members) needs a Zitadel service account
 token once. With an instance admin's token (./scripts/get_admin_token.sh):
   ZITADEL_SEED_PAT=<token> python -m deploy.ensure_members_account \\
       --out .swarmforge-dev/zitadel-members/members.pat --world-readable
+EOF
+fi
+
+if [ ! -s .swarmforge-dev/admin-api/zitadel-admin.pat ]; then
+	cat <<EOF
+
+The system admin API's Zitadel settings (/v1/admin/identity, /v1/admin/mail)
+need their own service account token once, made the same way:
+  ZITADEL_SEED_PAT=<token> python -m deploy.ensure_members_account --account admin \\
+      --out .swarmforge-dev/admin-api/zitadel-admin.pat --world-readable
 EOF
 fi

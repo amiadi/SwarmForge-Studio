@@ -195,6 +195,12 @@ class Target:
         holding its JSON result and stderr its progress."""
         raise NotImplementedError
 
+    def run_admin_api_setup(self, kind: str, args: list[str], input_text: str):
+        """Runs the admin API's account setup for `kind` ("zitadel" or
+        "grafana", installer/adminapi.py) in the api image; returns the
+        finished process, stdout holding its JSON result."""
+        raise NotImplementedError
+
     def run_sso_setup(self, args: list[str], input_text: str):
         """Runs deploy/ensure_system_access.py in the api image (see
         installer/sso.py); returns the finished process, stdout holding

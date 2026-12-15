@@ -214,11 +214,11 @@ def test_corefile_never_forwards():
 def test_kubernetes_secret_has_every_key_the_chart_reads():
     used: set[str] = set()
     for path in (CHART / "templates").glob("*.yaml"):
-        if path.name in ("email.yaml", "members.yaml"):
-            # The chart's own email and member-management setup Jobs
-            # (email.configure, members.configure: off unless Helm is used
-            # without the installer) read keys the operator adds; the
-            # installer sets both up itself.
+        if path.name in ("email.yaml", "members.yaml", "admin-api.yaml"):
+            # The chart's own email, member-management and admin API setup
+            # Jobs (email.configure, members.configure, adminApi.configure:
+            # off unless Helm is used without the installer) read keys the
+            # operator adds; the installer sets them up itself.
             continue
         used |= set(
             re.findall(r"secretKeyRef:\s*\n\s*name:[^\n]*\n\s*key:\s*([\w-]+)", path.read_text())

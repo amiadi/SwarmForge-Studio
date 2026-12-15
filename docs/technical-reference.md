@@ -331,6 +331,12 @@ ask for each one by name in the scope
 (`urn:zitadel:iam:org:project:role:<role>`). See
 [the single sign-on guide](deployment/sso.md).
 
+System administrators run the deployment's own settings through
+`/v1/admin/*`: Zitadel's sign-in methods, identity providers and mail
+server, who holds `system_admin`, Grafana's alerts and their recipients,
+and Temporal's namespace and workflows. See
+[the admin API guide](deployment/admin-api.md).
+
 **Why Zitadel, and why this topology:** self-hosted, to match the
 self-hosted-Temporal decision already made in Phase 1c rather than
 taking on an external auth vendor. Zitadel's current version splits its
