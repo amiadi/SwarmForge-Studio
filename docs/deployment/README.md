@@ -49,6 +49,9 @@ It needs Python 3.8 or newer and nothing else (no pip packages).
    - Ports (when 80/443 are taken it says by what and offers others),
      where the images come from, the Kubernetes namespace, and optionally
      the first admin's email.
+   - **Invitation emails** (optional, off by default): Gmail or another
+     mail server, so Zitadel can email member invitations. See
+     [the email guide](email.md).
 3. **Pre-flight checks**: OS, CPU, memory, disk, free ports (on the exact
    address it'll use), registry access, address ranges that would clash
    with the host's own networks, and the tools each choice needs. A failed
@@ -150,6 +153,7 @@ its default or is asked for. The installer saves the answers it used to
 | `kubernetes` | `context`, `namespace`, `ingress_class`, `storage_class`, `install_cert_manager` |
 | `observability` | `enabled` (default `true`), `grafana_host` (default `grafana.<domain>`), `retention_days` (default 14) |
 | `admin` | `email`, `username` of the first SwarmForge admin (empty: the seed script's defaults) |
+| `email` | invitation emails: `mode` (`none`, `gmail`, `smtp`) and its settings; see [the email guide](email.md) |
 | `seed` | `true` to create the first organization and admin |
 | `allow_host_changes` | `true` lets a non-interactive run install Docker, k3s or Helm |
 

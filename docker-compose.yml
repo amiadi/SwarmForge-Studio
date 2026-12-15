@@ -239,13 +239,16 @@ services:
       # remove members through Zitadel's API, as a service account whose
       # token deploy/ensure_members_account.py writes to
       # .swarmforge-dev/zitadel-members/members.pat (read on every call,
-      # no restart). No token there: /v1/members answers 501. The dev
-      # stack has no mail server, so invitations come back as a link
-      # for the admin to pass on ("link"); set "email" once Zitadel has
-      # SMTP set up.
+      # no restart). No token there: /v1/members answers 501.
+      # Invitations come back as a link for the admin to pass on
+      # ("link") until scripts/smtp_setup.sh gives Zitadel a mail server
+      # (Gmail works); scripts/dev_stack_up.sh then sets "email".
       SWARMFORGE_ZITADEL_API_TOKEN_PATH: /run/secrets/zitadel-members/members.pat
       SWARMFORGE_ZITADEL_API_URL: http://zitadel:8080
       SWARMFORGE_MEMBER_INVITES: ${SWARMFORGE_MEMBER_INVITES:-link}
+      # Where invitation links point (dev_stack_up.sh sets it to the LAN
+      # address or domain it was given; empty: the issuer, localhost).
+      SWARMFORGE_ZITADEL_PUBLIC_URL: ${SWARMFORGE_ZITADEL_PUBLIC_URL:-}
       # Phase 4, both optional: SWARMFORGE_SECRETS_KEY encrypts
       # connector credentials (GitHub/Slack tokens) at rest — generate
       # with `python -c "from cryptography.fernet import Fernet;

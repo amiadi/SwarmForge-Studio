@@ -7,3 +7,8 @@ SwarmForge Studio is deploying.
 {{- end }}
 
 Watch it come up:  kubectl -n {{ .Release.Namespace }} get pods -w
+{{- if eq (include "swarmforge.memberInvites" .) "link" }}
+
+Member invitations come back as links (no mail server yet). To email
+them, set up Zitadel's mail server: docs/deployment/email.md.
+{{- end }}

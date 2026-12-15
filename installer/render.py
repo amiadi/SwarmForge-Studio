@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from urllib.parse import quote
 
-from installer import config
+from installer import config, mailserver
 
 INTERNAL_CERT = "/certs/tls.crt /certs/tls.key"
 
@@ -86,6 +86,7 @@ def compose_env(
         "SWARMFORGE_SECRETS_KEYS": secrets["swarmforge_secrets_keys"],
         "SWARMFORGE_SEED_PAT_EXPIRES": state["seed_pat_expires"],
         "SWARMFORGE_UNLIMITED_ORG_ID": (state.get("seed") or {}).get("org_id", ""),
+        "SWARMFORGE_MEMBER_INVITES": mailserver.member_invites(state),
         "SWARMFORGE_NETWORK_DRIVER": "overlay" if answers["target"] == "swarm" else "bridge",
     }
     if config.observability_enabled(answers):
@@ -220,7 +221,10 @@ def helm_values(answers: dict, state: dict, images: dict, *, target_ip: str | No
             },
         },
         "dns": {"enabled": False},
-        "api": {"unlimitedOrgId": (state.get("seed") or {}).get("org_id", "")},
+        "api": {
+            "unlimitedOrgId": (state.get("seed") or {}).get("org_id", ""),
+            "memberInvites": mailserver.member_invites(state),
+        },
         "zitadel": {"seedPatExpires": state["seed_pat_expires"]},
         "observability": {"enabled": config.observability_enabled(answers)},
     }
@@ -254,6 +258,10 @@ def kubernetes_secret(answers: dict, secrets: dict, namespace: str) -> dict:
         "database-url": database_url(answers, secrets),
         "zitadel-database-dsn": zitadel_dsn(answers, secrets),
     }
+    if secrets.get("smtp_password"):
+        # For the chart's own email setup Job, when it's turned on
+        # (email.configure); the installer itself passes it directly.
+        data["smtp-password"] = secrets["smtp_password"]
     return {
         "apiVersion": "v1",
         "kind": "Secret",

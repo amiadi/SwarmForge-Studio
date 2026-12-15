@@ -57,6 +57,7 @@ jobs:
       - name: shellcheck
         run: |
           shellcheck install.sh deploy/compose/db-init.sh scripts/check_observability.sh scripts/check_alerts.sh \
+            scripts/smtp_setup.sh \
             deploy/helm/swarmforge/files/db-init.sh \
             deploy/helm/swarmforge/files/temporal-schema.sh \
             deploy/helm/swarmforge/files/temporal-namespace.sh
@@ -81,6 +82,15 @@ jobs:
           helm template t "$chart" --set observability.enabled=false > /tmp/noobs.yaml
           if grep -nE 'grafana|prometheus|loki|tempo:4318' /tmp/noobs.yaml; then exit 1; fi
           grep -q 'name: grafana' /tmp/default.yaml
+          # Email: off by default (invitations as links); the setup Job
+          # only with email.configure, and invitations then by email.
+          if grep -n 'email-setup' /tmp/default.yaml; then exit 1; fi
+          grep -A1 'SWARMFORGE_MEMBER_INVITES' /tmp/default.yaml | grep -q '"link"'
+          helm template t "$chart" --set email.configure=true --set email.gmail=me@gmail.com \
+            --set email.testTo=ops@example.com > /tmp/email.yaml
+          grep -q 'name: email-setup' /tmp/email.yaml
+          grep -A1 'SWARMFORGE_MEMBER_INVITES' /tmp/email.yaml | grep -q '"email"'
+          if helm template t "$chart" --set email.configure=true > /dev/null 2>&1; then exit 1; fi
       - name: Grafana dashboards match their generator
         run: python3 scripts/grafana_dashboards.py --check
       - name: the chart publishes as an OCI chart (as images.yml does on a tag)

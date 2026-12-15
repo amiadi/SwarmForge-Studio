@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -157,6 +158,24 @@ class Target:
         return self.answers["host_ip"]
 
     def seed(self) -> dict:
+        raise NotImplementedError
+
+    def admin_token(self) -> str:
+        """An instance admin's token for Zitadel's admin API: the one
+        Zitadel wrote on its first start (valid for a day), or
+        ZITADEL_SEED_PAT when that one has expired."""
+        token = os.environ.get("ZITADEL_SEED_PAT", "").strip()
+        if token:
+            self.run.add_secrets([token])
+            return token
+        return self.read_admin_pat()
+
+    def read_admin_pat(self) -> str:
+        raise NotImplementedError
+
+    def configure_email(self, args: list[str], password: str) -> None:
+        """Runs deploy/ensure_smtp.py in the api image (see
+        installer/mailserver.py)."""
         raise NotImplementedError
 
     def diagnostics(self) -> str:

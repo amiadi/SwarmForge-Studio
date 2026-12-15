@@ -30,6 +30,7 @@ class FakeZitadel:
         self.requests: list[httpx.Request] = []
         self.owned_by = owned_by
         self.invites_sent: list[str] = []
+        self.send_code_bodies: list[dict] = []
         self._n = 0
         self.add_user("user-test", "admin@example.com", ORG, role="admin")
 
@@ -116,6 +117,7 @@ class FakeZitadel:
             if "returnCode" in body:
                 return httpx.Response(200, json={"inviteCode": "CODE123"})
             self.invites_sent.append(user_id)
+            self.send_code_bodies.append(body["sendCode"])
             return httpx.Response(200, json={})
         if path.startswith("/v2/users/") and method == "GET":
             user = self.users[path.split("/")[3]]
@@ -274,6 +276,61 @@ async def test_invite_in_link_mode_returns_a_link_and_sends_no_mail(
     assert link.startswith("https://auth.example.com/ui/v2/login/verify?")
     assert "code=CODE123" in link and f"orgId={ORG}" in link and "invite=true" in link
     assert zitadel.invites_sent == []
+
+
+async def test_emailed_invite_uses_zitadels_own_page_unless_an_invite_url_is_set(
+    api_client, zitadel, monkeypatch
+):
+    resp = await api_client.post("/v1/members/invitations", json={"email": "a@example.com"})
+    assert resp.status_code == 201
+    assert zitadel.send_code_bodies[-1] == {"applicationName": "SwarmForge Studio"}
+
+    settings = zitadel.settings.model_copy(
+        update={"zitadel_invite_url": "https://app.example.com/invite"}
+    )
+    monkeypatch.setattr(
+        members_router,
+        "members_client",
+        lambda org: ZitadelMembers(settings, org, transport=httpx.MockTransport(zitadel.handler)),
+    )
+    resp = await api_client.post("/v1/members/invitations", json={"email": "b@example.com"})
+    assert resp.status_code == 201
+    assert resp.json()["invite_link"] is None
+    assert zitadel.send_code_bodies[-1]["urlTemplate"] == (
+        "https://app.example.com/invite?"
+        "userId={{.UserID}}&code={{.Code}}&orgId={{.OrgID}}&invite=true"
+    )
+
+
+async def test_invites_open_zitadels_invite_page_on_the_public_address(
+    api_client, zitadel, monkeypatch
+):
+    """The dev stack's issuer is localhost; SWARMFORGE_ZITADEL_PUBLIC_URL
+    makes the links open on the address people's browsers use."""
+    public = zitadel.settings.model_copy(update={"zitadel_public_url": "http://192.168.1.50:8081/"})
+
+    def use(settings):
+        monkeypatch.setattr(
+            members_router,
+            "members_client",
+            lambda org: ZitadelMembers(
+                settings, org, transport=httpx.MockTransport(zitadel.handler)
+            ),
+        )
+
+    use(public)
+    resp = await api_client.post("/v1/members/invitations", json={"email": "c@example.com"})
+    assert resp.status_code == 201
+    assert zitadel.send_code_bodies[-1]["urlTemplate"] == (
+        "http://192.168.1.50:8081/ui/login/user/invite?"
+        "userID={{.UserID}}&code={{.Code}}&orgID={{.OrgID}}"
+    )
+
+    use(public.model_copy(update={"member_invites": "link"}))
+    resp = await api_client.post("/v1/members/invitations", json={"email": "d@example.com"})
+    link = resp.json()["invite_link"]
+    assert link.startswith("http://192.168.1.50:8081/ui/login/user/invite?userID=")
+    assert "code=CODE123" in link and f"orgID={ORG}" in link
 
 
 async def test_inviting_an_existing_user_of_this_org_just_grants_access(api_client, zitadel):

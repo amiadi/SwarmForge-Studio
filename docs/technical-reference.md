@@ -402,13 +402,19 @@ A change reaches a member with their next token: a token they hold
 keeps its old roles until it expires or they sign in again. Every
 change, and every refusal, is in the audit log (`member.*`).
 
-**Invitations.** `SWARMFORGE_MEMBER_INVITES=email` (the default) has
-Zitadel email the invitation, which needs SMTP set up in Zitadel
-(console, Default settings, SMTP). `link` sends no mail: the invite
-call returns `invite_link` for the admin to pass on (the dev stack
-uses this). The link opens Zitadel's hosted login
-(`/ui/v2/login/verify`); `SWARMFORGE_ZITADEL_INVITE_URL` points it
-elsewhere.
+**Invitations.** `SWARMFORGE_MEMBER_INVITES=email` has Zitadel email
+the invitation through its mail server; [the email guide](deployment/email.md)
+sets one up (a free Gmail account works) for the dev stack,
+`./install.sh` and Helm, which use `link` until it is set up and then
+switch to `email` (the setting's own default). `link` sends no mail: the invite
+call returns `invite_link` for the admin to pass on. The emailed link
+opens Zitadel's own invite page and `link` opens Zitadel's hosted login
+(`/ui/v2/login/verify`); `SWARMFORGE_ZITADEL_INVITE_URL` points either
+elsewhere. `SWARMFORGE_ZITADEL_PUBLIC_URL` is Zitadel's address as
+browsers reach it when that differs from the issuer (the dev stack's
+issuer is `localhost`; `dev_stack_up.sh` sets it to the LAN address or
+domain it was given): links then open Zitadel's invite page
+(`/ui/login/user/invite`) there.
 
 **Setup.** The API needs a Zitadel service account with the instance
 role `IAM_USER_MANAGER` and a Personal Access Token for it:
@@ -428,7 +434,7 @@ console as before. The project is found by name
 by `SWARMFORGE_ZITADEL_PROJECT_ID`, and may be owned by the org or
 granted to it.
 
-Still only in Zitadel's console: SMTP and the invitation mail's text,
+Still only in Zitadel's console: the invitation mail's text,
 sign-in methods and MFA rules, and creating a new org.
 
 ### Configuration (`app/api/config.py`)

@@ -1,0 +1,78 @@
+{{- if .Values.email.configure }}
+{{- $secret := .Values.secrets.existingSecret -}}
+{{- if not (or .Values.email.gmail (and .Values.email.host .Values.email.sender)) }}
+{{- fail "email.configure needs email.gmail, or email.host and email.sender" }}
+{{- end }}
+# Adds (or updates) Zitadel's mail server and activates it, with
+# deploy/ensure_smtp.py, after every install and upgrade. Idempotent.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: email-setup
+  labels:
+    {{- include "swarmforge.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  # Zitadel may still be starting: each try fails fast and is retried.
+  backoffLimit: 10
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        {{- include "swarmforge.selector" "email-setup" | nindent 8 }}
+    spec:
+      restartPolicy: OnFailure
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      enableServiceLinks: false
+      securityContext:
+        {{- include "swarmforge.podSecurity" . | nindent 8 }}
+      containers:
+        - name: email-setup
+          image: {{ .Values.images.api }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          command: ["python", "-m", "deploy.ensure_smtp"]
+          env:
+            - name: ZITADEL_SEED_ISSUER
+              value: http://zitadel:8080
+            - name: ZITADEL_SEED_HOST
+              value: {{ .Values.hosts.auth | quote }}
+            - name: ZITADEL_SEED_PAT
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: zitadel-admin-token
+            - name: SWARMFORGE_SMTP_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: smtp-password
+                  optional: {{ not (or .Values.email.gmail .Values.email.user) }}
+            {{- if .Values.email.gmail }}
+            - name: SWARMFORGE_SMTP_GMAIL
+              value: {{ .Values.email.gmail | quote }}
+            {{- else }}
+            - name: SWARMFORGE_SMTP_HOST
+              value: {{ .Values.email.host | quote }}
+            - name: SWARMFORGE_SMTP_USER
+              value: {{ .Values.email.user | quote }}
+            - name: SWARMFORGE_SMTP_SENDER
+              value: {{ .Values.email.sender | quote }}
+            {{- end }}
+            - name: SWARMFORGE_SMTP_SENDER_NAME
+              value: {{ .Values.email.senderName | quote }}
+            - name: SWARMFORGE_SMTP_REPLY_TO
+              value: {{ .Values.email.replyTo | quote }}
+            - name: SWARMFORGE_SMTP_TLS
+              value: {{ .Values.email.tls | quote }}
+            - name: SWARMFORGE_SMTP_TEST_TO
+              value: {{ .Values.email.testTo | quote }}
+          securityContext:
+            {{- include "swarmforge.containerSecurity" . | nindent 12 }}
+          resources:
+            requests: {cpu: 10m, memory: 64Mi}
+            limits: {memory: 256Mi}
+{{- end }}

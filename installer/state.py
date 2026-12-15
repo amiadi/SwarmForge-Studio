@@ -113,8 +113,11 @@ class Workdir:
         for name in SECRET_NAMES:
             if not current.get(name):
                 current[name] = generators[name]()
-        _write_private(self.secrets_file, json.dumps(current, indent=2, sort_keys=True) + "\n")
+        self.save_secrets(current)
         return current
+
+    def save_secrets(self, secrets: dict[str, str]) -> None:
+        _write_private(self.secrets_file, json.dumps(secrets, indent=2, sort_keys=True) + "\n")
 
     # state
     def load_state(self) -> dict[str, Any]:

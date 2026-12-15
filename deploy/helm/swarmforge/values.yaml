@@ -78,6 +78,11 @@ api:
   replicas: 1
   hstsMaxAgeSeconds: 15552000
   unlimitedOrgId: ""
+  # How member invitations are handed out: "email" (Zitadel emails them;
+  # needs its mail server, see `email` below) or "link" (the API returns
+  # a link for the admin to pass on). Empty: "email" when email.configure
+  # is on, else "link". ./install.sh sets it.
+  memberInvites: ""
   resources: {}
 worker:
   replicas: 1
@@ -95,6 +100,29 @@ zitadel:
   seedPatExpires: "2000-01-01T00:00:00Z"
   bootstrapStorageSize: 64Mi
   storageClass: ""
+
+# Zitadel's mail server, for member invitations and password resets
+# (docs/deployment/email.md). ./install.sh sets it up itself and leaves
+# `configure` off. With Helm alone (Argo CD), turn `configure` on: a Job
+# after each install and upgrade adds or updates the mail server in
+# Zitadel and activates it. It reads two more keys from
+# secrets.existingSecret: smtp-password (for Gmail, the app password) and
+# zitadel-admin-token (an instance admin's personal access token; remove
+# the key afterwards if you like, the Job is only needed when this
+# section changes).
+email:
+  configure: false
+  # A Gmail address: the login and the sender, through smtp.gmail.com:465.
+  gmail: ""
+  # Any other server instead of gmail: host:port, login and From address.
+  host: ""
+  user: ""
+  sender: ""
+  senderName: SwarmForge Studio
+  replyTo: ""
+  tls: true
+  # Send a test email here before activating (empty: no test).
+  testTo: ""
 
 # Monitoring: Prometheus collects and stores the metrics, Loki the logs,
 # Tempo the traces, and Grafana shows them (at hosts.grafana, user
