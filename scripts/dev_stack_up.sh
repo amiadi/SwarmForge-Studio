@@ -122,6 +122,20 @@ if [ -z "${SWARMFORGE_SECRETS_KEYS:-}" ] && [ -z "${SWARMFORGE_SECRETS_KEY:-}" ]
 	export SWARMFORGE_SECRETS_KEYS
 fi
 
+# Member invitations: emailed once ./scripts/smtp_setup.sh has set up a
+# mail server in Zitadel (it leaves .swarmforge-dev/smtp/enabled),
+# otherwise handed back as a link. An exported SWARMFORGE_MEMBER_INVITES
+# wins.
+if [ -z "${SWARMFORGE_MEMBER_INVITES:-}" ]; then
+	if [ -e .swarmforge-dev/smtp/enabled ]; then
+		SWARMFORGE_MEMBER_INVITES="email"
+	else
+		SWARMFORGE_MEMBER_INVITES="link"
+	fi
+fi
+export SWARMFORGE_MEMBER_INVITES
+echo "==> Member invitations: $SWARMFORGE_MEMBER_INVITES"
+
 echo "==> Starting the rest of the stack (ExternalDomain stays $primary; API trusts: ${domains[*]})"
 export SWARMFORGE_EXTERNAL_HOST="$primary"
 export SWARMFORGE_ZITADEL_EXTRA_ISSUERS="$extra_issuers"

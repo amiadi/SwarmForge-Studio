@@ -81,12 +81,13 @@ class Settings(BaseSettings):
     zitadel_api_url: str | None = None
     zitadel_project_id: str | None = None
     zitadel_project_name: str = "SwarmForge Studio API"
-    # "email": Zitadel emails a new member their invitation (needs SMTP
-    # set up in Zitadel). "link": no mail is sent; the API returns an
-    # invitation link for the admin to pass on themselves.
+    # "email": Zitadel emails a new member their invitation (needs a mail
+    # server set up in Zitadel: deploy/ensure_smtp.py). "link": no mail is
+    # sent; the API returns an invitation link for the admin to pass on.
     member_invites: str = "email"
-    # Where an invitation link points (link mode); default is Zitadel's
-    # hosted login at the issuer, /ui/v2/login/verify.
+    # Where an invitation link points. Link mode: default is Zitadel's
+    # hosted login at the issuer, /ui/v2/login/verify. Email mode: unset
+    # means Zitadel's own invite page; set, the emailed link points here.
     zitadel_invite_url: str | None = None
 
     # The OIDC app /admin/deployment's "Log in" button uses (Authorization

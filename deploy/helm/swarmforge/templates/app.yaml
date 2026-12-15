@@ -77,6 +77,8 @@ spec:
               value: {{ .Values.api.hstsMaxAgeSeconds | int64 | quote }}
             - name: SWARMFORGE_UNLIMITED_ORG_ID
               value: {{ .Values.api.unlimitedOrgId | quote }}
+            - name: SWARMFORGE_MEMBER_INVITES
+              value: {{ include "swarmforge.memberInvites" . | quote }}
             {{- include "swarmforge.telemetryEnv" . | nindent 12 }}
           ports:
             - containerPort: 8000

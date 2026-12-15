@@ -397,11 +397,17 @@ class ZitadelMembers:
                 {"userId": user_id, "code": code, "orgId": self.org_id, "invite": "true"}
             )
             return f"{template}{'&' if '?' in template else '?'}{query}"
+        send_code: dict[str, str] = {"applicationName": "SwarmForge Studio"}
+        if self.settings.zitadel_invite_url:
+            # The emailed link opens the same page a link-mode link does.
+            # Without it, Zitadel links to its own hosted invite page.
+            template = self.settings.zitadel_invite_url
+            send_code["urlTemplate"] = (
+                f"{template}{'&' if '?' in template else '?'}"
+                "userId={{.UserID}}&code={{.Code}}&orgId={{.OrgID}}&invite=true"
+            )
         await self._call(
-            "POST",
-            f"/v2/users/{user_id}/invite_code",
-            {"sendCode": {"applicationName": "SwarmForge Studio"}},
-            in_org=False,
+            "POST", f"/v2/users/{user_id}/invite_code", {"sendCode": send_code}, in_org=False
         )
         return None
 

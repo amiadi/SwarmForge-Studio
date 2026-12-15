@@ -149,3 +149,8 @@ capabilities:
       requests:
         storage: {{ .size }}
 {{- end -}}
+
+{{/* How the API hands out member invitations (api.memberInvites). */}}
+{{- define "swarmforge.memberInvites" -}}
+{{- if .Values.api.memberInvites -}}{{ .Values.api.memberInvites }}{{- else if .Values.email.configure -}}email{{- else -}}link{{- end -}}
+{{- end -}}

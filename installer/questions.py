@@ -5,6 +5,7 @@ Only what the installer can't find out by itself is asked."""
 
 from __future__ import annotations
 
+import getpass
 import os
 
 from installer import config
@@ -305,9 +306,9 @@ def ask_observability(ui: UI, answers: dict) -> None:
         ui.ask(
             "Days to keep metrics, logs and traces",
             str(obs.get("retention_days") or 14),
-            validate=lambda v: None
-            if v.isdigit() and 1 <= int(v) <= 3650
-            else "a whole number of days, 1-3650",
+            validate=lambda v: (
+                None if v.isdigit() and 1 <= int(v) <= 3650 else "a whole number of days, 1-3650"
+            ),
             key="observability.retention_days",
         )
     )
@@ -342,7 +343,79 @@ def ask_admin(ui: UI, answers: dict) -> None:
         admin["username"] = username or email
 
 
-def ask_all(ui: UI, answers: dict, host: HostInfo, provided: dict, our_ports: set[int]) -> dict:
+def ask_email(ui: UI, answers: dict, provided: dict, saved: dict | None = None) -> None:
+    email = answers.setdefault("email", {})
+    saved = saved or {}
+    if ui.interactive:
+        ui.section("Email: how Zitadel sends invitations and password resets (optional)")
+        ui.info("Without a mail server, a member invitation comes back as a link to pass on.")
+        email["mode"] = ui.choose(
+            "Send email through",
+            [
+                ("none", "No mail server for now (invitations as links)"),
+                ("gmail", "A Gmail account (free; needs an app password)"),
+                ("smtp", "Another SMTP server"),
+            ],
+            email.get("mode") or "none",
+            key="email.mode",
+        )
+    mode = email.get("mode") or "none"
+    if mode == "none":
+        return
+    if mode == "gmail":
+        ui.info(
+            "Gmail needs 2-Step Verification and an app password "
+            "(https://myaccount.google.com/apppasswords); a free account sends to at most "
+            "500 recipients a day. See docs/deployment/email.md."
+        )
+        email["address"] = ui.ask(
+            "Gmail address to send from",
+            email.get("address"),
+            validate=config.valid_email,
+            key="email.address",
+        )
+        label = "Gmail app password (16 letters)"
+    else:
+        email["host"] = ui.ask(
+            "SMTP server, host:port",
+            email.get("host"),
+            validate=lambda v: None if ":" in v else "add the port, like smtp.example.com:587",
+            key="email.host",
+        )
+        if ui.interactive:
+            email["user"] = ui._input(
+                f"? SMTP login [{email.get('user') or 'none'}]: "
+            ).strip() or (email.get("user") or "")
+        email["sender"] = ui.ask(
+            "From address", email.get("sender"), validate=config.valid_email, key="email.sender"
+        )
+        label = "SMTP password"
+    if mode == "gmail" or email.get("user"):
+        password = os.environ.get("SWARMFORGE_SMTP_PASSWORD") or provided.get("smtp_password")
+        if ui.interactive and not password:
+            if saved.get("smtp_password"):
+                password = getpass.getpass(f"? {label} (Enter = keep the saved one): ").strip()
+            else:
+                password = ui.ask(label, None, secret=True, key="email.password")
+        if not password and not saved.get("smtp_password"):
+            raise config_missing("SWARMFORGE_SMTP_PASSWORD (the mail password)")
+        if password:
+            provided["smtp_password"] = password
+    if ui.interactive:
+        test_to = ui._input("? Send a test email to (Enter = no test): ").strip()
+        while test_to and config.valid_email(test_to):
+            test_to = ui._input("? Test email address (Enter = no test): ").strip()
+        email["test_to"] = test_to or None
+
+
+def ask_all(
+    ui: UI,
+    answers: dict,
+    host: HostInfo,
+    provided: dict,
+    our_ports: set[int],
+    saved: dict | None = None,
+) -> dict:
     ask_host_ip(ui, answers, host)
     ask_dns(ui, answers)
     ask_observability(ui, answers)
@@ -352,4 +425,5 @@ def ask_all(ui: UI, answers: dict, host: HostInfo, provided: dict, our_ports: se
     ask_images(ui, answers, host)
     ask_kubernetes(ui, answers)
     ask_admin(ui, answers)
+    ask_email(ui, answers, provided, saved)
     return answers

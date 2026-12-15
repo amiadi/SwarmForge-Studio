@@ -14,7 +14,7 @@ import sys
 import time
 from pathlib import Path
 
-from installer import __version__, config, health, hostsetup, preflight, questions
+from installer import __version__, config, health, hostsetup, mailserver, preflight, questions
 from installer.detect import detect
 from installer.runner import CommandError, Runner
 from installer.state import Workdir, default_workdir
@@ -157,6 +157,14 @@ def plan_summary(ui: UI, answers: dict) -> None:
             else f"{answers['images']['api']}, {answers['images']['worker']}"
         )
     )
+    mail = answers.get("email") or {}
+    ui.info(
+        "Email:     "
+        + {
+            "gmail": f"Gmail, as {mail.get('address')}",
+            "smtp": f"{mail.get('host')}, as {mail.get('sender')}",
+        }.get(mail.get("mode") or "none", "none (member invitations come back as links)")
+    )
     ui.info(
         "Nothing outside the SwarmForge stack is changed: it uses its own network/namespace, the "
         "ports above, and no host DNS or firewall settings."
@@ -264,7 +272,7 @@ def run_install(args: argparse.Namespace) -> int:
     our_ports = published_ports(runner) if host.docker else set()
     try:
         questions.ask_target(ui, answers, host)
-        questions.ask_all(ui, answers, host, provided, our_ports)
+        questions.ask_all(ui, answers, host, provided, our_ports, workdir.load_secrets())
     except MissingAnswer as exc:
         ui.fail(
             f"Missing answer: {exc}. Add it to the answers file (see docs/deployment/README.md)."
@@ -336,6 +344,10 @@ def run_install(args: argparse.Namespace) -> int:
             ui.info("Restarting the API with the organization's id...")
             target.deploy()
             check_health(ui, answers, target, ca, args.health_timeout)
+        if apply_email(ui, target, answers, secrets, state, workdir):
+            ui.info("Restarting the API with the new invitation mode...")
+            target.deploy()
+            check_health(ui, answers, target, ca, args.health_timeout)
     except (DeployError, CommandError, OSError, ValueError) as exc:
         ui.fail(str(exc))
         details = target.diagnostics() if not args.dry_run else ""
@@ -381,6 +393,42 @@ def check_health(ui: UI, answers: dict, target, ca: Path | None, timeout: int) -
         raise DeployError(f"the stack didn't become healthy in {timeout}s ({failed})")
 
 
+def apply_email(ui: UI, target, answers: dict, secrets: dict, state: dict, workdir) -> bool:
+    """Sets up (or turns off) Zitadel's mail server when the answers
+    changed. A failure here doesn't undo the install: invitations stay
+    links and the summary says how to finish. Returns True when the API's
+    invitation mode changed (it needs a restart)."""
+    action = mailserver.needs_apply(answers, secrets, state)
+    if action is None:
+        return False
+    before = mailserver.member_invites(state)
+    if action == "enable":
+        ui.heading("Setting up email (Zitadel's mail server)")
+    else:
+        ui.heading("Turning off email")
+    try:
+        target.configure_email(
+            mailserver.setup_args(answers) if action == "enable" else ["--disable"],
+            secrets.get("smtp_password", "") if action == "enable" else "",
+        )
+    except (DeployError, CommandError) as exc:
+        ui.warn(str(exc))
+        ui.warn(
+            "Email isn't set up, so member invitations come back as links. Fix the cause "
+            "(for Gmail: the address and app password) and run the installer again. If "
+            "Zitadel's one-time admin token has expired, run it with ZITADEL_SEED_PAT set to "
+            "an instance admin's token (docs/deployment/email.md)."
+        )
+        return False
+    mailserver.mark_applied(answers, secrets, state, action)
+    workdir.save_state(state)
+    if action == "enable":
+        ui.ok("Zitadel sends email now; member invitations go out by email.")
+    else:
+        ui.ok("Email turned off; member invitations come back as links.")
+    return mailserver.member_invites(state) != before
+
+
 def run_render(args: argparse.Namespace) -> int:
     ui, workdir, runner, answers = setup(args)
     host = detect(runner)
@@ -389,7 +437,7 @@ def run_render(args: argparse.Namespace) -> int:
         questions.ask_target(ui, answers, host)
         if not answers.get("target"):
             raise MissingAnswer("target")
-        questions.ask_all(ui, answers, host, provided, set())
+        questions.ask_all(ui, answers, host, provided, set(), workdir.load_secrets())
     except MissingAnswer as exc:
         ui.fail(f"Missing answer: {exc}")
         return EXIT_ANSWERS

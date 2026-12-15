@@ -24,6 +24,7 @@ DNS_MODES = ("existing", "internal")
 TLS_MODES = ("existing", "letsencrypt", "internal")
 POSTGRES_MODES = ("bundled", "external")
 IMAGE_SOURCES = ("build", "registry")
+EMAIL_MODES = ("none", "gmail", "smtp")
 SSLMODES = ("disable", "require", "verify-ca", "verify-full")
 
 DEFAULTS: dict[str, Any] = {
@@ -81,6 +82,21 @@ DEFAULTS: dict[str, Any] = {
         "enabled": True,
         "grafana_host": None,
         "retention_days": 14,
+    },
+    "email": {
+        # The mail server Zitadel sends through: member invitations,
+        # password resets. none: no email; invitations come back as a
+        # link for the admin to pass on. See docs/deployment/email.md.
+        "mode": "none",  # none | gmail | smtp
+        "address": None,  # gmail: the Gmail address (login and sender)
+        "host": None,  # smtp: host:port
+        "user": None,  # smtp: login (empty: none)
+        "sender": None,  # smtp: the From address
+        "sender_name": "SwarmForge Studio",
+        "reply_to": None,
+        "test_to": None,  # send a test email here before turning it on
+        # The password is never kept here: interactively it's asked for,
+        # non-interactively it comes from SWARMFORGE_SMTP_PASSWORD.
     },
     "seed": True,  # run the one-time Zitadel seed (org, project, roles, admin)
     # Consent for changes to this host outside the SwarmForge stack itself
@@ -171,6 +187,27 @@ def validate(answers: dict) -> list[str]:
         pg.get("mode") in POSTGRES_MODES,
         f"postgres.mode must be one of {', '.join(POSTGRES_MODES)}",
     )
+    email = answers.get("email") or {}
+    need(
+        email.get("mode", "none") in EMAIL_MODES,
+        f"email.mode must be one of {', '.join(EMAIL_MODES)}",
+    )
+    if email.get("mode") == "gmail":
+        need(
+            bool(email.get("address")) and valid_email(email["address"]) is None,
+            "email.address must be the Gmail address to send from",
+        )
+    if email.get("mode") == "smtp":
+        need(
+            bool(email.get("host")) and ":" in str(email["host"]),
+            "email.host must be host:port",
+        )
+        need(
+            bool(email.get("sender")) and valid_email(email["sender"]) is None,
+            "email.sender must be an email address",
+        )
+    if email.get("test_to"):
+        need(valid_email(email["test_to"]) is None, "email.test_to must be an email address")
     for name in ("api_host", "auth_host"):
         host = dns.get(name)
         need(bool(host) and valid_hostname(host) is None, f"dns.{name} must be a host name")

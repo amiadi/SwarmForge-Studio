@@ -224,6 +224,9 @@ services:
       SWARMFORGE_ZITADEL_JWKS_URL: http://zitadel:8080/oauth/v2/keys
       SWARMFORGE_HSTS_MAX_AGE_SECONDS: ${SWARMFORGE_HSTS_MAX_AGE_SECONDS:-15552000}
       SWARMFORGE_UNLIMITED_ORG_ID: ${SWARMFORGE_UNLIMITED_ORG_ID:-}
+      # "email" once the installer has set up Zitadel's mail server
+      # (answers "email"), else "link": invitations come back as a link.
+      SWARMFORGE_MEMBER_INVITES: ${SWARMFORGE_MEMBER_INVITES:-link}
     command: ["uvicorn", "app.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*"]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]

@@ -18,6 +18,7 @@ import urllib.request
 from pathlib import Path
 
 from installer import render
+from installer.mailserver import EMAIL_SHELL
 from installer.runner import CommandError
 from installer.state import write_private
 from installer.targets.base import SEED_SHELL, DeployError, Target, parse_seed_output, seed_args
@@ -371,6 +372,38 @@ class KubernetesTarget(Target):
                 "the seed step failed:\n" + self.run.redact(result.stdout or "")[-2000:]
             )
         return parse_seed_output(result.stdout)
+
+    def configure_email(self, args: list[str], password: str) -> None:
+        token = self.admin_token()
+        script = (
+            "export ZITADEL_SEED_ISSUER=http://zitadel:8080 "
+            f"ZITADEL_SEED_HOST={self.answers['dns']['auth_host']}; " + EMAIL_SHELL
+        )
+        result = self.run.run(
+            [
+                *self.kubectl_base(),
+                "-n",
+                self.namespace,
+                "exec",
+                "-i",
+                "deploy/api",
+                "-c",
+                "api",
+                "--",
+                "sh",
+                "-c",
+                script,
+                "smtp",
+                *args,
+            ],
+            env=self.env,
+            input_text=token + "\n" + password + "\n",
+            check=False,
+            log_output=False,
+        )
+        self.ui.say(self.run.redact(result.stdout or "").rstrip())
+        if result.returncode != 0:
+            raise DeployError("the email setup step failed (see above)")
 
     # -- rollback / status -----------------------------------------------------
     def revision(self) -> int:
