@@ -127,7 +127,7 @@ services:
     restart: "no"
 
   zitadel:
-    image: ${SWARMFORGE_ZITADEL_IMAGE:-ghcr.io/zitadel/zitadel:v4.16.0}
+    image: ${SWARMFORGE_ZITADEL_IMAGE:-ghcr.io/zitadel/zitadel:v4.22.0}
     command: >-
       start-from-init
       --masterkeyFromEnv
@@ -186,7 +186,7 @@ services:
         constraints: ["node.role == manager"]
 
   zitadel-login:
-    image: ${SWARMFORGE_ZITADEL_LOGIN_IMAGE:-ghcr.io/zitadel/zitadel-login:v4.16.0}
+    image: ${SWARMFORGE_ZITADEL_LOGIN_IMAGE:-ghcr.io/zitadel/zitadel-login:v4.22.0}
     user: "0"
     environment:
       ZITADEL_API_URL: http://zitadel:8080
@@ -224,6 +224,10 @@ services:
       SWARMFORGE_ZITADEL_JWKS_URL: http://zitadel:8080/oauth/v2/keys
       SWARMFORGE_HSTS_MAX_AGE_SECONDS: ${SWARMFORGE_HSTS_MAX_AGE_SECONDS:-15552000}
       SWARMFORGE_UNLIMITED_ORG_ID: ${SWARMFORGE_UNLIMITED_ORG_ID:-}
+      # Only holders of the system_admin role in this org (the one the
+      # installer's seed created) run the deployment: its settings,
+      # Grafana and the Temporal UI (docs/deployment/sso.md).
+      SWARMFORGE_PLATFORM_ORG_ID: ${SWARMFORGE_PLATFORM_ORG_ID:-}
       # "email" once the installer has set up Zitadel's mail server
       # (answers "email"), else "link": invitations come back as a link.
       SWARMFORGE_MEMBER_INVITES: ${SWARMFORGE_MEMBER_INVITES:-link}

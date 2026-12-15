@@ -134,3 +134,13 @@ def test_request_raises_and_logs_on_http_error(mock_request, capsys):
         seed._request("pat", "POST", "/v2/organizations", {})
 
     assert "400" in capsys.readouterr().err
+
+
+@patch("httpx.request")
+def test_the_seed_user_is_also_the_system_admin(mock_request):
+    mock_request.return_value = _fake_response({"id": "grant-1"})
+
+    seed.grant_role("pat", "org-123", "project-1", "user-456", "admin", system_admin=True)
+
+    assert mock_request.call_args.kwargs["json"]["roleKeys"] == ["admin", "system_admin"]
+    assert seed.PROJECT_ROLES == ["admin", "editor", "viewer", "system_admin"]

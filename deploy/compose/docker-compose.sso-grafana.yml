@@ -1,0 +1,38 @@
+# Grafana signs in through Zitadel (docs/deployment/sso.md): the
+# "Grafana" application of the "SwarmForge System" project. Zitadel lets
+# in only users with the system_admin role there; they become Grafana
+# server admins, and anyone else is turned away (role_attribute_strict).
+# The local "admin" user and its password stay, for automation and as a
+# way in if the sign-in service is down (/login?disableAutoLogin=true).
+
+services:
+  grafana:
+    environment:
+      GF_AUTH_GENERIC_OAUTH_ENABLED: "true"
+      GF_AUTH_GENERIC_OAUTH_NAME: SwarmForge
+      GF_AUTH_GENERIC_OAUTH_CLIENT_ID: ${SWARMFORGE_GRAFANA_SSO_CLIENT_ID:?}
+      GF_AUTH_GENERIC_OAUTH_CLIENT_SECRET: ${SWARMFORGE_GRAFANA_SSO_CLIENT_SECRET:?}
+      GF_AUTH_GENERIC_OAUTH_SCOPES: openid profile email
+      # The browser goes to the public sign-in page; Grafana itself redeems
+      # the code and checks the token's signature through the internal
+      # gateway.
+      GF_AUTH_GENERIC_OAUTH_AUTH_URL: ${SWARMFORGE_AUTH_URL:?}/oauth/v2/authorize
+      GF_AUTH_GENERIC_OAUTH_TOKEN_URL: http://sso-gateway:8089/oauth/v2/token
+      GF_AUTH_GENERIC_OAUTH_API_URL: http://sso-gateway:8089/oidc/v1/userinfo
+      GF_AUTH_GENERIC_OAUTH_JWK_SET_URL: http://sso-gateway:8089/oauth/v2/keys
+      GF_AUTH_GENERIC_OAUTH_VALIDATE_ID_TOKEN: "true"
+      GF_AUTH_GENERIC_OAUTH_AUTH_STYLE: InHeader
+      GF_AUTH_GENERIC_OAUTH_USE_PKCE: "true"
+      GF_AUTH_GENERIC_OAUTH_LOGIN_ATTRIBUTE_PATH: preferred_username
+      GF_AUTH_GENERIC_OAUTH_NAME_ATTRIBUTE_PATH: name
+      GF_AUTH_GENERIC_OAUTH_EMAIL_ATTRIBUTE_PATH: email
+      GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_PATH: >-
+        contains(keys("urn:zitadel:iam:org:project:roles" || `{}`), 'system_admin') && 'GrafanaAdmin' || ''
+      GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_STRICT: "true"
+      GF_AUTH_GENERIC_OAUTH_ALLOW_ASSIGN_GRAFANA_ADMIN: "true"
+      GF_AUTH_GENERIC_OAUTH_ALLOW_SIGN_UP: "true"
+      GF_AUTH_GENERIC_OAUTH_AUTO_LOGIN: "true"
+      GF_AUTH_SIGNOUT_REDIRECT_URL: ${SWARMFORGE_AUTH_URL:?}/oidc/v1/end_session?client_id=${SWARMFORGE_GRAFANA_SSO_CLIENT_ID:?}&post_logout_redirect_uri=${SWARMFORGE_GRAFANA_URL:?}/login
+    depends_on:
+      sso-gateway:
+        condition: service_started

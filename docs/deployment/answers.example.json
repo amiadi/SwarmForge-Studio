@@ -32,6 +32,11 @@
     "grafana_host": "grafana.swarmforge.internal",
     "retention_days": 14
   },
+  "system_tools": {
+    "single_sign_on": true,
+    "temporal_ui": true,
+    "temporal_host": "temporal.swarmforge.internal"
+  },
   "seed": true,
   "allow_host_changes": false
 }

@@ -21,6 +21,7 @@ from installer import render
 from installer.mailserver import EMAIL_SHELL
 from installer.members import MEMBERS_SHELL
 from installer.runner import CommandError
+from installer.sso import SSO_SHELL
 from installer.state import write_private
 from installer.targets.base import SEED_SHELL, DeployError, Target, parse_seed_output, seed_args
 
@@ -255,7 +256,11 @@ class KubernetesTarget(Target):
 
     def write_values(self) -> Path:
         values = render.helm_values(
-            self.answers, self.ctx.state, self.ctx.images, target_ip=self.target_ip()
+            self.answers,
+            self.ctx.state,
+            self.ctx.images,
+            target_ip=self.target_ip(),
+            secrets=self.ctx.secrets,
         )
         write_private(self.values_path, render.to_json(values))
         return self.values_path
@@ -407,9 +412,15 @@ class KubernetesTarget(Target):
             raise DeployError("the email setup step failed (see above)")
 
     def run_members_setup(self, args: list[str], input_text: str):
+        return self._exec_in_api(MEMBERS_SHELL, "members", args, input_text)
+
+    def run_sso_setup(self, args: list[str], input_text: str):
+        return self._exec_in_api(SSO_SHELL, "sso", args, input_text)
+
+    def _exec_in_api(self, shell: str, name: str, args: list[str], input_text: str):
         script = (
             "export ZITADEL_SEED_ISSUER=http://zitadel:8080 "
-            f"ZITADEL_SEED_HOST={self.answers['dns']['auth_host']}; " + MEMBERS_SHELL
+            f"ZITADEL_SEED_HOST={self.answers['dns']['auth_host']}; " + shell
         )
         return self.run.run(
             [
@@ -425,7 +436,7 @@ class KubernetesTarget(Target):
                 "sh",
                 "-c",
                 script,
-                "members",
+                name,
                 *args,
             ],
             env=self.env,

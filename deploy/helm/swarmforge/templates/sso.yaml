@@ -1,0 +1,276 @@
+{{- /*
+One sign-in for the system tools (docs/deployment/sso.md): the internal
+gateway Grafana and the Temporal UI's sign-in proxy use to reach Zitadel,
+and the Temporal UI behind oauth2-proxy.
+*/ -}}
+{{- $grafana := include "swarmforge.ssoGrafana" . }}
+{{- $temporal := include "swarmforge.ssoTemporal" . }}
+{{- if or $grafana $temporal }}
+{{- $authHost := printf "%s%s" .Values.hosts.auth (ternary "" (printf ":%d" (int .Values.hosts.httpsPort)) (eq (int .Values.hosts.httpsPort) 443)) }}
+# The tools redeem codes and fetch Zitadel's signing keys here, inside the
+# cluster, instead of through the public name (whose certificate they may
+# not trust). Zitadel picks the instance and the token issuer from the
+# Host header, so each call carries the public sign-in name. Only the
+# three endpoints the tools need are passed on.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: swarmforge-sso-gateway
+  labels:
+    {{- include "swarmforge.labels" . | nindent 4 }}
+data:
+  Caddyfile: |
+    {
+    	admin off
+    	auto_https off
+    }
+
+    :8089 {
+    	@oidc path /oauth/v2/token /oauth/v2/keys /oidc/v1/userinfo
+    	handle @oidc {
+    		reverse_proxy h2c://zitadel:8080 {
+    			header_up Host {{ $authHost }}
+    			header_up X-Forwarded-Host {{ $authHost }}
+    			header_up X-Forwarded-Proto https
+    		}
+    	}
+    	respond 404
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sso-gateway
+  labels:
+    {{- include "swarmforge.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "swarmforge.selector" "sso-gateway" | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "swarmforge.selector" "sso-gateway" | nindent 8 }}
+      annotations:
+        checksum/config: {{ $authHost | sha256sum }}
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      securityContext:
+        {{- include "swarmforge.podSecurity" . | nindent 8 }}
+      containers:
+        - name: caddy
+          image: {{ .Values.images.caddy }}
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8089
+          readinessProbe:
+            tcpSocket:
+              port: 8089
+            periodSeconds: 10
+          {{- with .Values.sso.resources }}
+          resources: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            {{- include "swarmforge.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/caddy
+              readOnly: true
+            - name: data
+              mountPath: /data
+            - name: state
+              mountPath: /config
+      volumes:
+        - name: config
+          configMap:
+            name: swarmforge-sso-gateway
+        - name: data
+          emptyDir: {}
+        - name: state
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sso-gateway
+  labels:
+    {{- include "swarmforge.labels" . | nindent 4 }}
+spec:
+  selector:
+    {{- include "swarmforge.selector" "sso-gateway" | nindent 4 }}
+  ports:
+    - name: http
+      port: 8089
+{{- end }}
+{{- if $temporal }}
+{{- $url := include "swarmforge.publicURL" (dict "root" . "host" .Values.hosts.temporal) }}
+---
+# The Temporal UI has no login of its own; it's reached only through
+# temporal-auth below.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: temporal-ui
+  labels:
+    {{- include "swarmforge.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "swarmforge.selector" "temporal-ui" | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "swarmforge.selector" "temporal-ui" | nindent 8 }}
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      securityContext:
+        {{- include "swarmforge.podSecurityAs" (dict "uid" 1000 "gid" 1000) | nindent 8 }}
+      containers:
+        - name: temporal-ui
+          image: {{ .Values.images.temporalUi }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: TEMPORAL_ADDRESS
+              value: temporal:7233
+            - name: TEMPORAL_UI_PORT
+              value: "8080"
+            - name: TEMPORAL_CORS_ORIGINS
+              value: {{ $url | quote }}
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            tcpSocket:
+              port: 8080
+            periodSeconds: 10
+          {{- with .Values.sso.resources }}
+          resources: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          # Not read-only: the image writes its config file when it starts.
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: temporal-ui
+  labels:
+    {{- include "swarmforge.labels" . | nindent 4 }}
+spec:
+  selector:
+    {{- include "swarmforge.selector" "temporal-ui" | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+---
+# oauth2-proxy signs people in through Zitadel's "Temporal UI"
+# application, which lets in only system administrators.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: temporal-auth
+  labels:
+    {{- include "swarmforge.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "swarmforge.selector" "temporal-auth" | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "swarmforge.selector" "temporal-auth" | nindent 8 }}
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      securityContext:
+        {{- include "swarmforge.podSecurityAs" (dict "uid" 65532 "gid" 65532) | nindent 8 }}
+      containers:
+        - name: oauth2-proxy
+          image: {{ .Values.images.oauth2Proxy }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: OAUTH2_PROXY_HTTP_ADDRESS
+              value: 0.0.0.0:4180
+            - name: OAUTH2_PROXY_UPSTREAMS
+              value: http://temporal-ui:8080
+            - name: OAUTH2_PROXY_PROVIDER
+              value: oidc
+            - name: OAUTH2_PROXY_PROVIDER_DISPLAY_NAME
+              value: SwarmForge
+            - name: OAUTH2_PROXY_OIDC_ISSUER_URL
+              value: {{ include "swarmforge.authURL" . | quote }}
+            - name: OAUTH2_PROXY_SKIP_OIDC_DISCOVERY
+              value: "true"
+            - name: OAUTH2_PROXY_LOGIN_URL
+              value: "{{ include "swarmforge.authURL" . }}/oauth/v2/authorize"
+            - name: OAUTH2_PROXY_REDEEM_URL
+              value: http://sso-gateway:8089/oauth/v2/token
+            - name: OAUTH2_PROXY_OIDC_JWKS_URL
+              value: http://sso-gateway:8089/oauth/v2/keys
+            - name: OAUTH2_PROXY_CLIENT_ID
+              value: {{ .Values.sso.temporalClientId | quote }}
+            - name: OAUTH2_PROXY_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: sso-temporal-client-secret
+            - name: OAUTH2_PROXY_COOKIE_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: sso-temporal-cookie-secret
+            - name: OAUTH2_PROXY_CODE_CHALLENGE_METHOD
+              value: S256
+            - name: OAUTH2_PROXY_SCOPE
+              value: openid profile email
+            - name: OAUTH2_PROXY_REDIRECT_URL
+              value: "{{ $url }}/oauth2/callback"
+            - name: OAUTH2_PROXY_COOKIE_NAME
+              value: _swarmforge_temporal
+            - name: OAUTH2_PROXY_COOKIE_SECURE
+              value: {{ ne .Values.ingress.tls.mode "none" | quote }}
+            - name: OAUTH2_PROXY_COOKIE_EXPIRE
+              value: 8h
+            - name: OAUTH2_PROXY_EMAIL_DOMAINS
+              value: "*"
+            - name: OAUTH2_PROXY_INSECURE_OIDC_ALLOW_UNVERIFIED_EMAIL
+              value: "true"
+            - name: OAUTH2_PROXY_REVERSE_PROXY
+              value: "true"
+            - name: OAUTH2_PROXY_SKIP_PROVIDER_BUTTON
+              value: "true"
+          ports:
+            - name: http
+              containerPort: 4180
+          readinessProbe:
+            httpGet:
+              path: /ping
+              port: 4180
+            periodSeconds: 10
+          {{- with .Values.sso.resources }}
+          resources: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            {{- include "swarmforge.containerSecurity" . | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: temporal-auth
+  labels:
+    {{- include "swarmforge.labels" . | nindent 4 }}
+spec:
+  selector:
+    {{- include "swarmforge.selector" "temporal-auth" | nindent 4 }}
+  ports:
+    - name: http
+      port: 4180
+{{- end }}

@@ -23,7 +23,12 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from temporalio.client import Client
 
-from app.api.auth import AuthContext, get_current_user
+from app.api.auth import (
+    SYSTEM_ADMIN_ROLE,
+    AuthContext,
+    get_current_user,
+    warn_if_system_admin_unscoped,
+)
 from app.api.config import get_settings
 from app.api.db import get_session_factory
 from app.api.ratelimit import limit_api_requests
@@ -54,6 +59,7 @@ READINESS_TIMEOUT_SECONDS = 3.0
 SERVICE_NAME = "swarmforge-api"
 configure_logging(SERVICE_NAME)
 setup_telemetry(SERVICE_NAME)
+warn_if_system_admin_unscoped()
 
 app = FastAPI(title="SwarmForge Studio API", version="0.1.0")
 app.add_middleware(RequestContextMiddleware)
@@ -130,4 +136,9 @@ async def readyz() -> JSONResponse:
 
 @app.get("/v1/me", dependencies=[Depends(limit_api_requests)])
 async def me(user: AuthContext = Depends(get_current_user)) -> dict[str, object]:
-    return {"user_id": user.user_id, "org_id": user.org_id, "roles": sorted(user.roles)}
+    return {
+        "user_id": user.user_id,
+        "org_id": user.org_id,
+        "roles": sorted(user.roles - {SYSTEM_ADMIN_ROLE}),
+        "system_admin": user.system_admin,
+    }

@@ -179,6 +179,20 @@ class Settings(BaseSettings):
     unlimited_org_id: str | None = None
     platform_api_keys: dict[str, str] = {}
 
+    # The org that runs this deployment (the seed org,
+    # deploy/seed_admin_org.py). The `system_admin` role (deployment and
+    # system settings: app/api/auth.py's require_system_admin) counts only
+    # when it was granted in this org. Unset: SWARMFORGE_UNLIMITED_ORG_ID
+    # stands in; with neither set, the role counts from any org (a dev
+    # stack without a seed), and the API logs a warning at startup.
+    platform_org_id: str | None = None
+
+    # Where a system admin opens the operations tools (shown at
+    # /admin/deployment and returned by GET /v1/deployment/settings).
+    # Both sign in with the same Zitadel login (docs/deployment/sso.md).
+    grafana_url: str | None = None
+    temporal_ui_url: str | None = None
+
     # Requests per minute (token bucket, so short bursts up to this many
     # are fine) per org for authenticated /v1/* calls, and per endpoint
     # for inbound webhooks — see app/api/ratelimit.py. 0 turns one off.
@@ -233,6 +247,10 @@ class Settings(BaseSettings):
         if self.zitadel_jwks_url is None:
             return None
         return urlsplit(self.zitadel_issuer).netloc
+
+    def system_admin_org_id(self) -> str | None:
+        """The org a `system_admin` grant must come from (None: any)."""
+        return self.platform_org_id or self.unlimited_org_id or None
 
     def platform_api_key_for(self, org_id: str, provider: str) -> str | None:
         """Returns the platform's own key for `provider` (e.g.

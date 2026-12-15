@@ -4,6 +4,16 @@ import pytest
 
 from app.api.routers import deployment
 from app.api.zitadel_system import DomainRejected, SystemApiNotConfigured
+from tests.conftest import DEFAULT_TEST_ORG
+
+
+@pytest.fixture(autouse=True)
+def _as_system_admin(api_client, make_token):
+    """Everything here needs the system_admin role: the default client
+    is a system admin (and an org admin) of the test org."""
+    api_client.headers["Authorization"] = (
+        f"Bearer {make_token(roles=('admin', 'system_admin'))}"
+    )
 
 
 @pytest.mark.asyncio
@@ -40,14 +50,105 @@ async def test_deployment_settings_lists_every_extra_issuer(api_client, monkeypa
 
 
 @pytest.mark.asyncio
-async def test_deployment_settings_requires_admin(api_client, make_token):
-    token = make_token(roles=("viewer",))
+@pytest.mark.parametrize("roles", [("viewer",), ("admin",), ("editor", "admin")])
+async def test_deployment_settings_refuses_anyone_without_system_admin(
+    api_client, make_token, roles
+):
+    # An org admin is not a system admin.
+    token = make_token(roles=roles)
 
     resp = await api_client.get(
         "/v1/deployment/settings", headers={"Authorization": f"Bearer {token}"}
     )
 
     assert resp.status_code == 403
+    assert "system_admin" in resp.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_system_admin_alone_is_enough(api_client, make_token):
+    token = make_token(roles=("system_admin",))
+
+    resp = await api_client.get(
+        "/v1/deployment/settings", headers={"Authorization": f"Bearer {token}"}
+    )
+
+    assert resp.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_system_admin_counts_only_from_the_platform_org(
+    api_client, make_token, monkeypatch
+):
+    monkeypatch.setenv("SWARMFORGE_PLATFORM_ORG_ID", "platform-org")
+    elsewhere = make_token(org_id="other-org", roles=("admin", "system_admin"))
+    platform = make_token(org_id="platform-org", roles=("system_admin",))
+
+    refused = await api_client.get(
+        "/v1/deployment/settings", headers={"Authorization": f"Bearer {elsewhere}"}
+    )
+    allowed = await api_client.get(
+        "/v1/deployment/settings", headers={"Authorization": f"Bearer {platform}"}
+    )
+
+    assert refused.status_code == 403
+    assert allowed.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_unlimited_org_stands_in_for_the_platform_org(api_client, make_token, monkeypatch):
+    monkeypatch.setenv("SWARMFORGE_UNLIMITED_ORG_ID", "seed-org")
+    token = make_token(org_id=DEFAULT_TEST_ORG, roles=("system_admin",))
+
+    resp = await api_client.get(
+        "/v1/deployment/settings", headers={"Authorization": f"Bearer {token}"}
+    )
+
+    assert resp.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_refusal_is_audited(api_client, make_token, sqlite_session_factory):
+    from sqlalchemy import select
+
+    from app.security.models import AuditEvent
+
+    token = make_token(roles=("admin",))
+    await api_client.get("/v1/deployment/settings", headers={"Authorization": f"Bearer {token}"})
+
+    async with sqlite_session_factory() as session:
+        events = (await session.execute(select(AuditEvent))).scalars().all()
+    denied = [e for e in events if e.action == "authz.denied"]
+    assert denied and denied[-1].details["required"] == "system_admin"
+
+
+@pytest.mark.asyncio
+async def test_settings_list_the_operations_tools(api_client, monkeypatch):
+    monkeypatch.setenv("SWARMFORGE_GRAFANA_URL", "https://grafana.example.com")
+    monkeypatch.setenv("SWARMFORGE_TEMPORAL_UI_URL", "https://temporal.example.com")
+
+    body = (await api_client.get("/v1/deployment/settings")).json()
+
+    assert body["tools"] == {
+        "grafana_url": "https://grafana.example.com",
+        "temporal_ui_url": "https://temporal.example.com",
+    }
+
+
+@pytest.mark.asyncio
+async def test_settings_tools_are_null_when_not_set_up(api_client):
+    body = (await api_client.get("/v1/deployment/settings")).json()
+
+    assert body["tools"] == {"grafana_url": None, "temporal_ui_url": None}
+
+
+@pytest.mark.asyncio
+async def test_deployment_page_asks_for_each_role_by_name(api_client):
+    html = (await api_client.get("/admin/deployment")).text
+
+    for role in ("admin", "editor", "viewer", "system_admin"):
+        assert f"urn:zitadel:iam:org:project:role:{role}" in html
+    assert "__ROLE_SCOPES__" not in html
 
 
 @pytest.mark.asyncio
@@ -119,8 +220,8 @@ async def test_add_domain_disabled_by_default(api_client):
 
 
 @pytest.mark.asyncio
-async def test_add_domain_requires_admin(api_client, make_token):
-    token = make_token(roles=("viewer",))
+async def test_add_domain_requires_system_admin(api_client, make_token):
+    token = make_token(roles=("admin",))
 
     resp = await api_client.post(
         "/v1/deployment/domains",

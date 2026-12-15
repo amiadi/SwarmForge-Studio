@@ -17,7 +17,12 @@ set -euo pipefail
 HOST="${1:-localhost}"
 BASE="http://$HOST:8081"
 CLIENT_ID="${SWARMFORGE_LOGIN_CLIENT_ID:-403909125534187524}"
-SCOPE="openid profile email urn:zitadel:iam:org:project:id:zitadel:aud urn:zitadel:iam:org:project:roles urn:zitadel:iam:user:resourceowner"
+# The project doesn't assert roles by itself (projectRoleAssertion is off),
+# so each role is asked for by name; a generic "roles" scope gets none.
+SCOPE="openid profile email urn:zitadel:iam:org:project:id:zitadel:aud urn:zitadel:iam:user:resourceowner"
+for role in admin editor viewer system_admin; do
+  SCOPE="$SCOPE urn:zitadel:iam:org:project:role:$role"
+done
 
 resp="$(curl -s -X POST "$BASE/oauth/v2/device_authorization" \
   -d "client_id=$CLIENT_ID" -d "scope=$SCOPE")"

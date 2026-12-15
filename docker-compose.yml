@@ -249,6 +249,12 @@ services:
       # Where invitation links point (dev_stack_up.sh sets it to the LAN
       # address or domain it was given; empty: the issuer, localhost).
       SWARMFORGE_ZITADEL_PUBLIC_URL: ${SWARMFORGE_ZITADEL_PUBLIC_URL:-}
+      # The platform org: only a system_admin role granted there makes
+      # someone a system administrator (/admin/deployment and
+      # /v1/deployment/*; docs/deployment/sso.md). deploy/seed_admin_org.py
+      # prints the value and grants its admin the role. Empty (and no
+      # SWARMFORGE_UNLIMITED_ORG_ID): nobody is a system administrator.
+      SWARMFORGE_PLATFORM_ORG_ID: ${SWARMFORGE_PLATFORM_ORG_ID:-}
       # Phase 4, both optional: SWARMFORGE_SECRETS_KEY encrypts
       # connector credentials (GitHub/Slack tokens) at rest — generate
       # with `python -c "from cryptography.fernet import Fernet;

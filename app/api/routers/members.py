@@ -30,6 +30,7 @@ from app.api.zitadel_members import (
     Member,
     MemberConflict,
     MemberNotFound,
+    MemberProtected,
     MembersNotConfigured,
     ZitadelError,
     ZitadelMembers,
@@ -87,6 +88,7 @@ def _read(member: Member, user: AuthContext) -> MemberRead:
         display_name=member.display_name,
         state=member.state,
         is_you=member.user_id == user.user_id,
+        system_admin=member.system_admin,
     )
 
 
@@ -101,6 +103,8 @@ async def _fail(
     """Maps an error to its HTTP answer and records it in the audit log."""
     if isinstance(exc, MemberNotFound):
         status, outcome = 404, OUTCOME_DENIED
+    elif isinstance(exc, MemberProtected):
+        status, outcome = 403, OUTCOME_DENIED
     elif isinstance(exc, MemberConflict):
         status, outcome = 409, OUTCOME_DENIED
     elif isinstance(exc, MembersNotConfigured):
@@ -178,8 +182,16 @@ async def change_member_role(
 ) -> MemberRead:
     client = _client(user)
     try:
-        member, previous = await client.set_role(user_id, data.role)
-    except (MemberNotFound, MemberConflict, ZitadelError, MembersNotConfigured) as exc:
+        member, previous = await client.set_role(
+            user_id, data.role, by_system_admin=user.system_admin
+        )
+    except (
+        MemberNotFound,
+        MemberProtected,
+        MemberConflict,
+        ZitadelError,
+        MembersNotConfigured,
+    ) as exc:
         raise await _fail(
             request, user, "member.role_change", exc, user_id, {"role": data.role}
         ) from exc
@@ -207,8 +219,16 @@ async def remove_member(
 ) -> None:
     client = _client(user)
     try:
-        member = await client.remove(user_id, delete_user=delete_user)
-    except (MemberNotFound, MemberConflict, ZitadelError, MembersNotConfigured) as exc:
+        member = await client.remove(
+            user_id, delete_user=delete_user, by_system_admin=user.system_admin
+        )
+    except (
+        MemberNotFound,
+        MemberProtected,
+        MemberConflict,
+        ZitadelError,
+        MembersNotConfigured,
+    ) as exc:
         raise await _fail(
             request, user, "member.remove", exc, user_id, {"delete_user": delete_user}
         ) from exc

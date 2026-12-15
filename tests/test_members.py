@@ -451,3 +451,56 @@ async def test_zitadel_refusing_the_service_account_is_a_502_without_the_token(
     resp = await api_client.post("/v1/members/invitations", json={"email": "z@example.com"})
     assert resp.status_code == 502
     assert "wrong" not in resp.text and "test-pat" not in resp.text
+
+
+# --- system administrators ---------------------------------------------------------
+
+
+def _make_system_admin(zitadel: FakeZitadel, user_id: str) -> None:
+    for grant in zitadel.grants.values():
+        if grant["userId"] == user_id:
+            grant["roleKeys"].append("system_admin")
+
+
+async def test_members_list_marks_system_admins(api_client, zitadel):
+    zitadel.add_user("u-sys", "sys@example.com", ORG, role="admin")
+    _make_system_admin(zitadel, "u-sys")
+    rows = {m["email"]: m for m in (await api_client.get("/v1/members")).json()}
+    assert rows["sys@example.com"]["system_admin"] is True
+    assert rows["sys@example.com"]["role"] == "admin"
+    assert rows["admin@example.com"]["system_admin"] is False
+
+
+async def test_an_org_admin_cant_change_or_remove_a_system_admin(api_client, zitadel):
+    zitadel.add_user("u-sys", "sys@example.com", ORG, role="admin")
+    _make_system_admin(zitadel, "u-sys")
+    resp = await api_client.patch("/v1/members/u-sys", json={"role": "viewer"})
+    assert resp.status_code == 403
+    assert "system" in resp.json()["detail"]
+    assert (await api_client.delete("/v1/members/u-sys")).status_code == 403
+    assert sorted(zitadel.roles_of("u-sys")) == ["admin", "system_admin"]
+
+
+async def test_a_system_admin_keeps_that_role_when_their_org_role_changes(
+    api_client, make_token, zitadel
+):
+    zitadel.add_user("u-sys", "sys@example.com", ORG, role="admin")
+    _make_system_admin(zitadel, "u-sys")
+    sysadmin = _auth(make_token(roles=("admin", "system_admin"), user_id="user-test"))
+    resp = await api_client.patch(
+        "/v1/members/u-sys", json={"role": "editor"}, headers=sysadmin
+    )
+    assert resp.status_code == 200
+    assert sorted(zitadel.roles_of("u-sys")) == ["editor", "system_admin"]
+    resp = await api_client.delete("/v1/members/u-sys", headers=sysadmin)
+    assert resp.status_code == 204
+    assert zitadel.roles_of("u-sys") == []
+
+
+async def test_me_says_whether_the_caller_is_a_system_admin(api_client, make_token):
+    me = (await api_client.get("/v1/me")).json()
+    assert me["system_admin"] is False
+    sysadmin = _auth(make_token(roles=("admin", "system_admin")))
+    me = (await api_client.get("/v1/me", headers=sysadmin)).json()
+    assert me["system_admin"] is True
+    assert "system_admin" not in me["roles"]

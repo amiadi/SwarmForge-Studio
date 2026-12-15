@@ -16,15 +16,20 @@ images:
   loki: grafana/loki:3.7.11
   tempo: grafana/tempo:2.10.11
   grafana: grafana/grafana:13.3.3
-  zitadel: ghcr.io/zitadel/zitadel:v4.16.0
-  zitadelLogin: ghcr.io/zitadel/zitadel-login:v4.16.0
+  zitadel: ghcr.io/zitadel/zitadel:v4.22.0
+  zitadelLogin: ghcr.io/zitadel/zitadel-login:v4.22.0
   coredns: coredns/coredns:1.15.0
+  # One sign-in for the system tools (sso below).
+  caddy: caddy:2.11.9-alpine
+  temporalUi: temporalio/ui:2.60.1
+  oauth2Proxy: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6
 imagePullSecrets: []
 
 secrets:
   # Keys: db-password, zitadel-masterkey, zitadel-admin-password,
   # login-cookie-secret, swarmforge-secrets-keys, and
-  # grafana-admin-password when observability is on. Optional: db-user
+  # grafana-admin-password when observability is on; the sso-* keys
+  # when sso is on (see sso below). Optional: db-user
   # (defaults to database.user below).
   existingSecret: swarmforge-secrets
 
@@ -33,6 +38,8 @@ hosts:
   auth: auth.swarmforge.internal
   # Grafana (when observability.enabled).
   grafana: grafana.swarmforge.internal
+  # The Temporal UI (when sso.temporalUi and its sign-in are set up).
+  temporal: temporal.swarmforge.internal
   # Public HTTPS port the hostnames are reached on (443 unless your
   # ingress controller listens elsewhere).
   httpsPort: 443
@@ -78,6 +85,10 @@ api:
   replicas: 1
   hstsMaxAgeSeconds: 15552000
   unlimitedOrgId: ""
+  # The platform org: only a system_admin role granted there makes
+  # someone a system administrator (deployment settings, Grafana, the
+  # Temporal UI). Empty: unlimitedOrgId. ./install.sh sets it.
+  platformOrgId: ""
   # How member invitations are handed out: "email" (Zitadel emails them;
   # needs its mail server, see `email` below) or "link" (the API returns
   # a link for the admin to pass on). Empty: "email" when email.configure
@@ -146,6 +157,26 @@ members:
   # Set by ./install.sh: the id (not the token) of the current token, so
   # a new one restarts the api pods.
   tokenRevision: ""
+
+# One sign-in for the system tools (docs/deployment/sso.md): Grafana and
+# the Temporal UI sign people in through Zitadel, and only system
+# administrators get in. deploy/ensure_system_access.py creates the
+# "SwarmForge System" project and its two applications; ./install.sh
+# runs it and fills this in. With Helm alone, run it yourself (the doc
+# says how), put the client ids here and the client secrets in
+# secrets.existingSecret: sso-grafana-client-secret,
+# sso-temporal-client-secret, and sso-temporal-cookie-secret (32
+# random characters). A tool whose client id is empty keeps its old
+# behaviour: Grafana its own admin login, the Temporal UI isn't run.
+sso:
+  enabled: false
+  grafanaClientId: ""
+  temporalClientId: ""
+  # Run the Temporal UI (behind the sign-in) at hosts.temporal.
+  temporalUi: true
+  resources:
+    requests: {cpu: 10m, memory: 32Mi}
+    limits: {memory: 256Mi}
 
 # Monitoring: Prometheus collects and stores the metrics, Loki the logs,
 # Tempo the traces, and Grafana shows them (at hosts.grafana, user

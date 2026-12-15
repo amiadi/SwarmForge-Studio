@@ -195,6 +195,12 @@ class Target:
         holding its JSON result and stderr its progress."""
         raise NotImplementedError
 
+    def run_sso_setup(self, args: list[str], input_text: str):
+        """Runs deploy/ensure_system_access.py in the api image (see
+        installer/sso.py); returns the finished process, stdout holding
+        its JSON result and stderr its progress."""
+        raise NotImplementedError
+
     def configure_email(self, args: list[str], password: str) -> None:
         """Runs deploy/ensure_smtp.py in the api image (see
         installer/mailserver.py)."""

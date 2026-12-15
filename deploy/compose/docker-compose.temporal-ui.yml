@@ -1,0 +1,76 @@
+# The Temporal UI (workflows and their history), behind one sign-in
+# (docs/deployment/sso.md). The UI itself has no login: oauth2-proxy in
+# front of it signs people in through Zitadel's "Temporal UI"
+# application, which lets in only system administrators. Nothing is
+# published on the host; the HTTPS proxy routes the Temporal hostname to
+# oauth2-proxy (deploy/compose/Caddyfile.temporal).
+
+services:
+  temporal-ui:
+    image: ${SWARMFORGE_TEMPORAL_UI_IMAGE:-temporalio/ui:2.60.1}
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+      TEMPORAL_UI_PORT: "8080"
+      TEMPORAL_CORS_ORIGINS: ${SWARMFORGE_TEMPORAL_UI_URL:?}
+    depends_on:
+      temporal:
+        condition: service_started
+    networks: [internal]
+    restart: unless-stopped
+
+  temporal-auth:
+    image: ${SWARMFORGE_OAUTH2_PROXY_IMAGE:-quay.io/oauth2-proxy/oauth2-proxy:v7.15.6}
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      OAUTH2_PROXY_HTTP_ADDRESS: 0.0.0.0:4180
+      OAUTH2_PROXY_UPSTREAMS: http://temporal-ui:8080
+      OAUTH2_PROXY_PROVIDER: oidc
+      OAUTH2_PROXY_PROVIDER_DISPLAY_NAME: SwarmForge
+      OAUTH2_PROXY_OIDC_ISSUER_URL: ${SWARMFORGE_AUTH_URL:?}
+      # The browser goes to the public sign-in page; the code is redeemed
+      # and the token's signature checked through the internal gateway.
+      OAUTH2_PROXY_SKIP_OIDC_DISCOVERY: "true"
+      OAUTH2_PROXY_LOGIN_URL: ${SWARMFORGE_AUTH_URL:?}/oauth/v2/authorize
+      OAUTH2_PROXY_REDEEM_URL: http://sso-gateway:8089/oauth/v2/token
+      OAUTH2_PROXY_OIDC_JWKS_URL: http://sso-gateway:8089/oauth/v2/keys
+      OAUTH2_PROXY_CLIENT_ID: ${SWARMFORGE_TEMPORAL_SSO_CLIENT_ID:?}
+      OAUTH2_PROXY_CLIENT_SECRET: ${SWARMFORGE_TEMPORAL_SSO_CLIENT_SECRET:?}
+      OAUTH2_PROXY_CODE_CHALLENGE_METHOD: S256
+      OAUTH2_PROXY_SCOPE: openid profile email
+      OAUTH2_PROXY_REDIRECT_URL: ${SWARMFORGE_TEMPORAL_UI_URL:?}/oauth2/callback
+      OAUTH2_PROXY_COOKIE_SECRET: ${SWARMFORGE_TEMPORAL_COOKIE_SECRET:?}
+      OAUTH2_PROXY_COOKIE_NAME: _swarmforge_temporal
+      OAUTH2_PROXY_COOKIE_SECURE: "true"
+      OAUTH2_PROXY_COOKIE_EXPIRE: 8h
+      # Who gets in is decided by Zitadel: the "SwarmForge System"
+      # project signs in only users with its system_admin role.
+      OAUTH2_PROXY_EMAIL_DOMAINS: "*"
+      OAUTH2_PROXY_INSECURE_OIDC_ALLOW_UNVERIFIED_EMAIL: "true"
+      OAUTH2_PROXY_REVERSE_PROXY: "true"
+      OAUTH2_PROXY_SKIP_PROVIDER_BUTTON: "true"
+    depends_on:
+      sso-gateway:
+        condition: service_started
+      temporal-ui:
+        condition: service_started
+    networks: [internal]
+    restart: unless-stopped
+
+  api:
+    environment:
+      SWARMFORGE_TEMPORAL_UI_URL: ${SWARMFORGE_TEMPORAL_UI_URL:?}
+
+  proxy:
+    environment:
+      SWARMFORGE_TEMPORAL_HOST: ${SWARMFORGE_TEMPORAL_HOST:?}
+    depends_on:
+      temporal-auth:
+        condition: service_started

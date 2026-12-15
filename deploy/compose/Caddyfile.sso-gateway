@@ -1,0 +1,24 @@
+# The internal sign-in gateway (deploy/compose/docker-compose.sso.yml):
+# Grafana and the Temporal UI's sign-in proxy redeem codes and fetch
+# Zitadel's signing keys here, over the stack's private network, instead
+# of going out to the public HTTPS name (whose certificate they may not
+# trust, and which may not resolve inside the stack). Zitadel picks the
+# instance, and writes the issuer into tokens, from the Host header, so
+# each call carries the public sign-in name. Only the three endpoints the
+# tools need are passed on; nothing here is published on the host.
+{
+	admin off
+	auto_https off
+}
+
+:8089 {
+	@oidc path /oauth/v2/token /oauth/v2/keys /oidc/v1/userinfo
+	handle @oidc {
+		reverse_proxy h2c://zitadel:8080 {
+			header_up Host {$SWARMFORGE_AUTH_NETLOC}
+			header_up X-Forwarded-Host {$SWARMFORGE_AUTH_NETLOC}
+			header_up X-Forwarded-Proto https
+		}
+	}
+	respond 404
+}

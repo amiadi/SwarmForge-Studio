@@ -1,0 +1,30 @@
+# One sign-in for the system tools (docs/deployment/sso.md): the
+# internal gateway Grafana and the Temporal UI's sign-in proxy use to
+# reach Zitadel (deploy/compose/Caddyfile.sso-gateway). The installer
+# adds this file once the "SwarmForge System" applications exist
+# (deploy/ensure_system_access.py).
+
+services:
+  sso-gateway:
+    image: ${SWARMFORGE_CADDY_IMAGE:-caddy:2.11.9-alpine}
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      SWARMFORGE_AUTH_NETLOC: ${SWARMFORGE_AUTH_NETLOC:?}
+    volumes:
+      - type: bind
+        source: ${SWARMFORGE_WORKDIR:?}/compose/Caddyfile.sso-gateway
+        target: /etc/caddy/Caddyfile
+        read_only: true
+      - type: tmpfs
+        target: /data
+      - type: tmpfs
+        target: /config
+    depends_on:
+      zitadel:
+        condition: service_healthy
+    networks: [internal]
+    restart: unless-stopped

@@ -31,7 +31,11 @@ your own client, not about the admin page itself.
      ?client_id={your_client_id}
      &response_type=code
      &redirect_uri={your_callback_url}
-     &scope=openid profile email urn:zitadel:iam:org:project:roles
+     &scope=openid profile email
+            urn:zitadel:iam:org:project:role:admin
+            urn:zitadel:iam:org:project:role:editor
+            urn:zitadel:iam:org:project:role:viewer
+            urn:zitadel:iam:org:project:role:system_admin
             urn:zitadel:iam:user:resourceowner
             urn:zitadel:iam:org:project:id:zitadel:aud
      &code_challenge={code_challenge}
@@ -68,12 +72,17 @@ over plain `http` from a non-localhost address, where `crypto.subtle`
 is unavailable (a "secure context" restriction — see that file's
 comment above `sha256Pure`).
 
-## The three scopes that matter
+## The scopes that matter
 
-- `urn:zitadel:iam:org:project:roles` and
-  `urn:zitadel:iam:user:resourceowner` — without both, the access
+- `urn:zitadel:iam:org:project:role:<role>`, once for each role, and
+  `urn:zitadel:iam:user:resourceowner` — without them, the access
   token has no role/org claims and every call gets `403 "requires at
-  least '<role>' role, has frozenset()"` from `app/api/auth.py`.
+  least '<role>' role, has frozenset()"` from `app/api/auth.py`. Ask
+  for each role by name: the project doesn't assert roles by itself
+  (its "assert roles on authentication" setting is off), so the
+  generic `urn:zitadel:iam:org:project:roles` scope gets no roles.
+  Ask for `system_admin` only if your app needs to know who is a
+  system administrator of the deployment.
 - `urn:zitadel:iam:org:project:id:zitadel:aud` — adds Zitadel's own
   management API to the token's audience; only needed if your client
   also calls Zitadel's own APIs directly (this project's own API

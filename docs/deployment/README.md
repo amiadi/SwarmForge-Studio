@@ -46,6 +46,10 @@ It needs Python 3.8 or newer and nothing else (no pip packages).
    - **Monitoring** (on by default): Grafana's hostname (default
      `grafana.<domain>`) and how many days to keep metrics, logs and
      traces (default 14). See [the monitoring guide](../observability/README.md).
+   - **System tools** (on by default): system administrators sign in to
+     Grafana and the Temporal UI with their SwarmForge account, and the
+     Temporal UI's hostname (default `temporal.<domain>`). See
+     [the single sign-on guide](sso.md).
    - Ports (when 80/443 are taken it says by what and offers others),
      where the images come from, the Kubernetes namespace, and optionally
      the first admin's email.
@@ -155,6 +159,7 @@ its default or is asked for. The installer saves the answers it used to
 | `images.source` | `build` (from this checkout) or `registry` (`api`, `worker`); `push_registry` for a remote cluster |
 | `kubernetes` | `context`, `namespace`, `ingress_class`, `storage_class`, `install_cert_manager` |
 | `observability` | `enabled` (default `true`), `grafana_host` (default `grafana.<domain>`), `retention_days` (default 14) |
+| `system_tools` | `single_sign_on` (default `true`), `temporal_ui` (default `true`), `temporal_host` (default `temporal.<domain>`); see [the single sign-on guide](sso.md) |
 | `admin` | `email`, `username` of the first SwarmForge admin (empty: the seed script's defaults) |
 | `email` | invitation emails: `mode` (`none`, `gmail`, `smtp`) and its settings; see [the email guide](email.md) |
 | `seed` | `true` to create the first organization and admin |

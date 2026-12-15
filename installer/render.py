@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from urllib.parse import quote
 
-from installer import config, mailserver, members
+from installer import config, mailserver, members, sso
 
 INTERNAL_CERT = "/certs/tls.crt /certs/tls.key"
 
@@ -86,6 +86,9 @@ def compose_env(
         "SWARMFORGE_SECRETS_KEYS": secrets["swarmforge_secrets_keys"],
         "SWARMFORGE_SEED_PAT_EXPIRES": state["seed_pat_expires"],
         "SWARMFORGE_UNLIMITED_ORG_ID": (state.get("seed") or {}).get("org_id", ""),
+        # The org whose system_admin role holders run the deployment
+        # (app/api/auth.py): the one the seed created.
+        "SWARMFORGE_PLATFORM_ORG_ID": sso.platform_org_id(state),
         "SWARMFORGE_MEMBER_INVITES": mailserver.member_invites(state),
         "SWARMFORGE_NETWORK_DRIVER": "overlay" if answers["target"] == "swarm" else "bridge",
     }
@@ -98,10 +101,34 @@ def compose_env(
                 "SWARMFORGE_OBS_RETENTION": retention(answers),
             }
         )
+    env.update(sso_env(answers, secrets, state))
     if answers["dns"]["mode"] == "internal":
         env["SWARMFORGE_DNS_PORT"] = str(answers["dns"]["port"])
         if answers["dns"].get("bind_ip"):
             env["SWARMFORGE_DNS_BIND_IP"] = answers["dns"]["bind_ip"]
+    return env
+
+
+def sso_env(answers: dict, secrets: dict, state: dict) -> dict[str, str]:
+    """The tools' sign-in settings (installer/sso.py), for the tools whose
+    applications are set up."""
+    tools = sso.ready(answers, secrets, state)
+    env: dict[str, str] = {}
+    if tools:
+        env["SWARMFORGE_AUTH_NETLOC"] = config.auth_netloc(answers)
+    if "grafana" in tools:
+        env["SWARMFORGE_GRAFANA_SSO_CLIENT_ID"] = tools["grafana"]["client_id"]
+        env["SWARMFORGE_GRAFANA_SSO_CLIENT_SECRET"] = tools["grafana"]["client_secret"]
+    if "temporal" in tools:
+        env.update(
+            {
+                "SWARMFORGE_TEMPORAL_HOST": config.temporal_host(answers) or "",
+                "SWARMFORGE_TEMPORAL_UI_URL": config.temporal_ui_url(answers),
+                "SWARMFORGE_TEMPORAL_SSO_CLIENT_ID": tools["temporal"]["client_id"],
+                "SWARMFORGE_TEMPORAL_SSO_CLIENT_SECRET": tools["temporal"]["client_secret"],
+                "SWARMFORGE_TEMPORAL_COOKIE_SECRET": secrets[sso.COOKIE_SECRET_KEY],
+            }
+        )
     return env
 
 
@@ -139,13 +166,22 @@ def env_file_text(env: dict[str, str]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def compose_files(answers: dict, repo: Path) -> list[Path]:
+def compose_files(
+    answers: dict, repo: Path, secrets: dict | None = None, state: dict | None = None
+) -> list[Path]:
     base = repo / "deploy" / "compose"
     files = [base / "docker-compose.prod.yml"]
     if answers["postgres"]["mode"] == "bundled":
         files.append(base / "docker-compose.postgres.yml")
     if config.observability_enabled(answers):
         files.append(base / "docker-compose.observability.yml")
+    tools = sso.ready(answers, secrets or {}, state or {})
+    if tools:
+        files.append(base / "docker-compose.sso.yml")
+    if "grafana" in tools:
+        files.append(base / "docker-compose.sso-grafana.yml")
+    if "temporal" in tools:
+        files.append(base / "docker-compose.temporal-ui.yml")
     if answers["dns"]["mode"] == "internal":
         swarm = answers["target"] == "swarm"
         files.append(base / ("docker-compose.dns.swarm.yml" if swarm else "docker-compose.dns.yml"))
@@ -188,7 +224,14 @@ def corefile(answers: dict) -> str:
     )
 
 
-def helm_values(answers: dict, state: dict, images: dict, *, target_ip: str | None = None) -> dict:
+def helm_values(
+    answers: dict,
+    state: dict,
+    images: dict,
+    *,
+    target_ip: str | None = None,
+    secrets: dict | None = None,
+) -> dict:
     pg = answers["postgres"]
     kube = answers["kubernetes"]
     tls_mode = answers["tls"]["mode"]
@@ -223,6 +266,7 @@ def helm_values(answers: dict, state: dict, images: dict, *, target_ip: str | No
         "dns": {"enabled": False},
         "api": {
             "unlimitedOrgId": (state.get("seed") or {}).get("org_id", ""),
+            "platformOrgId": sso.platform_org_id(state),
             "memberInvites": mailserver.member_invites(state),
         },
         "zitadel": {"seedPatExpires": state["seed_pat_expires"]},
@@ -235,6 +279,9 @@ def helm_values(answers: dict, state: dict, images: dict, *, target_ip: str | No
     if config.observability_enabled(answers):
         values["hosts"]["grafana"] = config.grafana_host(answers)
         values["observability"]["retention"] = retention(answers)
+    values["sso"] = helm_sso(answers, secrets or {}, state)
+    if values["sso"]["temporalUi"]:
+        values["hosts"]["temporal"] = config.temporal_host(answers)
     if kube.get("storage_class"):
         values["database"]["storageClass"] = kube["storage_class"]
         values["zitadel"]["storageClass"] = kube["storage_class"]
@@ -247,6 +294,19 @@ def helm_values(answers: dict, state: dict, images: dict, *, target_ip: str | No
             "service": {"type": "LoadBalancer", "port": int(answers["dns"]["port"])},
         }
     return values
+
+
+def helm_sso(answers: dict, secrets: dict, state: dict) -> dict:
+    """The chart's `sso` section: a tool is wired only once its Zitadel
+    application exists (installer/sso.py), with its client id here and
+    its secret in the Secret."""
+    tools = sso.ready(answers, secrets, state)
+    return {
+        "enabled": bool(tools),
+        "grafanaClientId": (tools.get("grafana") or {}).get("client_id", ""),
+        "temporalClientId": (tools.get("temporal") or {}).get("client_id", ""),
+        "temporalUi": "temporal" in tools,
+    }
 
 
 def kubernetes_secret(answers: dict, secrets: dict, namespace: str) -> dict:
@@ -270,6 +330,12 @@ def kubernetes_secret(answers: dict, secrets: dict, namespace: str) -> dict:
         # The member-management service account's token, mounted into the
         # api pods as a file (installer/members.py).
         data["zitadel-members-token"] = secrets[members.SECRET_KEY]
+    # The system tools' sign-in (installer/sso.py, the chart's `sso`).
+    for tool, key in sso.SECRET_KEYS.items():
+        if secrets.get(key):
+            data[f"sso-{tool}-client-secret"] = secrets[key]
+    if secrets.get(sso.COOKIE_SECRET_KEY):
+        data["sso-temporal-cookie-secret"] = secrets[sso.COOKIE_SECRET_KEY]
     return {
         "apiVersion": "v1",
         "kind": "Secret",
