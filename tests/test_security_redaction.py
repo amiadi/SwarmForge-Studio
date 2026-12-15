@@ -84,3 +84,15 @@ def test_uninstall_restores_the_previous_factory():
     redaction.install_log_redaction()  # idempotent
     redaction.uninstall_log_redaction()
     assert logging.getLogRecordFactory() is before
+
+
+def test_url_password_redaction_still_works_and_stays_fast_on_long_input():
+    import time
+
+    from app.security.redaction import redact
+
+    assert redact("postgres://user:hunter22@db:5432/x") == "postgres://user:[REDACTED]@db:5432/x"
+    started = time.monotonic()
+    redact("a" * 200_000)
+    redact("a://" + "b" * 100_000)
+    assert time.monotonic() - started < 2

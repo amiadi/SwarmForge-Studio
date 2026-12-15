@@ -19,10 +19,12 @@ from datetime import datetime
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     DateTime,
     Enum,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -54,6 +56,10 @@ class SwarmDefinition(Base):
     description: Mapped[str | None] = mapped_column(Text, default=None)
     agents: Mapped[list[dict]] = mapped_column(JSON)
     max_steps: Mapped[int] = mapped_column(Integer, default=50)
+    # Goes up by one on every edit (migration 0008), so a client can make
+    # an edit conditional on the version it last read (If-Match), and a
+    # run records which version of the swarm it ran (`Run.swarm_version`).
+    version: Mapped[int] = mapped_column(Integer, default=1)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
@@ -75,10 +81,47 @@ class Run(Base):
     # used one — an id, never the key. Not a foreign key: deleting a
     # saved credential mustn't delete or block the history of runs.
     credential_id: Mapped[str | None] = mapped_column(String(36), default=None)
+    # The swarm's version when the run started (migration 0008). A run
+    # keeps the agents it started with even if the swarm is edited while
+    # it runs; the next run uses the edit.
+    swarm_version: Mapped[int | None] = mapped_column(Integer, default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
     swarm: Mapped[SwarmDefinition] = relationship(back_populates="runs")
+
+
+class RunEvent(Base):
+    """One thing that happened inside a run while it ran (migration
+    0007): an agent starting or finishing its turn, a model reply, a tool
+    call and its result, a router's hand-off. Written by the worker as it
+    goes (app/durable/run_events.py) and streamed live by
+    `GET /v1/runs/{id}/events`.
+
+    `id` is a database-wide sequence, so it orders one run's events and
+    doubles as the SSE event id a reconnecting client resumes from.
+    `org_id` is the run's scope, copied here so every read filters by it
+    like every other table. `encrypted_payload` is the event's content
+    (model text, tool arguments and results) as JSON, redacted and
+    truncated first, then encrypted with the key ring like any stored
+    secret — it can quote what a tool read, so it isn't kept in plain
+    text. Who may read it: exactly who may read the run itself.
+    """
+
+    __tablename__ = "run_events"
+    __table_args__ = (Index("ix_run_events_run_id_id", "run_id", "id"),)
+
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True
+    )
+    run_id: Mapped[str] = mapped_column(String(36), ForeignKey("runs.id", ondelete="CASCADE"))
+    org_id: Mapped[str] = mapped_column(String(255))
+    type: Mapped[str] = mapped_column(String(40))
+    agent: Mapped[str | None] = mapped_column(String(200), default=None)
+    step: Mapped[int | None] = mapped_column(Integer, default=None)
+    attempt: Mapped[int] = mapped_column(Integer, default=1)
+    encrypted_payload: Mapped[str | None] = mapped_column(Text, default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class ConnectionKind(str, enum.Enum):

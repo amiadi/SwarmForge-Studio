@@ -15,6 +15,8 @@ passed through the same redaction as logs.
 | Action | When |
 | --- | --- |
 | `swarm.create` | A swarm is created, or refused by the org's tool policy |
+| `swarm.update` | A swarm is edited (which fields changed, version before and after, agents added and removed, tool names; never prompts), or an edit is refused by the org's tool policy |
+| `member.invite`, `member.role_change`, `member.remove`, `member.invitation_resend` | An org admin invites, re-roles or removes a member, or resends an invitation (email, role before and after; never a token or an invitation code), or the change is refused |
 | `run.start` | A run is started, or refused (records the credential kind, never the credential) |
 | `connection.create`, `connection.delete` | An org connector is added or removed |
 | `integration.connect_start`, `integration.connect`, `integration.disconnect` | A user starts, completes or removes a personal connection |

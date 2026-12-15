@@ -18,6 +18,8 @@ model call and each tool call into its own activity would fix that at the
 cost of a much more complex workflow; left for a later pass if needed.
 """
 
+import asyncio
+import time
 from dataclasses import dataclass, field
 
 from temporalio import activity
@@ -26,6 +28,7 @@ from app.agents.router_registry import get_router
 from app.agents.spec import AgentSpec
 from app.agents.turn import run_agent_turn
 from app.durable.errors import classify_activity_error
+from app.durable.run_events import RunEventRecorder
 from app.durable.stored_credentials import load_stored_credential
 from app.integrations.runtime import resolve_agent_tools
 from app.providers import (
@@ -73,6 +76,12 @@ class RunAgentStepInput:
     # different orgs or personal users never share a directory, a process
     # or a network proxy (app/security/sandbox.py). Not a secret.
     org_id: str | None = None
+    # Live run events (app/durable/run_events.py): which run this turn
+    # belongs to and its step number there. Ids, not secrets. With no
+    # run_id (a workflow started before these existed) nothing is
+    # recorded.
+    run_id: str | None = None
+    step: int | None = None
 
     def to_credential(self) -> Credential:
         if self.credential_kind == "api_key":
@@ -121,32 +130,78 @@ async def run_agent_step(input: RunAgentStepInput) -> str:
     as non-retryable so Temporal doesn't
     spend its retry budget on them; transient ones (429, 5xx, timeouts)
     propagate unchanged and are retried — see app/durable/errors.py.
+
+    The turn itself runs in a worker thread so this activity's event
+    loop stays free to save the turn's live events (app/durable/
+    run_events.py) while it's still going.
     """
+    recorder = RunEventRecorder(
+        run_id=input.run_id,
+        org_id=input.org_id,
+        agent=input.agent_name,
+        step=input.step,
+        attempt=_attempt(),
+    )
+    started = time.perf_counter()
+    async with recorder:
+        recorder.emit(
+            "agent_started", {"model": input.model, "tools": list(input.tool_names)}
+        )
+        try:
+            credential = await input.resolve_credential()
+            provider = get_provider(credential)
+            policy = (
+                tool_policy.ToolPolicy.from_dict(input.tool_policy)
+                if input.tool_policy is not None
+                else None
+            )
+            tools = await resolve_agent_tools(input.tool_names, input.owner_user_id)
+            agent = AgentSpec(
+                name=input.agent_name,
+                model=input.model,
+                system_prompt=input.system_prompt,
+                tools=tool_policy.enforce(policy, input.tool_names, tools),
+                max_tool_rounds=input.max_tool_rounds,
+            )
+            limits = ExecutionLimits.from_settings(
+                max_timeout_seconds=policy.max_timeout_seconds if policy else None,
+                max_output_chars=policy.max_output_chars if policy else None,
+                tenant=tool_tenant(input.org_id, input.owner_user_id),
+                allowed_hosts=policy.allowed_hosts if policy else None,
+            )
+            output = await asyncio.to_thread(
+                run_agent_turn,
+                provider,
+                credential,
+                agent,
+                input.context,
+                limits=limits,
+                on_event=recorder.emit if recorder.enabled else None,
+            )
+        except Exception as exc:
+            classified = classify_activity_error(exc)
+            recorder.emit(
+                "agent_failed",
+                {
+                    "error": str(exc),
+                    "error_type": type(exc).__name__,
+                    "retryable": not getattr(classified, "non_retryable", False),
+                    "duration_ms": round((time.perf_counter() - started) * 1000),
+                },
+            )
+            raise classified from exc
+        recorder.emit(
+            "agent_finished",
+            {"output": output, "duration_ms": round((time.perf_counter() - started) * 1000)},
+        )
+        return output
+
+
+def _attempt() -> int:
     try:
-        credential = await input.resolve_credential()
-        provider = get_provider(credential)
-        policy = (
-            tool_policy.ToolPolicy.from_dict(input.tool_policy)
-            if input.tool_policy is not None
-            else None
-        )
-        tools = await resolve_agent_tools(input.tool_names, input.owner_user_id)
-        agent = AgentSpec(
-            name=input.agent_name,
-            model=input.model,
-            system_prompt=input.system_prompt,
-            tools=tool_policy.enforce(policy, input.tool_names, tools),
-            max_tool_rounds=input.max_tool_rounds,
-        )
-        limits = ExecutionLimits.from_settings(
-            max_timeout_seconds=policy.max_timeout_seconds if policy else None,
-            max_output_chars=policy.max_output_chars if policy else None,
-            tenant=tool_tenant(input.org_id, input.owner_user_id),
-            allowed_hosts=policy.allowed_hosts if policy else None,
-        )
-        return run_agent_turn(provider, credential, agent, input.context, limits=limits)
-    except Exception as exc:
-        raise classify_activity_error(exc) from exc
+        return activity.info().attempt
+    except RuntimeError:  # called outside an activity (tests)
+        return 1
 
 
 @dataclass
@@ -165,6 +220,10 @@ class ResolveRouteInput:
     task: str
     steps: list[dict[str, str]]
     step_count: int
+    # For the `routed` live event (app/durable/run_events.py). Not secret.
+    run_id: str | None = None
+    org_id: str | None = None
+    agent_name: str | None = None
 
 
 @activity.defn
@@ -181,4 +240,13 @@ async def resolve_route(input: ResolveRouteInput) -> str | None:
         "step_count": input.step_count,
         "next_node": "",
     }
-    return router(state)
+    next_agent = router(state)
+    async with RunEventRecorder(
+        run_id=input.run_id,
+        org_id=input.org_id,
+        agent=input.agent_name,
+        step=input.step_count,
+        attempt=_attempt(),
+    ) as recorder:
+        recorder.emit("routed", {"next_agent": next_agent})
+    return next_agent

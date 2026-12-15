@@ -22,6 +22,7 @@ import os
 
 from temporalio.client import Client
 from temporalio.worker import Worker
+from temporalio.worker.workflow_sandbox import SandboxedWorkflowRunner, SandboxRestrictions
 
 from app.durable.activities import resolve_route, run_agent_step
 from app.durable.codec import data_converter
@@ -37,6 +38,22 @@ from app.tools import load_tool_plugins
 logger = logging.getLogger(__name__)
 
 TASK_QUEUE = "swarmforge-swarm"
+
+
+def workflow_runner() -> SandboxedWorkflowRunner:
+    """Temporal's workflow sandbox, with OpenTelemetry passed through.
+
+    The tracing interceptor (app/observability/telemetry.py) and the log
+    formatter touch OpenTelemetry while a workflow runs. Inside the
+    sandbox a module that isn't passed through is imported afresh, and
+    OpenTelemetry reads environment variables when it's imported, which
+    the sandbox refuses, so the activation would fail. Passing it through
+    uses the worker's own copy instead; this is what Temporal's
+    OpenTelemetry plugin does too.
+    """
+    return SandboxedWorkflowRunner(
+        restrictions=SandboxRestrictions.default.with_passthrough_modules("opentelemetry")
+    )
 
 
 SERVICE_NAME = "swarmforge-worker"
@@ -75,6 +92,7 @@ async def main() -> None:
         task_queue=TASK_QUEUE,
         workflows=[SwarmWorkflow],
         activities=[run_agent_step, resolve_route],
+        workflow_runner=workflow_runner(),
     )
     await worker.run()
 

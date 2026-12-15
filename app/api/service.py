@@ -23,6 +23,7 @@ from datetime import datetime, timezone
 from typing import cast
 
 from sqlalchemy import CursorResult, func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.client import Client, WorkflowExecutionStatus
 
@@ -33,13 +34,21 @@ from app.api.models import (
     ConnectionKind,
     ModelCredential,
     Run,
+    RunEvent,
     RunStatus,
     SwarmDefinition,
 )
-from app.api.schemas import ConnectionCreate, CredentialIn, SwarmDefinitionCreate
+from app.api.schemas import (
+    ConnectionCreate,
+    CredentialIn,
+    RunEventRead,
+    SwarmDefinitionCreate,
+    SwarmDefinitionUpdate,
+)
 from app.api.secrets import decrypt_secret, encrypt_secret
 from app.connectors import deliver_webhook, generate_webhook_token, hash_webhook_token
 from app.durable.codec import data_converter
+from app.durable.run_events import decode_payload
 from app.durable.workflows import (
     SwarmAgentConfig,
     SwarmWorkflow,
@@ -64,6 +73,20 @@ class NotEntitledError(Exception):
     to — e.g. `kind="platform"` credentials for an org other than the
     one designated in `SWARMFORGE_UNLIMITED_ORG_ID`.
     """
+
+
+class SwarmNameTakenError(Exception):
+    """Another swarm in the same org already has this name."""
+
+
+class SwarmVersionConflict(Exception):
+    """The swarm changed since the version the caller last read."""
+
+    def __init__(self, current_version: int):
+        self.current_version = current_version
+        super().__init__(
+            f"the swarm was changed since you read it; it's now at version {current_version}"
+        )
 
 
 class ToolPolicyRefused(NotEntitledError, ValueError):
@@ -94,13 +117,94 @@ async def create_swarm(
         description=data.description,
         agents=agents,
         max_steps=data.max_steps,
+        version=1,
         created_at=now,
         updated_at=now,
     )
     session.add(swarm)
-    await session.commit()
+    try:
+        await session.commit()
+    except IntegrityError as exc:
+        await session.rollback()
+        raise SwarmNameTakenError(f"a swarm named {data.name!r} already exists") from exc
     await session.refresh(swarm)
     return swarm
+
+
+async def update_swarm(
+    session: AsyncSession,
+    org_id: str,
+    swarm_id: str,
+    data: SwarmDefinitionCreate | SwarmDefinitionUpdate,
+    expected_version: int | None = None,
+) -> tuple[SwarmDefinition, list[str]]:
+    """Changes a swarm: every field for a `SwarmDefinitionCreate` (PUT),
+    only the fields sent for a `SwarmDefinitionUpdate` (PATCH). Returns
+    the swarm and the names of the fields that actually changed; when
+    nothing changed, the version stays as it was.
+
+    Runs already going keep the agents they started with (they carry a
+    copy in their workflow input); the next run uses the change. The
+    org's tool policy is checked against the new agents just like at
+    creation. With `expected_version`, the edit only goes through if the
+    swarm is still at that version (`SwarmVersionConflict` otherwise),
+    so two people editing at once can't silently overwrite each other.
+    """
+    swarm = await get_swarm(session, org_id, swarm_id)
+    if expected_version is not None and swarm.version != expected_version:
+        raise SwarmVersionConflict(swarm.version)
+
+    fields = (
+        data.model_fields_set | {"name", "description", "agents", "max_steps"}
+        if isinstance(data, SwarmDefinitionCreate)
+        else data.model_fields_set
+    )
+    new_values: dict = {}
+    if "name" in fields:
+        new_values["name"] = data.name
+    if "description" in fields:
+        new_values["description"] = data.description
+    if "agents" in fields and data.agents is not None:
+        new_values["agents"] = [agent.model_dump() for agent in data.agents]
+    if "max_steps" in fields:
+        new_values["max_steps"] = data.max_steps
+    changed = sorted(k for k, v in new_values.items() if getattr(swarm, k) != v)
+    if not changed:
+        return swarm, []
+
+    if "agents" in changed:
+        refusals = tool_policy_store.refusals_for_agents(
+            await tool_policy_store.get_policy(session, org_id), new_values["agents"]
+        )
+        if refusals:
+            raise ToolPolicyRefused(refusals)
+
+    loaded_version = swarm.version
+    new_name = new_values.get("name", swarm.name)
+    try:
+        outcome = await session.execute(
+            update(SwarmDefinition)
+            .where(
+                SwarmDefinition.id == swarm.id,
+                SwarmDefinition.org_id == org_id,
+                SwarmDefinition.version == loaded_version,
+            )
+            .values(
+                **{k: new_values[k] for k in changed},
+                version=loaded_version + 1,
+                updated_at=datetime.now(timezone.utc),
+            )
+            .execution_options(synchronize_session=False)
+        )
+        await session.commit()
+    except IntegrityError as exc:
+        await session.rollback()
+        raise SwarmNameTakenError(f"a swarm named {new_name!r} already exists") from exc
+    await session.refresh(swarm)
+    if cast(CursorResult, outcome).rowcount != 1:
+        # Someone else's edit landed between our read and our write.
+        raise SwarmVersionConflict(swarm.version)
+    return swarm, changed
 
 
 async def list_swarms(
@@ -191,6 +295,7 @@ def _workflow_input(
     credential: CredentialIn,
     owner_user_id: str | None = None,
     tool_policy: dict | None = None,
+    run_id: str | None = None,
 ) -> SwarmWorkflowInput:
     return SwarmWorkflowInput(
         task=task,
@@ -205,6 +310,7 @@ def _workflow_input(
         owner_user_id=owner_user_id,
         tool_policy=tool_policy,
         org_id=swarm.org_id,
+        run_id=run_id,
     )
 
 
@@ -230,6 +336,7 @@ async def start_run(
         task=task,
         status=RunStatus.pending,
         credential_id=stored.id if stored else None,
+        swarm_version=swarm.version,
         created_at=now,
         updated_at=now,
     )
@@ -244,7 +351,12 @@ async def start_run(
     await client.start_workflow(
         SwarmWorkflow.run,
         _workflow_input(
-            swarm, task, credential, owner_user_id, policy.to_dict() if policy else None
+            swarm,
+            task,
+            credential,
+            owner_user_id,
+            policy.to_dict() if policy else None,
+            run_id=run.id,
         ),
         id=workflow_id,
         task_queue=TASK_QUEUE,
@@ -290,6 +402,37 @@ async def get_run(session: AsyncSession, org_id: str, run_id: str) -> Run:
     if run.status in (RunStatus.pending, RunStatus.running) and run.temporal_workflow_id:
         await _sync_run_from_temporal(session, run)
     return run
+
+
+async def list_run_events(
+    session: AsyncSession,
+    org_id: str,
+    run_id: str,
+    after: int = 0,
+    limit: int | None = None,
+) -> list[RunEventRead]:
+    """A run's live events with an id above `after`, oldest first,
+    decrypted. Filtered by org like every other read: the caller has
+    already checked the run is theirs, this makes sure of it again."""
+    rows = await session.scalars(
+        select(RunEvent)
+        .where(RunEvent.run_id == run_id, RunEvent.org_id == org_id, RunEvent.id > after)
+        .order_by(RunEvent.id)
+        .limit(limit)
+    )
+    return [
+        RunEventRead(
+            id=row.id,
+            run_id=row.run_id,
+            type=row.type,
+            agent=row.agent,
+            step=row.step,
+            attempt=row.attempt,
+            created_at=row.created_at,
+            data=decode_payload(row.encrypted_payload),
+        )
+        for row in rows.all()
+    ]
 
 
 async def _sync_run_from_temporal(session: AsyncSession, run: Run) -> None:

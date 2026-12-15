@@ -69,6 +69,26 @@ class Settings(BaseSettings):
     zitadel_system_key_path: str | None = None
     zitadel_system_api_url: str | None = None
 
+    # Org member management (`/v1/members`, app/api/zitadel_members.py):
+    # this API invites, re-roles and removes an org's members through
+    # Zitadel's own APIs. The credential is a Personal Access Token of a
+    # Zitadel service account with the instance role IAM_USER_MANAGER,
+    # read from this file on every call (unset: the system user above is
+    # used if configured, else /v1/members answers 501). `zitadel_api_url`
+    # is where to reach Zitadel's API (default: the system API URL, the
+    # JWKS host, or the issuer). The project is found by id, or by name.
+    zitadel_api_token_path: str | None = None
+    zitadel_api_url: str | None = None
+    zitadel_project_id: str | None = None
+    zitadel_project_name: str = "SwarmForge Studio API"
+    # "email": Zitadel emails a new member their invitation (needs SMTP
+    # set up in Zitadel). "link": no mail is sent; the API returns an
+    # invitation link for the admin to pass on themselves.
+    member_invites: str = "email"
+    # Where an invitation link points (link mode); default is Zitadel's
+    # hosted login at the issuer, /ui/v2/login/verify.
+    zitadel_invite_url: str | None = None
+
     # The OIDC app /admin/deployment's "Log in" button uses (Authorization
     # Code + PKCE, no secret — see deploy/ensure_login_app.py, which
     # registers it and also doubles as a template for any other client
@@ -165,6 +185,13 @@ class Settings(BaseSettings):
     # and load balancers don't close an idle connection.
     run_events_poll_seconds: float = 2.0
     run_events_heartbeat_seconds: float = 15.0
+    # What a run's live events (app/durable/run_events.py) keep of each
+    # step. "full": the model's text, tool arguments and tool results,
+    # redacted and cut to `run_event_max_chars` per field, encrypted at
+    # rest. "metadata": only who did what, when and how long it took —
+    # names, outcomes and sizes, no content. Set on the worker.
+    run_events_detail: str = "full"
+    run_event_max_chars: int = 4000
 
     def trusted_issuers(self) -> list[str]:
         """Every issuer value this API accepts on a token's `iss`

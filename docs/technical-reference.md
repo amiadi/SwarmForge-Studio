@@ -134,7 +134,18 @@ payload encryption" below).
 Endpoints:
 - `POST /v1/swarms` — define a reusable swarm (agents, `max_steps`)
 - `GET /v1/swarms`, `GET /v1/swarms/{id}` — list (paged, see below) /
-  fetch a definition
+  fetch a definition; a definition has a `version` (1 when created, one
+  higher on every edit), also sent as the `ETag` header
+- `PUT /v1/swarms/{id}` — replace a definition (same body as `POST`);
+  `PATCH /v1/swarms/{id}` — change only the fields sent (`name`,
+  `description`, `agents`, `max_steps`; `agents` is always the whole new
+  list). `editor` or above. Send `If-Match: "<version>"` to make the
+  edit conditional on the version you last read: a newer version gives
+  `412`, so two people editing at once can't overwrite each other. A
+  taken name is `409`; agents the org's tool policy refuses are `403`.
+  Runs already going keep the agents they started with; the next run
+  uses the edit, and each run's `swarm_version` says which version it
+  ran (migration 0008). Edits are in the audit log as `swarm.update`.
 - `POST /v1/swarms/{id}/runs` — start a run; body is `{"task": "..."}`
   to use the org's default saved model credential, or `{"task": "...",
   "credential": {"kind": "stored", "credential_id": "..."}}` for another
@@ -148,13 +159,52 @@ Endpoints:
   on read, not a background poller)
 - `GET /v1/runs/{id}/events` — follow one run live, as Server-Sent Events
   (`text/event-stream`): an `event: run` with the same JSON as
-  `GET /v1/runs/{id}` right away, another on every status change, then the
-  stream closes once the run is `succeeded` or `failed`. A `: keep-alive`
-  comment goes out while nothing changes. The open stream re-syncs from
-  Temporal every `SWARMFORGE_RUN_EVENTS_POLL_SECONDS` (default 2), keep-alives
-  every `SWARMFORGE_RUN_EVENTS_HEARTBEAT_SECONDS` (default 15). Browsers'
+  `GET /v1/runs/{id}` right away and again on every status change, and,
+  in between, one event per thing an agent did (see "Live agent events"
+  below). It replays what already happened first, so a viewer who joins
+  midway sees the run from the start; a client that reconnects with a
+  `Last-Event-ID` header, or `?after=<id>`, gets only what came after.
+  The stream closes once the run is `succeeded` or `failed`, after every
+  agent event. A `: keep-alive` comment goes out while nothing changes.
+  The open stream checks for new events and re-syncs from Temporal every
+  `SWARMFORGE_RUN_EVENTS_POLL_SECONDS` (default 2), keep-alives every
+  `SWARMFORGE_RUN_EVENTS_HEARTBEAT_SECONDS` (default 15). Browsers'
   built-in `EventSource` can't send the bearer token, so read it with
   `fetch()` or an SSE client that supports headers.
+- `GET /v1/runs/{id}/timeline?after=&limit=` — the same agent events as a
+  JSON list (oldest first, up to 1000 a page), for loading a finished
+  run's history in one request
+
+### Live agent events
+
+Each agent turn runs as one Temporal activity, so the activity itself
+records what happens inside it (`app/durable/run_events.py`, table
+`run_events`, migration 0007) and the event stream above sends those
+rows as they arrive. Every event has `id` (orders the run's events, and
+is the SSE `id:`), `type`, `agent`, `step` (the turn's number in the
+run), `attempt` (a retried turn's events have a higher attempt) and
+`data`:
+
+| `type` | `data` |
+| --- | --- |
+| `agent_started` | `model`, `tools` |
+| `model_response` | `round`, `content`, `tool_calls` (`id`, `name`, `arguments`); the last one of a turn has no tool calls |
+| `tool_call` | `round`, `call_id`, `tool`, `arguments` |
+| `tool_result` | `round`, `call_id`, `tool`, `outcome` (`ok`, `error`, `timeout`, `unknown_tool`), `result`, `duration_ms` |
+| `agent_finished` | `output`, `duration_ms` |
+| `agent_failed` | `error`, `error_type`, `retryable`, `duration_ms` |
+| `routed` | `next_agent` (null = the default next agent) |
+
+Who can read them: whoever can read the run (its org's `viewer`s and up,
+or the one user of a personal scope). What they hold: never a credential,
+the system prompt or the task; every string is redacted like the audit
+log's details and cut to `SWARMFORGE_RUN_EVENT_MAX_CHARS` (default 4000).
+`SWARMFORGE_RUN_EVENTS_DETAIL=metadata` (on the worker) keeps no content
+at all, only names, outcomes, sizes and timings. Payloads are encrypted
+at rest with the secrets key ring, and key rotation (`python -m
+app.security.secrets_cli`) re-encrypts them with the rest. Writing an
+event is best-effort: a failed write is logged and never fails the run.
+Events are kept as long as their run; there's no retention job yet.
 
 A run's final status is written with a conditional update (only from
 `pending`/`running`), so however many readers sync the same run at once,
@@ -330,6 +380,56 @@ built-in defaults are the maintainer's own account), and `--org-name`,
 `SWARMFORGE_UNLIMITED_ORG_ID` (see the credentials section above) to the
 org id it prints, to also give that org the platform's own keys for the
 free-tier connectors.
+
+### Org members (`/v1/members`)
+
+An org's admins manage who is in it, and with which role, through the
+API instead of Zitadel's console. Zitadel stays the source of truth:
+each call is made in Zitadel by a service account
+(app/api/zitadel_members.py), so the console and the API always agree.
+
+| Call | What it does in Zitadel |
+| --- | --- |
+| `GET /v1/members` | Lists the users of the caller's org who hold a role on the SwarmForge project, with their role |
+| `POST /v1/members/invitations` `{email, role, given_name?, family_name?}` | Creates the user in the caller's org (no password) and gives them the role, then sends an invitation; an existing user of the same org just gets the role. An email that belongs to a user of another org is refused (409) |
+| `PATCH /v1/members/{user_id}` `{role}` | Changes the role |
+| `DELETE /v1/members/{user_id}` | Takes away their access (the role assignment). `?delete_user=true` also deletes their Zitadel user, only if it belongs to the caller's org |
+| `POST /v1/members/{user_id}/invitation` | Sends the invitation again |
+
+All need `admin` and act only on the caller's org. The last admin can't
+be demoted or removed (409). A user with no org has no members (409).
+A change reaches a member with their next token: a token they hold
+keeps its old roles until it expires or they sign in again. Every
+change, and every refusal, is in the audit log (`member.*`).
+
+**Invitations.** `SWARMFORGE_MEMBER_INVITES=email` (the default) has
+Zitadel email the invitation, which needs SMTP set up in Zitadel
+(console, Default settings, SMTP). `link` sends no mail: the invite
+call returns `invite_link` for the admin to pass on (the dev stack
+uses this). The link opens Zitadel's hosted login
+(`/ui/v2/login/verify`); `SWARMFORGE_ZITADEL_INVITE_URL` points it
+elsewhere.
+
+**Setup.** The API needs a Zitadel service account with the instance
+role `IAM_USER_MANAGER` and a Personal Access Token for it:
+
+```bash
+ZITADEL_SEED_PAT=<instance admin token> python -m deploy.ensure_members_account \
+    --out .swarmforge-dev/zitadel-members/members.pat --world-readable
+```
+
+The dev stack mounts that folder into the API and reads the token on
+every call, so no restart is needed. Elsewhere, set
+`SWARMFORGE_ZITADEL_API_TOKEN_PATH` to the token file and
+`SWARMFORGE_ZITADEL_API_URL` to where the API reaches Zitadel. Without
+a token, `/v1/members` answers 501 and members are managed in Zitadel's
+console as before. The project is found by name
+(`SWARMFORGE_ZITADEL_PROJECT_NAME`, default "SwarmForge Studio API") or
+by `SWARMFORGE_ZITADEL_PROJECT_ID`, and may be owned by the org or
+granted to it.
+
+Still only in Zitadel's console: SMTP and the invitation mail's text,
+sign-in methods and MFA rules, and creating a new org.
 
 ### Configuration (`app/api/config.py`)
 

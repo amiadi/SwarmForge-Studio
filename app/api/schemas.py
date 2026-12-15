@@ -12,9 +12,9 @@ it with `kind="stored"` — or names nothing and gets its scope's default.
 
 import re
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.api.models import ConnectionKind, ModelCredentialKind, RunStatus
 
@@ -28,11 +28,49 @@ class AgentConfigIn(BaseModel):
     router_name: str | None = None
 
 
+def _check_agent_names(agents: list[AgentConfigIn] | None) -> None:
+    if agents is None:
+        return
+    names = [agent.name for agent in agents]
+    duplicates = sorted({name for name in names if names.count(name) > 1})
+    if duplicates:
+        raise ValueError(f"agent names must be unique; repeated: {', '.join(duplicates)}")
+
+
 class SwarmDefinitionCreate(BaseModel):
-    name: str
+    """A whole swarm definition: the body of `POST /v1/swarms` and of
+    `PUT /v1/swarms/{id}` (which replaces every field)."""
+
+    name: str = Field(min_length=1, max_length=200)
     description: str | None = None
     agents: list[AgentConfigIn] = Field(min_length=1)
-    max_steps: int = 50
+    max_steps: int = Field(50, ge=1)
+
+    @model_validator(mode="after")
+    def _unique_agents(self) -> "SwarmDefinitionCreate":
+        _check_agent_names(self.agents)
+        return self
+
+
+class SwarmDefinitionUpdate(BaseModel):
+    """`PATCH /v1/swarms/{id}`: only the fields sent change. `agents`,
+    when sent, is the whole new list (add, remove, reorder or change
+    agents by sending the list as it should be)."""
+
+    name: str | None = Field(None, min_length=1, max_length=200)
+    description: str | None = None
+    agents: list[AgentConfigIn] | None = Field(None, min_length=1)
+    max_steps: int | None = Field(None, ge=1)
+
+    @model_validator(mode="after")
+    def _check(self) -> "SwarmDefinitionUpdate":
+        if not self.model_fields_set:
+            raise ValueError("send at least one of name, description, agents, max_steps")
+        for name in ("name", "agents", "max_steps"):
+            if name in self.model_fields_set and getattr(self, name) is None:
+                raise ValueError(f"{name} can't be null")
+        _check_agent_names(self.agents)
+        return self
 
 
 class SwarmDefinitionRead(BaseModel):
@@ -42,6 +80,7 @@ class SwarmDefinitionRead(BaseModel):
     description: str | None
     agents: list[AgentConfigIn]
     max_steps: int
+    version: int = 1
     created_at: datetime
     updated_at: datetime
 
@@ -159,10 +198,26 @@ class RunRead(BaseModel):
     result: str | None
     error: str | None
     credential_id: str | None = None
+    swarm_version: int | None = None
     created_at: datetime
     updated_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class RunEventRead(BaseModel):
+    """One live event of a run (app/durable/run_events.py has the types
+    and what `data` holds for each). `id` orders a run's events and is
+    the SSE event id to resume from."""
+
+    id: int
+    run_id: str
+    type: str
+    agent: str | None = None
+    step: int | None = None
+    attempt: int = 1
+    created_at: datetime
+    data: dict[str, Any] = {}
 
 
 # --- Saved model credentials ---------------------------------------------------
@@ -347,3 +402,55 @@ class DeploymentDomainCreate(BaseModel):
 class DeploymentDomainCreated(BaseModel):
     domain: str
     trusted_issuers: list[str]
+
+
+# --- Org members (/v1/members, backed by Zitadel) ---------------------------
+
+MemberRole = Literal["admin", "editor", "viewer"]
+_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+class MemberInvite(BaseModel):
+    email: str = Field(max_length=254)
+    role: MemberRole = "viewer"
+    given_name: str | None = Field(default=None, max_length=200)
+    family_name: str | None = Field(default=None, max_length=200)
+
+    @field_validator("email")
+    @classmethod
+    def _valid_email(cls, value: str) -> str:
+        value = value.strip()
+        if not _EMAIL.match(value):
+            raise ValueError("not an email address")
+        return value
+
+
+class MemberRoleUpdate(BaseModel):
+    role: MemberRole
+
+
+class MemberRead(BaseModel):
+    user_id: str
+    grant_id: str
+    role: str
+    roles: list[str]
+    email: str | None
+    username: str | None
+    display_name: str | None
+    state: str
+    is_you: bool = False
+
+
+class MemberInvited(MemberRead):
+    # Whether a new Zitadel user was created for this email (False: an
+    # existing user of this org was given access).
+    created: bool
+    # Link mode only (SWARMFORGE_MEMBER_INVITES=link): the invitation
+    # link to pass on. Null when Zitadel emailed it, or for an existing
+    # user, who just signs in.
+    invite_link: str | None = None
+
+
+class MemberInvitationSent(BaseModel):
+    user_id: str
+    invite_link: str | None = None

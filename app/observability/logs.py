@@ -26,6 +26,13 @@ from contextvars import ContextVar
 from datetime import datetime, timezone
 from typing import Any
 
+from opentelemetry import trace as _otel_trace
+
+try:
+    from temporalio import workflow as _temporal_workflow
+except ImportError:  # pragma: no cover - temporalio is a dependency
+    _temporal_workflow = None  # type: ignore[assignment]
+
 from app.security.redaction import install_log_redaction, redact
 
 # The id of the HTTP request being handled (app/observability/http.py).
@@ -50,12 +57,31 @@ _QUIET_LOGGERS = {
 _HANDLER_MARK = "_swarmforge_handler"
 
 
-def _trace_ids() -> tuple[str | None, str | None]:
+def _in_workflow_sandbox() -> bool:
+    if _temporal_workflow is None:
+        return False
     try:
-        from opentelemetry import trace
-    except ImportError:  # pragma: no cover - opentelemetry is a dependency
+        return bool(_temporal_workflow.unsafe.in_sandbox())
+    except Exception:
+        return False
+
+
+def _trace_ids() -> tuple[str | None, str | None]:
+    """The current span's trace and span ids, if there is a span.
+
+    Never raises: a log line is written even when the ids can't be read.
+    Inside a Temporal workflow sandbox (a record logged by the SDK about a
+    failed workflow activation, say) there's no span to read, and touching
+    OpenTelemetry there can trip the sandbox's restrictions, which used to
+    turn the record into a "--- Logging error ---" and hide the real
+    exception it carried.
+    """
+    if _in_workflow_sandbox():
         return None, None
-    context = trace.get_current_span().get_span_context()
+    try:
+        context = _otel_trace.get_current_span().get_span_context()
+    except Exception:
+        return None, None
     if not context.is_valid:
         return None, None
     return format(context.trace_id, "032x"), format(context.span_id, "016x")

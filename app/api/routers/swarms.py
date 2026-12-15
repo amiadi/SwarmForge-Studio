@@ -1,13 +1,26 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api import service
 from app.api.auth import AuthContext, require_role
 from app.api.db import get_session
 from app.api.model_credentials import ModelCredentialNotFoundError, NoDefaultCredentialError
+from app.api.models import SwarmDefinition
 from app.api.ratelimit import limit_api_requests
-from app.api.schemas import RunCreate, RunRead, SwarmDefinitionCreate, SwarmDefinitionRead
-from app.api.service import NotEntitledError, NotFoundError, ToolPolicyRefused
+from app.api.schemas import (
+    RunCreate,
+    RunRead,
+    SwarmDefinitionCreate,
+    SwarmDefinitionRead,
+    SwarmDefinitionUpdate,
+)
+from app.api.service import (
+    NotEntitledError,
+    NotFoundError,
+    SwarmNameTakenError,
+    SwarmVersionConflict,
+    ToolPolicyRefused,
+)
 from app.security.audit import OUTCOME_DENIED, audit_user_action
 
 router = APIRouter(prefix="/v1/swarms", tags=["swarms"], dependencies=[Depends(limit_api_requests)])
@@ -30,6 +43,8 @@ async def create_swarm(
     tool_names = sorted({name for agent in data.agents for name in agent.tool_names})
     try:
         swarm = await service.create_swarm(session, user.org_id, data)
+    except SwarmNameTakenError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ToolPolicyRefused as exc:
         await audit_user_action(
             request,
@@ -51,6 +66,117 @@ async def create_swarm(
     return SwarmDefinitionRead.model_validate(swarm)
 
 
+def _etag(swarm: SwarmDefinition) -> str:
+    return f'"{swarm.version}"'
+
+
+def _parse_if_match(value: str | None) -> int | None:
+    """`If-Match: "3"` (or `3`, or `W/"3"`) means "only if the swarm is
+    still at version 3". `*` or no header means unconditional."""
+    if value is None or value.strip() in ("", "*"):
+        return None
+    raw = value.strip().removeprefix("W/").strip('"')
+    try:
+        return int(raw)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400, detail='If-Match must be a swarm version, e.g. "3"'
+        ) from exc
+
+
+def _agent_names(agents: list[dict]) -> set[str]:
+    return {str(agent.get("name")) for agent in agents}
+
+
+async def _update_swarm(
+    swarm_id: str,
+    data: SwarmDefinitionCreate | SwarmDefinitionUpdate,
+    if_match: str | None,
+    request: Request,
+    response: Response,
+    session: AsyncSession,
+    user: AuthContext,
+) -> SwarmDefinitionRead:
+    expected_version = _parse_if_match(if_match)
+    try:
+        before = await service.get_swarm(session, user.org_id, swarm_id)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    before_agents = _agent_names(list(before.agents))
+    before_version = before.version
+    try:
+        swarm, changed = await service.update_swarm(
+            session, user.org_id, swarm_id, data, expected_version=expected_version
+        )
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except SwarmVersionConflict as exc:
+        raise HTTPException(status_code=412, detail=str(exc)) from exc
+    except SwarmNameTakenError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ToolPolicyRefused as exc:
+        await audit_user_action(
+            request,
+            user,
+            "swarm.update",
+            outcome=OUTCOME_DENIED,
+            resource_type="swarm",
+            resource_id=swarm_id,
+            details={"refusals": exc.refusals},
+        )
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    if changed:
+        after_agents = _agent_names(list(swarm.agents))
+        await audit_user_action(
+            request,
+            user,
+            "swarm.update",
+            resource_type="swarm",
+            resource_id=swarm.id,
+            details={
+                "name": swarm.name,
+                "changed": changed,
+                "version": {"from": before_version, "to": swarm.version},
+                "agents_added": sorted(after_agents - before_agents),
+                "agents_removed": sorted(before_agents - after_agents),
+                "tool_names": sorted(
+                    {name for agent in swarm.agents for name in agent.get("tool_names", [])}
+                ),
+            },
+        )
+    response.headers["ETag"] = _etag(swarm)
+    return SwarmDefinitionRead.model_validate(swarm)
+
+
+@router.put("/{swarm_id}", response_model=SwarmDefinitionRead)
+async def replace_swarm(
+    swarm_id: str,
+    data: SwarmDefinitionCreate,
+    request: Request,
+    response: Response,
+    if_match: str | None = Header(None, alias="If-Match"),
+    session: AsyncSession = Depends(get_session),
+    user: AuthContext = Depends(require_role("editor")),
+) -> SwarmDefinitionRead:
+    """Replaces the whole definition. Runs already going keep the
+    agents they started with; the next run uses the new ones."""
+    return await _update_swarm(swarm_id, data, if_match, request, response, session, user)
+
+
+@router.patch("/{swarm_id}", response_model=SwarmDefinitionRead)
+async def edit_swarm(
+    swarm_id: str,
+    data: SwarmDefinitionUpdate,
+    request: Request,
+    response: Response,
+    if_match: str | None = Header(None, alias="If-Match"),
+    session: AsyncSession = Depends(get_session),
+    user: AuthContext = Depends(require_role("editor")),
+) -> SwarmDefinitionRead:
+    """Changes only the fields sent (`agents` is always the whole list)."""
+    return await _update_swarm(swarm_id, data, if_match, request, response, session, user)
+
+
 @router.get("", response_model=list[SwarmDefinitionRead])
 async def list_swarms(
     response: Response,
@@ -67,6 +193,7 @@ async def list_swarms(
 @router.get("/{swarm_id}", response_model=SwarmDefinitionRead)
 async def get_swarm(
     swarm_id: str,
+    response: Response,
     session: AsyncSession = Depends(get_session),
     user: AuthContext = Depends(require_role("viewer")),
 ) -> SwarmDefinitionRead:
@@ -74,6 +201,7 @@ async def get_swarm(
         swarm = await service.get_swarm(session, user.org_id, swarm_id)
     except NotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    response.headers["ETag"] = _etag(swarm)
     return SwarmDefinitionRead.model_validate(swarm)
 
 
