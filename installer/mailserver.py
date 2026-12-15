@@ -5,13 +5,16 @@ mode the API gets.
 The installer runs deploy/ensure_smtp.py inside the api image, with the
 instance admin token and the mail password on its standard input. It
 runs when the email settings (or the password) changed since the last
-time they were applied, recorded in state["email"] as a hash, so a
-re-run with nothing new doesn't touch Zitadel.
+time they were applied, so a re-run with nothing new doesn't touch
+Zitadel. The settings are recorded in state["email"] as a hash; the
+password last applied stays in secrets.json (as smtp_password_applied)
+and nothing derived from it goes anywhere else.
 """
 
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 
 # Reads the admin token, then the mail password, from stdin, so neither
@@ -43,19 +46,28 @@ def setup_args(answers: dict) -> list[str]:
     return args
 
 
-def fingerprint(answers: dict, password: str) -> str:
-    """Changes when anything that ends up in Zitadel changes."""
+def fingerprint(answers: dict) -> str:
+    """Changes when an email setting that ends up in Zitadel changes.
+    Settings only: never the password."""
     email = {k: v for k, v in (answers.get("email") or {}).items() if k != "test_to"}
-    blob = json.dumps(email, sort_keys=True) + "\0" + password
-    return hashlib.sha256(blob.encode()).hexdigest()[:16]
+    return hashlib.sha256(json.dumps(email, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def _password_changed(secrets: dict) -> bool:
+    current = secrets.get("smtp_password", "")
+    applied = secrets.get("smtp_password_applied", "")
+    return not hmac.compare_digest(current.encode(), applied.encode())
 
 
 def needs_apply(answers: dict, secrets: dict, state: dict) -> str | None:
     """'enable', 'disable' or None (Zitadel already matches the answers)."""
     applied = state.get("email") or {}
     if wanted(answers):
-        current = fingerprint(answers, secrets.get("smtp_password", ""))
-        if not applied.get("active") or applied.get("fingerprint") != current:
+        if (
+            not applied.get("active")
+            or applied.get("fingerprint") != fingerprint(answers)
+            or _password_changed(secrets)
+        ):
             return "enable"
         return None
     return "disable" if applied.get("active") else None
@@ -67,10 +79,11 @@ def member_invites(state: dict) -> str:
 
 
 def mark_applied(answers: dict, secrets: dict, state: dict, action: str) -> None:
+    """Records what Zitadel now has: the settings' hash in state, the
+    password in secrets (the caller saves both files)."""
     if action == "enable":
-        state["email"] = {
-            "active": True,
-            "fingerprint": fingerprint(answers, secrets.get("smtp_password", "")),
-        }
+        state["email"] = {"active": True, "fingerprint": fingerprint(answers)}
+        secrets["smtp_password_applied"] = secrets.get("smtp_password", "")
     else:
         state["email"] = {"active": False}
+        secrets.pop("smtp_password_applied", None)

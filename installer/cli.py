@@ -421,6 +421,7 @@ def apply_email(ui: UI, target, answers: dict, secrets: dict, state: dict, workd
         )
         return False
     mailserver.mark_applied(answers, secrets, state, action)
+    workdir.save_secrets(secrets)
     workdir.save_state(state)
     if action == "enable":
         ui.ok("Zitadel sends email now; member invitations go out by email.")

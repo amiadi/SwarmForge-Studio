@@ -88,15 +88,20 @@ def test_applies_once_and_again_only_when_something_changed():
     # A different test address alone doesn't re-run it.
     retest = answers(email=dict(GMAIL["email"], test_to="x@y.co"))
     assert mailserver.needs_apply(retest, secrets, state) is None
-    # A new password or sender does; the password itself isn't stored.
+    # A new password or sender does. Only secrets holds the password;
+    # state has nothing derived from it.
     assert mailserver.needs_apply(a, dict(secrets, smtp_password="other"), state) == "enable"
-    assert "abcd" not in str(state)
+    assert secrets["smtp_password_applied"] == "abcd efgh ijkl mnop"
+    assert state["email"]["fingerprint"] == mailserver.fingerprint(a)
+    other_sender = answers(email=dict(GMAIL["email"], address="other@gmail.com"))
+    assert mailserver.needs_apply(other_sender, secrets, state) == "enable"
     # Turned off in the answers: disable once.
     off = answers()
     assert mailserver.needs_apply(off, secrets, state) == "disable"
     mailserver.mark_applied(off, secrets, state, "disable")
     assert mailserver.member_invites(state) == "link"
     assert mailserver.needs_apply(off, secrets, state) is None
+    assert "smtp_password_applied" not in secrets
 
 
 def test_the_password_reaches_the_kubernetes_secret_only_when_given():
@@ -119,9 +124,13 @@ class FakeTarget:
 class FakeWorkdir:
     def __init__(self) -> None:
         self.saved: list[dict] = []
+        self.saved_secrets: list[dict] = []
 
     def save_state(self, state):
         self.saved.append(dict(state))
+
+    def save_secrets(self, secrets):
+        self.saved_secrets.append(dict(secrets))
 
 
 class QuietUI:
@@ -141,6 +150,7 @@ def test_apply_email_sets_it_up_and_asks_for_an_api_restart():
     assert target.calls == [(mailserver.setup_args(a), "app-password-1")]
     assert state["email"]["active"] is True
     assert workdir.saved
+    assert workdir.saved_secrets[-1]["smtp_password_applied"] == "app-password-1"
     # Nothing changed: no call, no restart.
     assert cli.apply_email(QuietUI(), target, a, secrets, state, workdir) is False
     assert len(target.calls) == 1
