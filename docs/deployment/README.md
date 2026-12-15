@@ -70,7 +70,10 @@ It needs Python 3.8 or newer and nothing else (no pip packages).
    to run `deploy/seed_admin_org.py` (organization, project, roles, admin
    user), shows the admin's generated password **once**, and restarts the
    API with the organization's id (`SWARMFORGE_UNLIMITED_ORG_ID`).
-8. **Tells you what's left for you**: trusting the CA, the DNS records or
+8. **Member management**: creates the Zitadel service account the API
+   uses for `/v1/members` and keeps its token valid, renewing it on a
+   later run before it expires. See [the members guide](members.md).
+9. **Tells you what's left for you**: trusting the CA, the DNS records or
    the DNS forwarder to add, and where the credentials are.
 
 If a step after the start fails, it shows why (container states and the
@@ -179,6 +182,7 @@ provider keys and connector secrets, and the CA.
 ./install.sh render                 # write the deployment files only
 ./install.sh uninstall              # remove the stack, keep the data
 ./install.sh uninstall --purge      # also delete the databases and volumes
+./install.sh --rotate-members-token # new member-management token, old ones deleted
 ./install.sh --dry-run              # show the commands instead of running them
 ```
 

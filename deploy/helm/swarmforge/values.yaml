@@ -124,6 +124,29 @@ email:
   # Send a test email here before activating (empty: no test).
   testTo: ""
 
+# Org member management (/v1/members): the API invites, re-roles and
+# removes members through Zitadel, as the service account
+# `swarmforge-members` (instance role IAM_USER_MANAGER), with a token
+# mounted into the api pods as a file (docs/deployment/members.md).
+# ./install.sh creates the account itself and puts the token in
+# secrets.existingSecret under zitadel-members-token, so it leaves
+# `configure` off. With Helm alone (Argo CD), either put a token there
+# yourself, or turn `configure` on: a Job after each install and upgrade
+# creates the account if it's missing and keeps a valid token in the
+# Secret `secretName` (key: token), renewing it `renewDays` before it
+# expires and restarting the api pods when it changes. To create the
+# account it reads zitadel-admin-token (an instance admin's token) from
+# secrets.existingSecret; once the account has a token, it renews it
+# with that token and needs no admin token.
+members:
+  configure: false
+  secretName: swarmforge-zitadel-members
+  tokenDays: 365
+  renewDays: 30
+  # Set by ./install.sh: the id (not the token) of the current token, so
+  # a new one restarts the api pods.
+  tokenRevision: ""
+
 # Monitoring: Prometheus collects and stores the metrics, Loki the logs,
 # Tempo the traces, and Grafana shows them (at hosts.grafana, user
 # "admin", password from the Secret's grafana-admin-password), with

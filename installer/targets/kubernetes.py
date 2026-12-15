@@ -19,6 +19,7 @@ from pathlib import Path
 
 from installer import render
 from installer.mailserver import EMAIL_SHELL
+from installer.members import MEMBERS_SHELL
 from installer.runner import CommandError
 from installer.state import write_private
 from installer.targets.base import SEED_SHELL, DeployError, Target, parse_seed_output, seed_args
@@ -404,6 +405,36 @@ class KubernetesTarget(Target):
         self.ui.say(self.run.redact(result.stdout or "").rstrip())
         if result.returncode != 0:
             raise DeployError("the email setup step failed (see above)")
+
+    def run_members_setup(self, args: list[str], input_text: str):
+        script = (
+            "export ZITADEL_SEED_ISSUER=http://zitadel:8080 "
+            f"ZITADEL_SEED_HOST={self.answers['dns']['auth_host']}; " + MEMBERS_SHELL
+        )
+        return self.run.run(
+            [
+                *self.kubectl_base(),
+                "-n",
+                self.namespace,
+                "exec",
+                "-i",
+                "deploy/api",
+                "-c",
+                "api",
+                "--",
+                "sh",
+                "-c",
+                script,
+                "members",
+                *args,
+            ],
+            env=self.env,
+            input_text=input_text,
+            check=False,
+            merge_stderr=False,
+            log_output=False,
+            timeout=300,
+        )
 
     # -- rollback / status -----------------------------------------------------
     def revision(self) -> int:

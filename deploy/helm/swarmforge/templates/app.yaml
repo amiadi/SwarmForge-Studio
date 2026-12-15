@@ -27,6 +27,11 @@ spec:
     metadata:
       labels:
         {{- include "swarmforge.selector" "api" | nindent 8 }}
+      {{- with .Values.members.tokenRevision }}
+      annotations:
+        # A new member-management token restarts the pods (installer/members.py).
+        swarmforge.io/members-token: {{ . | quote }}
+      {{- end }}
     spec:
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets: {{- toYaml . | nindent 8 }}
@@ -79,6 +84,13 @@ spec:
               value: {{ .Values.api.unlimitedOrgId | quote }}
             - name: SWARMFORGE_MEMBER_INVITES
               value: {{ include "swarmforge.memberInvites" . | quote }}
+            # Org member management (/v1/members): the Zitadel service
+            # account's token, read from this file on every call (no file:
+            # /v1/members answers 501). See `members` in values.yaml.
+            - name: SWARMFORGE_ZITADEL_API_TOKEN_PATH
+              value: /run/secrets/zitadel-members/members.pat
+            - name: SWARMFORGE_ZITADEL_API_URL
+              value: http://zitadel:8080
             {{- include "swarmforge.telemetryEnv" . | nindent 12 }}
           ports:
             - containerPort: 8000
@@ -109,10 +121,29 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            - name: zitadel-members
+              mountPath: /run/secrets/zitadel-members
+              readOnly: true
       volumes:
         - name: tmp
           emptyDir:
             medium: Memory
+        - name: zitadel-members
+          secret:
+            {{- if .Values.members.configure }}
+            secretName: {{ .Values.members.secretName }}
+            items:
+              - key: token
+                path: members.pat
+            {{- else }}
+            secretName: {{ $secret }}
+            items:
+              - key: zitadel-members-token
+                path: members.pat
+            {{- end }}
+            # Until there is a token the pods start anyway (/v1/members: 501).
+            optional: true
+            defaultMode: 0440
         {{- include "swarmforge.dbInitVolume" . | nindent 8 }}
 ---
 apiVersion: apps/v1

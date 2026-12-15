@@ -9,7 +9,7 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from installer import config, tls
+from installer import config, members, tls
 from installer.detect import HostInfo
 from installer.runner import Runner
 from installer.state import Workdir
@@ -171,6 +171,28 @@ class Target:
         return self.read_admin_pat()
 
     def read_admin_pat(self) -> str:
+        raise NotImplementedError
+
+    def optional_admin_token(self) -> str:
+        """An instance admin token when one is at hand without asking:
+        ZITADEL_SEED_PAT, or Zitadel's one-time token while it's valid.
+        Empty otherwise (the member-management step can then still renew
+        its token with the token itself)."""
+        token = os.environ.get("ZITADEL_SEED_PAT", "").strip()
+        if token:
+            self.run.add_secrets([token])
+            return token
+        if not members.admin_token_usable(self.ctx.state):
+            return ""
+        try:
+            return self.read_admin_pat()
+        except DeployError:
+            return ""
+
+    def run_members_setup(self, args: list[str], input_text: str):
+        """Runs deploy/ensure_members_account.py in the api image (see
+        installer/members.py); returns the finished process, stdout
+        holding its JSON result and stderr its progress."""
         raise NotImplementedError
 
     def configure_email(self, args: list[str], password: str) -> None:

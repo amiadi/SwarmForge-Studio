@@ -12,3 +12,9 @@ Watch it come up:  kubectl -n {{ .Release.Namespace }} get pods -w
 Member invitations come back as links (no mail server yet). To email
 them, set up Zitadel's mail server: docs/deployment/email.md.
 {{- end }}
+{{- if and (not .Values.members.configure) (not .Values.members.tokenRevision) }}
+
+Member management (/v1/members) answers 501 until the API has a Zitadel
+service account token: turn on members.configure, or see
+docs/deployment/members.md.
+{{- end }}

@@ -14,7 +14,16 @@ import sys
 import time
 from pathlib import Path
 
-from installer import __version__, config, health, hostsetup, mailserver, preflight, questions
+from installer import (
+    __version__,
+    config,
+    health,
+    hostsetup,
+    mailserver,
+    members,
+    preflight,
+    questions,
+)
 from installer.detect import detect
 from installer.runner import CommandError, Runner
 from installer.state import Workdir, default_workdir
@@ -71,6 +80,12 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
             )
             p.add_argument(
                 "--health-timeout", type=int, default=900, help="seconds to wait for health (900)"
+            )
+            p.add_argument(
+                "--rotate-members-token",
+                action="store_true",
+                help="give the member-management service account a new token now "
+                "(the old one stops working)",
             )
         if name == "uninstall":
             p.add_argument(
@@ -199,8 +214,24 @@ def dns_instructions(ui: UI, answers: dict) -> None:
     ui.info(f"  {ip} {' '.join(config.public_hosts(answers))}")
 
 
+def members_line(ui: UI, state: dict | None) -> None:
+    expires = ((state or {}).get("members") or {}).get("expires", "")
+    if expires:
+        ui.info(
+            f"Members:  /v1/members works (its Zitadel token is valid until {expires[:10]}; "
+            "running the installer in its last 30 days renews it)"
+        )
+    else:
+        ui.info("Members:  not set up yet; /v1/members answers 501 (docs/deployment/members.md)")
+
+
 def summary(
-    ui: UI, answers: dict, workdir: Workdir, ca: Path | None, seed_result: dict | None
+    ui: UI,
+    answers: dict,
+    workdir: Workdir,
+    ca: Path | None,
+    seed_result: dict | None,
+    state: dict | None = None,
 ) -> None:
     ui.heading("SwarmForge is running")
     ui.info(f"API:      {config.api_url(answers)}   (health: /healthz, /readyz, docs: /docs)")
@@ -210,6 +241,7 @@ def summary(
             f"Grafana:  {config.grafana_url(answers)}   (user 'admin', password = "
             "grafana_admin_password in secrets.json)"
         )
+    members_line(ui, state)
     if ca:
         ui.heading("Trust the system's CA")
         ui.info(f"Certificates are signed by the system's own CA: {ca}")
@@ -333,6 +365,7 @@ def run_install(args: argparse.Namespace) -> int:
             ui.info("Dry run: stopping before the health check.")
             return EXIT_OK
         check_health(ui, answers, target, ca, args.health_timeout)
+        restart_for: list[str] = []
         if answers.get("seed", True) and not state.get("seed"):
             ui.heading("Setting up the SwarmForge organization, project, roles and admin")
             seed_result = target.seed()
@@ -341,11 +374,13 @@ def run_install(args: argparse.Namespace) -> int:
             }
             workdir.save_state(state)
             ui.ok(f"Organization {state['seed']['org_id']} created")
-            ui.info("Restarting the API with the organization's id...")
-            target.deploy()
-            check_health(ui, answers, target, ca, args.health_timeout)
+            restart_for.append("the organization's id")
+        if ensure_members(ui, target, secrets, state, workdir, force=args.rotate_members_token):
+            restart_for.append("the member-management token")
         if apply_email(ui, target, answers, secrets, state, workdir):
-            ui.info("Restarting the API with the new invitation mode...")
+            restart_for.append("the new invitation mode")
+        if restart_for:
+            ui.info("Restarting the API with " + " and ".join(restart_for) + "...")
             target.deploy()
             check_health(ui, answers, target, ca, args.health_timeout)
     except (DeployError, CommandError, OSError, ValueError) as exc:
@@ -367,7 +402,7 @@ def run_install(args: argparse.Namespace) -> int:
     state["last_good"] = target.snapshot()
     state["last_install"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     workdir.save_state(state)
-    summary(ui, answers, workdir, ca, seed_result)
+    summary(ui, answers, workdir, ca, seed_result, state)
     return EXIT_OK
 
 
@@ -391,6 +426,47 @@ def check_health(ui: UI, answers: dict, target, ca: Path | None, timeout: int) -
             f"{name}: {result}" for name, result in results.items() if result != "ok"
         )
         raise DeployError(f"the stack didn't become healthy in {timeout}s ({failed})")
+
+
+def ensure_members(
+    ui: UI, target, secrets: dict, state: dict, workdir, force: bool = False
+) -> bool:
+    """Makes sure org member management has its Zitadel service account
+    and a token that isn't about to expire (installer/members.py). A
+    failure here doesn't undo the install: /v1/members answers 501 until
+    a re-run succeeds, and the warning says how. Returns True when the
+    API has to be given a new token."""
+    ui.heading("Member management (Zitadel service account)")
+    admin = target.optional_admin_token()
+    current = secrets.get(members.SECRET_KEY, "")
+    result = target.run_members_setup(
+        members.script_args(force=force), admin + "\n" + current + "\n"
+    )
+    progress = target.run.redact((result.stderr or "").strip())
+    if progress:
+        ui.say(progress)
+    try:
+        if result.returncode != 0:
+            raise ValueError("the member-management step failed (see above)")
+        outcome = members.parse_result(result.stdout or "")
+    except ValueError as exc:
+        ui.warn(str(exc))
+        ui.warn(
+            "Member management (/v1/members) isn't set up. If Zitadel's one-time admin token "
+            "has expired, run the installer again with ZITADEL_SEED_PAT set to an instance "
+            "admin's token (docs/deployment/members.md)."
+        )
+        return False
+    if outcome.get("token"):
+        target.run.add_secrets([outcome["token"]])
+    changed = members.record(outcome, secrets, state)
+    workdir.save_secrets(secrets)
+    workdir.save_state(state)
+    if changed:
+        ui.ok(f"Member management has a new token (valid until {outcome.get('expires', '?')}).")
+    else:
+        ui.ok(f"Member management is set up (token valid until {outcome.get('expires', '?')}).")
+    return changed
 
 
 def apply_email(ui: UI, target, answers: dict, secrets: dict, state: dict, workdir) -> bool:
@@ -521,6 +597,7 @@ def run_status(args: argparse.Namespace) -> int:
     ui, workdir, answers, target = loaded
     ui.heading(f"SwarmForge on {answers['target']}")
     target.status()
+    members_line(ui, workdir.load_state())
     ca = workdir.certs / "ca.crt" if answers["tls"]["mode"] == "internal" else None
     ok, _ = health.wait_healthy(
         answers,
@@ -553,8 +630,12 @@ def run_uninstall(args: argparse.Namespace) -> int:
     state.pop("last_good", None)
     if args.purge:
         # A fresh database means a fresh Zitadel first start and seed.
-        for key in ("seed", "seed_pat_expires", "created_at"):
+        for key in ("seed", "seed_pat_expires", "created_at", "members", "email"):
             state.pop(key, None)
+        secrets = workdir.load_secrets()
+        for key in (members.SECRET_KEY, "smtp_password_applied"):
+            secrets.pop(key, None)
+        workdir.save_secrets(secrets)
     workdir.save_state(state)
     ui.ok("Removed. The work directory (answers, secrets, CA) is kept: " + str(workdir.path))
     return EXIT_OK
