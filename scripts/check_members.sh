@@ -93,40 +93,62 @@ zitadel POST "/management/v1/projects/$PROJECT_ID/apps/oidc" "{
 app_id=$(jq -r .appId "$work/app.json")
 client_id=$(jq -r .clientId "$work/app.json")
 
-# The sign-in: an authorization request on behalf of the login client
-# (as the login page does), a session from the user's password, the
-# request finished with that session, and the code traded for a token.
-verifier=$(openssl rand -hex 32)
-challenge=$(printf '%s' "$verifier" | openssl dgst -sha256 -binary | openssl base64 -A | tr '+/' '-_' | tr -d '=')
 # shellcheck disable=SC2086
 login_uid=$(curl -fsS -H "@$login_header" $opts "$auth/auth/v1/users/me" | jq -r .user.id)
 scope="openid urn:zitadel:iam:org:project:id:$PROJECT_ID:aud urn:zitadel:iam:org:project:roles"
 scope="$scope urn:zitadel:iam:user:resourceowner"
-# shellcheck disable=SC2086
-location=$(curl -sS -o /dev/null -w '%{redirect_url}' -H "x-zitadel-login-client: $login_uid" $opts -G \
-    --data-urlencode "client_id=$client_id" --data-urlencode "redirect_uri=$redirect" \
-    --data-urlencode response_type=code --data-urlencode "scope=$scope" \
-    --data-urlencode "code_challenge=$challenge" --data-urlencode code_challenge_method=S256 \
-    "$auth/oauth/v2/authorize")
-request_id=$(printf '%s' "$location" | sed -n 's/.*[?&]authRequest=\([^&]*\).*/\1/p')
-if [ -z "$request_id" ]; then
-    echo "Zitadel didn't start a sign-in for the login client (redirect: $location)"; exit 1
-fi
-jq -n --arg id "$user_id" '{checks: {user: {userId: $id},
-    password: {password: env.SWARMFORGE_CHECK_PASSWORD}}}' >"$work/session.json"
-# shellcheck disable=SC2086
-curl -fsS -X POST -H "@$login_header" -H 'Content-Type: application/json' $opts \
-    -d "@$work/session.json" "$auth/v2/sessions" >"$work/session"
-jq '{session: {sessionId: .sessionId, sessionToken: .sessionToken}}' "$work/session" >"$work/finish.json"
-# shellcheck disable=SC2086
-code=$(curl -fsS -X POST -H "@$login_header" -H 'Content-Type: application/json' $opts \
-    -d "@$work/finish.json" "$auth/v2/oidc/auth_requests/$request_id" |
-    jq -r .callbackUrl | sed -n 's/.*[?&]code=\([^&]*\).*/\1/p')
-# shellcheck disable=SC2086
-curl -fsS $opts --data-urlencode grant_type=authorization_code --data-urlencode "code=$code" \
-    --data-urlencode "redirect_uri=$redirect" --data-urlencode "client_id=$client_id" \
-    --data-urlencode "code_verifier=$verifier" \
-    "$auth/oauth/v2/token" | jq -r '"Authorization: Bearer " + .access_token' >"$user_header"
+# The sign-in: an authorization request on behalf of the login client
+# (as the login page does), a session from the user's password, the
+# request finished with that session, and the code traded for a token.
+sign_in() {
+    verifier=$(openssl rand -hex 32)
+    challenge=$(printf '%s' "$verifier" | openssl dgst -sha256 -binary | openssl base64 -A | tr '+/' '-_' | tr -d '=')
+    # shellcheck disable=SC2086
+    location=$(curl -sS -o /dev/null -w '%{redirect_url}' -H "x-zitadel-login-client: $login_uid" $opts -G \
+        --data-urlencode "client_id=$client_id" --data-urlencode "redirect_uri=$redirect" \
+        --data-urlencode response_type=code --data-urlencode "scope=$scope" \
+        --data-urlencode "code_challenge=$challenge" --data-urlencode code_challenge_method=S256 \
+        "$auth/oauth/v2/authorize")
+    request_id=$(printf '%s' "$location" | sed -n 's/.*[?&]authRequest=\([^&]*\).*/\1/p')
+    if [ -z "$request_id" ]; then
+        echo "Zitadel didn't start a sign-in for the login client (redirect: $location)"; exit 1
+    fi
+    jq -n --arg id "$user_id" '{checks: {user: {userId: $id},
+        password: {password: env.SWARMFORGE_CHECK_PASSWORD}}}' >"$work/session.json"
+    # shellcheck disable=SC2086
+    curl -fsS -X POST -H "@$login_header" -H 'Content-Type: application/json' $opts \
+        -d "@$work/session.json" "$auth/v2/sessions" >"$work/session"
+    jq '{session: {sessionId: .sessionId, sessionToken: .sessionToken}}' "$work/session" >"$work/finish.json"
+    # shellcheck disable=SC2086
+    code=$(curl -fsS -X POST -H "@$login_header" -H 'Content-Type: application/json' $opts \
+        -d "@$work/finish.json" "$auth/v2/oidc/auth_requests/$request_id" |
+        jq -r .callbackUrl | sed -n 's/.*[?&]code=\([^&]*\).*/\1/p')
+    # shellcheck disable=SC2086
+    curl -fsS $opts --data-urlencode grant_type=authorization_code --data-urlencode "code=$code" \
+        --data-urlencode "redirect_uri=$redirect" --data-urlencode "client_id=$client_id" \
+        --data-urlencode "code_verifier=$verifier" \
+        "$auth/oauth/v2/token" | jq -r '"Authorization: Bearer " + .access_token' >"$user_header"
+}
+
+# The names of a token's claims (no values) and its role claims.
+claims() {
+    sed 's/^Authorization: Bearer //' "$user_header" | cut -d. -f2 | tr '_-' '/+' |
+        { b=$(cat); while [ $((${#b} % 4)) -ne 0 ]; do b="$b="; done; printf '%s' "$b"; } |
+        base64 -d 2>/dev/null
+}
+
+# Zitadel applies a new role grant a moment later, so sign in again until
+# the token carries the role.
+tries=0
+until sign_in && claims | jq -e '."urn:zitadel:iam:org:project:roles".admin' >/dev/null 2>&1; do
+    tries=$((tries + 1))
+    if [ "$tries" -ge 20 ]; then
+        echo "the token never carried the admin role; its claims:"
+        claims | jq '{claims: keys, roles: with_entries(select(.key | test("roles")))}' || true
+        exit 1
+    fi
+    sleep 3
+done
 echo "signed in as $name (org admin)"
 
 members() {
@@ -141,11 +163,7 @@ members() {
 code=$(members GET "")
 if [ "$code" != 200 ]; then
     echo "GET /v1/members answered $code:"; cat "$work/out"; echo
-    # The names of the token's claims (no values) and the role claims, to
-    # see why. The token is the check's own throwaway user's.
-    sed 's/^Authorization: Bearer //' "$user_header" | cut -d. -f2 | tr '_-' '/+' |
-        { b=$(cat); while [ $((${#b} % 4)) -ne 0 ]; do b="$b="; done; printf '%s' "$b"; } |
-        base64 -d 2>/dev/null | jq '{claims: keys, roles: with_entries(select(.key | test("roles")))}' || true
+    claims | jq '{claims: keys, roles: with_entries(select(.key | test("roles")))}' || true
     exit 1
 fi
 jq -e --arg id "$user_id" 'map(.user_id) | index($id) != null' "$work/out" >/dev/null
