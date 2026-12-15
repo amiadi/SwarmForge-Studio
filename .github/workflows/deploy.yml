@@ -146,9 +146,11 @@ jobs:
           curl -fsS --cacert $ca --resolve auth.swarmforge.internal:443:$HOST_IP \
             https://auth.swarmforge.internal/.well-known/openid-configuration | jq -e .issuer
           jq -e '.seed.org_id' ~/.swarmforge/state.json
+          # Without tracing, so the secrets don't land in this log either.
+          set +x
           for secret in db_password grafana_admin_password zitadel_members_token; do
             if grep -qF "$(jq -r .$secret ~/.swarmforge/secrets.json)" ~/.swarmforge/install.log; then
-              echo "a secret reached install.log"; exit 1
+              echo "$secret reached install.log"; exit 1
             fi
           done
       - name: member management works

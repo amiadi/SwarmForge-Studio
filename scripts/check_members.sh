@@ -191,7 +191,7 @@ fi
 jq -e --arg id "$user_id" 'map(.user_id) | index($id) != null' "$work/out" >/dev/null
 echo "GET /v1/members: $(jq length "$work/out") member(s), the signed-in admin among them"
 
-email="$name@example.com"
+email="$name-invitee@example.com"
 code=$(members POST /invitations -d "{\"email\": \"$email\", \"role\": \"viewer\"}")
 if [ "$code" != 201 ]; then
     echo "POST /v1/members/invitations answered $code:"; cat "$work/out"; echo; exit 1
