@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import base64
 import binascii
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from temporalio.api.enums.v1 import NamespaceState, PendingActivityState, TaskQueueType
@@ -108,7 +108,7 @@ class TemporalAdmin:
     async def overview(self, task_queue: str) -> dict[str, Any]:
         service = self.client.workflow_service
         try:
-            healthy = await service.check_health()
+            healthy = await self.client.service_client.check_health()
             namespace = await service.describe_namespace(
                 DescribeNamespaceRequest(namespace=self.namespace)
             )
@@ -239,4 +239,4 @@ class TemporalAdmin:
 
 
 def _since(delta: timedelta) -> str:
-    return (datetime.now(UTC) - delta).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return (datetime.now(timezone.utc) - delta).strftime("%Y-%m-%dT%H:%M:%SZ")

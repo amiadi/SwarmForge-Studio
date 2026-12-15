@@ -44,6 +44,7 @@ from app.admin.schemas import (
     AlertPaused,
     AlertRecipients,
     AlertRecipientsUpdate,
+    AlertRule,
     AttentionItem,
     IdentityProvider,
     IdentityProviderCreate,
@@ -55,6 +56,7 @@ from app.admin.schemas import (
     MailTest,
     MailTested,
     MailUpdate,
+    MonitoringHealth,
     MonitoringRead,
     Series,
     ServiceStatus,
@@ -546,7 +548,10 @@ async def get_monitoring(user: AuthContext = Depends(_system_admin)) -> Monitori
     alerts = await _read(grafana.alerts)
     recipients = await _read(grafana.recipients)
     return MonitoringRead(
-        configured=True, health=health, alerts=alerts, recipients=AlertRecipients(**recipients)
+        configured=True,
+        health=MonitoringHealth.model_validate(health),
+        alerts=[AlertRule.model_validate(alert) for alert in alerts],
+        recipients=AlertRecipients(**recipients),
     )
 
 

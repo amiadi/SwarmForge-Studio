@@ -593,7 +593,9 @@ class ZitadelAdmin:
         )
         return True
 
-    async def grant_system_admin(self, *, user_id: str | None = None, email: str | None = None):
+    async def grant_system_admin(
+        self, *, user_id: str | None = None, email: str | None = None
+    ) -> tuple[str, bool]:
         """Makes a user of the platform org a system admin, on both
         projects. Returns (user id, whether anything changed)."""
         if not user_id:

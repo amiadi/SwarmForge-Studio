@@ -341,9 +341,7 @@ async def test_workflows_show_the_org_of_each_run(api_client, temporal, sqlite_s
 
 @pytest.mark.asyncio
 async def test_terminate_needs_a_reason(api_client, temporal, sqlite_session_factory):
-    assert (
-        await api_client.post("/v1/admin/workflows/w1/terminate", json={})
-    ).status_code == 422
+    assert (await api_client.post("/v1/admin/workflows/w1/terminate", json={})).status_code == 422
     resp = await api_client.post("/v1/admin/workflows/w1/terminate", json={"reason": "stuck"})
     assert resp.status_code == 202
     assert temporal.terminated == [("w1", "terminated by system admin: stuck")]
@@ -352,9 +350,7 @@ async def test_terminate_needs_a_reason(api_client, temporal, sqlite_session_fac
 
 
 @pytest.mark.asyncio
-async def test_overview_lists_every_service_and_what_needs_attention(
-    api_client, zitadel, temporal
-):
+async def test_overview_lists_every_service_and_what_needs_attention(api_client, zitadel, temporal):
     resp = await api_client.get("/v1/admin/overview")
 
     assert resp.status_code == 200

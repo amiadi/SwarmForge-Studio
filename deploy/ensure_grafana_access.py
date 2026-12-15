@@ -91,9 +91,7 @@ def token_works(token: str) -> bool:
 
 
 def find_or_create_account(password: str) -> int:
-    _, found = _request(
-        "GET", f"/api/serviceaccounts/search?query={ACCOUNT}", password=password
-    )
+    _, found = _request("GET", f"/api/serviceaccounts/search?query={ACCOUNT}", password=password)
     for account in (found or {}).get("serviceAccounts") or []:
         if account.get("name") == ACCOUNT:
             if account.get("role") != ROLE:

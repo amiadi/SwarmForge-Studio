@@ -359,15 +359,27 @@ async def test_sync_follows_grants_made_elsewhere(zitadel):
 class FakeGrafana:
     def __init__(self) -> None:
         self.points: dict[str, dict] = {
-            "default": {"uid": "default", "name": "email receiver", "type": "email",
-                        "settings": {"addresses": "<example@email.com>"}},
+            "default": {
+                "uid": "default",
+                "name": "email receiver",
+                "type": "email",
+                "settings": {"addresses": "<example@email.com>"},
+            },
         }
         self.policy = {"receiver": "email receiver", "group_by": ["grafana_folder", "alertname"]}
         self.rules = [
-            {"uid": "swarmforge-api-errors", "title": "API: more than 5% of requests fail",
-             "labels": {"severity": "critical"}, "isPaused": False},
-            {"uid": "swarmforge-worker-silent", "title": "Worker: no metrics arriving",
-             "labels": {"severity": "critical"}, "isPaused": False},
+            {
+                "uid": "swarmforge-api-errors",
+                "title": "API: more than 5% of requests fail",
+                "labels": {"severity": "critical"},
+                "isPaused": False,
+            },
+            {
+                "uid": "swarmforge-worker-silent",
+                "title": "Worker: no metrics arriving",
+                "labels": {"severity": "critical"},
+                "isPaused": False,
+            },
         ]
         self.firing = ["Worker: no metrics arriving"]
 
@@ -396,8 +408,11 @@ class FakeGrafana:
             return httpx.Response(
                 200,
                 json=[
-                    {"labels": {"alertname": t}, "status": {"state": "active"},
-                     "startsAt": "2026-12-15T10:00:00Z"}
+                    {
+                        "labels": {"alertname": t},
+                        "status": {"state": "active"},
+                        "startsAt": "2026-12-15T10:00:00Z",
+                    }
                     for t in self.firing
                 ],
             )
@@ -512,3 +527,42 @@ async def test_grafana_not_connected():
     admin = GrafanaAdmin(Settings())
     with pytest.raises(AdminNotConfigured):
         await admin.alerts()
+
+
+# --- Temporal -------------------------------------------------------------------
+
+
+async def test_temporal_overview_reads_health_namespace_workers_and_counts():
+    from datetime import timedelta
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from temporalio.api.enums.v1 import NamespaceState
+    from temporalio.api.taskqueue.v1 import PollerInfo
+    from temporalio.api.workflowservice.v1 import (
+        DescribeNamespaceResponse,
+        DescribeTaskQueueResponse,
+    )
+
+    from app.admin.temporal import TemporalAdmin
+
+    namespace = DescribeNamespaceResponse()
+    namespace.namespace_info.state = NamespaceState.NAMESPACE_STATE_REGISTERED
+    namespace.config.workflow_execution_retention_ttl.FromTimedelta(timedelta(days=3))
+    queue = DescribeTaskQueueResponse(pollers=[PollerInfo(identity="worker-1@host")])
+    workflow_service = SimpleNamespace(
+        describe_namespace=AsyncMock(return_value=namespace),
+        describe_task_queue=AsyncMock(return_value=queue),
+    )
+    client = SimpleNamespace(
+        workflow_service=workflow_service,
+        service_client=SimpleNamespace(check_health=AsyncMock(return_value=True)),
+        count_workflows=AsyncMock(side_effect=[SimpleNamespace(count=2), SimpleNamespace(count=1)]),
+    )
+    info = await TemporalAdmin(Settings(), client).overview("swarmforge-swarm")
+    assert info["healthy"] is True
+    assert info["namespace_state"] == "registered"
+    assert info["retention_days"] == 3
+    assert info["workers"]["workflow"][0]["identity"] == "worker-1@host"
+    assert (info["running_workflows"], info["failed_last_day"]) == (2, 1)
+    client.service_client.check_health.assert_awaited_once()
