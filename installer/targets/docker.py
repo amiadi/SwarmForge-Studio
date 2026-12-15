@@ -418,6 +418,51 @@ class SwarmTarget(DockerTarget):
             self.stack_deploy()
         except CommandError as exc:
             raise DeployError(str(exc)) from exc
+        self.wait_for_updates()
+
+    def updating_services(self) -> list[str]:
+        """Services whose rolling update Swarm is still applying."""
+        ids = self.run.output(
+            ["docker", "service", "ls", "-q", "--filter", f"label={STACK_LABEL}={PROJECT}"]
+        ).split()
+        if not ids:
+            return []
+        lines = self.run.output(
+            [
+                "docker",
+                "service",
+                "inspect",
+                "--format",
+                "{{.Spec.Name}} {{if .UpdateStatus}}{{.UpdateStatus.State}}{{end}}",
+                *ids,
+            ]
+        ).splitlines()
+        busy = []
+        for line in lines:
+            name, _, state = line.partition(" ")
+            if state.strip() in UPDATING_STATES:
+                busy.append(name)
+        return busy
+
+    def wait_for_updates(self, timeout: float = 600, interval: float = 5) -> None:
+        """`docker stack deploy --detach=true` returns before Swarm has replaced
+        the running tasks, so the old ones (with the old settings) keep
+        answering for a while. Health checks and the setup steps that follow
+        must see the new ones, so wait until no service is mid-update."""
+        if self.run.dry_run:
+            return
+        deadline = time.monotonic() + timeout
+        busy = self.updating_services()
+        while busy:
+            if time.monotonic() >= deadline:
+                self.ui.warn(
+                    "Swarm is still updating "
+                    + ", ".join(sorted(busy))
+                    + "; carrying on, the health check will tell."
+                )
+                return
+            time.sleep(interval)
+            busy = self.updating_services()
 
     def diagnostics(self) -> str:
         services = self.run.output(["docker", "stack", "services", PROJECT])
@@ -450,6 +495,8 @@ class SwarmTarget(DockerTarget):
                 self.run.run(["docker", "volume", "rm", volume], check=False)
 
 
+STACK_LABEL = "com.docker.stack.namespace"
+UPDATING_STATES = ("updating", "rollback_started")
 ONE_SHOT = ("db-init", "migrate", "temporal-schema", "temporal-namespace")
 SWARM_UNSUPPORTED = ("depends_on", "restart", "security_opt", "container_name", "pull_policy")
 
