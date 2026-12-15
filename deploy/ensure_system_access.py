@@ -263,9 +263,18 @@ _COMPARED = (
 )
 
 
+# Zitadel's answers leave out enum fields that hold the first (zero)
+# value, as they leave out false booleans.
+_ENUM_ZERO = {
+    "appType": "OIDC_APP_TYPE_WEB",
+    "authMethodType": "OIDC_AUTH_METHOD_TYPE_BASIC",
+    "accessTokenType": "OIDC_TOKEN_TYPE_BEARER",
+}
+
+
 def _differs(current: dict, wanted: dict) -> bool:
     for key in _COMPARED:
-        have, want = current.get(key), wanted[key]
+        have, want = current.get(key, _ENUM_ZERO.get(key)), wanted[key]
         if isinstance(want, list):
             same = sorted(have or []) == sorted(want)
         elif isinstance(want, bool):
@@ -308,9 +317,20 @@ def ensure_app(z: Zitadel, project_id: str, tool: str, url: str, new_secret: boo
     current = (body.get("app") or {}).get("oidcConfig") or {}
     result = {"client_id": current["clientId"], "created": False}
     if _differs(current, wanted):
-        z.call("PUT", f"/management/v1/projects/{project_id}/apps/{app_id}/oidc_config", wanted)
-        result["updated"] = True
-        _log(f"Updated application {name!r}: {wanted['redirectUris'][0]}")
+        status, answer = z.call(
+            "PUT",
+            f"/management/v1/projects/{project_id}/apps/{app_id}/oidc_config",
+            wanted,
+            ok=(400,),
+        )
+        if status == 400:
+            # Zitadel's "No changes" (COMMAND-1m88i): it already matches.
+            if "COMMAND-1m88i" not in json.dumps(answer):
+                _log(f"  -> PUT .../apps/{app_id}/oidc_config: 400: {answer}")
+                raise SystemExit(f"Zitadel refused the settings of {name!r}")
+        else:
+            result["updated"] = True
+            _log(f"Updated application {name!r}: {wanted['redirectUris'][0]}")
     if new_secret:
         _, secret = z.call(
             "POST",

@@ -245,10 +245,11 @@ jobs:
           docker rm -f alert-sink
       - name: second run changes nothing
         run: |
-          set -eux
+          set -euxo pipefail
           before=$(jq -r .members.token_id ~/.swarmforge/state.json)
           sso_before=$(jq -c '.sso | {system_project_id, grafana, temporal}' ~/.swarmforge/state.json)
-          ./install.sh --non-interactive --health-timeout 600
+          ./install.sh --non-interactive --health-timeout 600 2>&1 | tee "$RUNNER_TEMP/second-run.log"
+          if grep -n "single sign-on step failed" "$RUNNER_TEMP/second-run.log"; then exit 1; fi
           ./install.sh status --non-interactive
           test "$(jq -r .members.token_id ~/.swarmforge/state.json)" = "$before"
           test "$(jq -c '.sso | {system_project_id, grafana, temporal}' ~/.swarmforge/state.json)" = "$sso_before"
@@ -347,9 +348,10 @@ jobs:
             --cacert ~/.swarmforge/certs/ca.crt --resolve grafana.swarmforge.internal:443:$HOST_IP
       - name: second run changes nothing
         run: |
-          set -eux
+          set -euxo pipefail
           before=$(jq -r .members.token_id ~/.swarmforge/state.json)
-          ./install.sh --non-interactive --health-timeout 900
+          ./install.sh --non-interactive --health-timeout 900 2>&1 | tee "$RUNNER_TEMP/second-run.log"
+          if grep -n "single sign-on step failed" "$RUNNER_TEMP/second-run.log"; then exit 1; fi
           test "$(jq -r .members.token_id ~/.swarmforge/state.json)" = "$before"
       - name: diagnostics
         if: failure()
@@ -447,9 +449,10 @@ jobs:
             --cacert ~/.swarmforge/certs/ca.crt --resolve grafana.swarmforge.internal:8443:$HOST_IP
       - name: second run changes nothing
         run: |
-          set -eux
+          set -euxo pipefail
           before=$(jq -r .members.token_id ~/.swarmforge/state.json)
-          ./install.sh --non-interactive --health-timeout 900
+          ./install.sh --non-interactive --health-timeout 900 2>&1 | tee "$RUNNER_TEMP/second-run.log"
+          if grep -n "single sign-on step failed" "$RUNNER_TEMP/second-run.log"; then exit 1; fi
           test "$(jq -r .members.token_id ~/.swarmforge/state.json)" = "$before"
       - name: member management with Helm alone (members.configure)
         run: |

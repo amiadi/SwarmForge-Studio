@@ -12,6 +12,9 @@ ORG = "org-platform"
 MAIN = "proj-main"
 
 
+ZERO_ENUMS = {"OIDC_APP_TYPE_WEB", "OIDC_AUTH_METHOD_TYPE_BASIC", "OIDC_TOKEN_TYPE_BEARER"}
+
+
 class FakeZitadel:
     def __init__(self) -> None:
         self.projects = {MAIN: {"id": MAIN, "name": "SwarmForge Studio API", "roles": set()}}
@@ -20,6 +23,7 @@ class FakeZitadel:
         self.calls: list[tuple[str, str]] = []
         self.tokens = {"admin-pat": "admin", "members-pat": "members"}
         self._n = 0
+        self.updates = 0
 
     def _id(self, prefix: str) -> str:
         self._n += 1
@@ -98,9 +102,19 @@ class FakeZitadel:
             created = {"appId": aid, "clientId": aid + "@c", "clientSecret": "secret-" + aid}
             return reply(data=created)
         if parts[4] == "apps" and len(parts) == 6:
-            return reply(data={"app": {"oidcConfig": self.apps[parts[5]]["config"]}})
+            # Like Zitadel: zero-value enums and false booleans are left out.
+            config = {
+                k: v
+                for k, v in self.apps[parts[5]]["config"].items()
+                if v is not False and not (isinstance(v, str) and v in ZERO_ENUMS)
+            }
+            return reply(data={"app": {"oidcConfig": config}})
         if parts[-1] == "oidc_config":
-            self.apps[parts[5]]["config"].update(body)
+            config = self.apps[parts[5]]["config"]
+            if all(config.get(k) == v for k, v in body.items()):
+                return reply(400, {"code": 9, "message": "No changes (COMMAND-1m88i)"})
+            config.update(body)
+            self.updates += 1
             return reply()
         if parts[-1] == "_generate_client_secret":
             self.apps[parts[5]]["secret"] = "new-secret"
@@ -177,6 +191,8 @@ def test_a_second_run_changes_nothing_and_prints_no_secrets(zitadel, capsys):
     assert "client_secret" not in result["grafana"]
     assert "client_secret" not in result["temporal"]
     assert (len(zitadel.grants), len(zitadel.apps)) == before
+    # Zitadel leaves zero enums and false flags out of its answer; that is no change.
+    assert zitadel.updates == 0
 
 
 def test_a_new_address_updates_the_redirect_and_new_secret_makes_one(zitadel, capsys):
