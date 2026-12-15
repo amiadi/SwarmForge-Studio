@@ -77,7 +77,11 @@ It needs Python 3.8 or newer and nothing else (no pip packages).
 8. **Member management**: creates the Zitadel service account the API
    uses for `/v1/members` and keeps its token valid, renewing it on a
    later run before it expires. See [the members guide](members.md).
-9. **Tells you what's left for you**: trusting the CA, the DNS records or
+9. **System admin API**: creates the Zitadel and Grafana service accounts
+   the API uses for `/v1/admin/*` (sign-in settings, email, alert
+   recipients, system administrators, workflows) and keeps their tokens
+   valid. See [the admin API guide](admin-api.md).
+10. **Tells you what's left for you**: trusting the CA, the DNS records or
    the DNS forwarder to add, and where the credentials are.
 
 If a step after the start fails, it shows why (container states and the

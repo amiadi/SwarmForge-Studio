@@ -265,4 +265,60 @@ if [ "$code" != 403 ]; then
     cat "$work/settings"; echo; exit 1
 fi
 echo "API: an org admin gets 403 on the deployment settings"
+
+# -- the system admin API (docs/deployment/admin-api.md) -------------------
+# admin_api HEADER METHOD PATH [BODY]: prints the status; the body is in
+# $work/admin.
+admin_api() {
+    printf '%s' "${4:-}" >"$work/admin-body"
+    if [ -n "${4:-}" ]; then
+        # shellcheck disable=SC2086
+        curl -sS -o "$work/admin" -w '%{http_code}' -X "$2" -H "@$1" \
+            -H 'Content-Type: application/json' $opts -d "@$work/admin-body" "$api_url/v1/admin$3"
+    else
+        # shellcheck disable=SC2086
+        curl -sS -o "$work/admin" -w '%{http_code}' -X "$2" -H "@$1" $opts "$api_url/v1/admin$3"
+    fi
+}
+expect() {
+    if [ "$1" != "$2" ]; then
+        echo "$3 answered $1 (expected $2):"; head -c 800 "$work/admin"; echo; exit 1
+    fi
+}
+service_status() {
+    jq -r --arg s "$1" '.services[] | select(.name == $s) | .status' "$work/admin"
+}
+expect "$(admin_api "$work/orgadmin-header" GET /overview)" 403 "GET /v1/admin/overview (org admin)"
+expect "$(admin_api "$work/sysadmin-header" GET /overview)" 200 "GET /v1/admin/overview"
+if [ "$(service_status zitadel)" != ok ] || [ "$(service_status temporal)" != ok ]; then
+    echo "the admin overview doesn't show Zitadel and Temporal as ok:"; jq -c .services "$work/admin"; exit 1
+fi
+case "$(service_status grafana)" in
+    ok | degraded) ;;
+    *) echo "the admin overview can't reach Grafana:"; jq -c .services "$work/admin"; exit 1 ;;
+esac
+echo "Admin API: the overview reaches Zitadel, Grafana and Temporal; an org admin gets 403"
+expect "$(admin_api "$work/sysadmin-header" GET /identity)" 200 "GET /v1/admin/identity"
+if ! jq -e '.settings_configured and .login.password_login' "$work/admin" >/dev/null; then
+    echo "the admin API can't read Zitadel's sign-in settings:"; cat "$work/admin"; echo; exit 1
+fi
+expect "$(admin_api "$work/sysadmin-header" GET /monitoring)" 200 "GET /v1/admin/monitoring"
+if ! jq -e '.configured and (.alerts | length > 0)' "$work/admin" >/dev/null; then
+    echo "the admin API can't read Grafana's alerts:"; head -c 800 "$work/admin"; echo; exit 1
+fi
+alerts=$(jq '.alerts | length' "$work/admin")
+expect "$(admin_api "$work/sysadmin-header" GET /temporal)" 200 "GET /v1/admin/temporal"
+jq -e '.healthy' "$work/admin" >/dev/null
+echo "Admin API: reads Zitadel's sign-in settings, Grafana's $alerts alert rules and Temporal"
+# A new system admin through the API alone (no installer run): granted on
+# the main project and on the system tools' project, then taken back.
+expect "$(admin_api "$work/sysadmin-header" POST /system-admins "{\"user_id\": \"$orgadmin\"}")" 201 \
+    "POST /v1/admin/system-admins"
+expect "$(admin_api "$work/sysadmin-header" GET /system-admins)" 200 "GET /v1/admin/system-admins"
+if ! jq -e --arg id "$orgadmin" '.[] | select(.user_id == $id) | .tools_access' "$work/admin" >/dev/null; then
+    echo "the new system admin isn't listed with access to the system tools:"; cat "$work/admin"; echo; exit 1
+fi
+expect "$(admin_api "$work/sysadmin-header" DELETE "/system-admins/$orgadmin")" 204 \
+    "DELETE /v1/admin/system-admins/{id}"
+echo "Admin API: granted system_admin (with the system tools) and took it back"
 echo "the one sign-in for the system tools works"

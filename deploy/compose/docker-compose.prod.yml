@@ -238,6 +238,15 @@ services:
       # restart. No token there: /v1/members answers 501.
       SWARMFORGE_ZITADEL_API_TOKEN_PATH: /run/secrets/zitadel-members/members.pat
       SWARMFORGE_ZITADEL_API_URL: http://zitadel:8080
+      # The system admin API (/v1/admin/*, docs/deployment/admin-api.md)
+      # changes Zitadel's instance settings as the service account
+      # `swarmforge-admin-api`, with a token the installer keeps in
+      # <workdir>/admin-api/zitadel-admin.pat (installer/adminapi.py).
+      # Read on every call; no token there: those endpoints answer 501.
+      SWARMFORGE_ZITADEL_ADMIN_TOKEN_PATH: /run/secrets/admin-api/zitadel-admin.pat
+      # The "SwarmForge System" project (Grafana and the Temporal UI's
+      # sign-in): a new system admin is let in there too.
+      SWARMFORGE_SYSTEM_PROJECT_ID: ${SWARMFORGE_SYSTEM_PROJECT_ID:-}
     command: ["uvicorn", "app.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*"]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
@@ -251,6 +260,10 @@ services:
       - type: bind
         source: ${SWARMFORGE_WORKDIR:?}/zitadel-members
         target: /run/secrets/zitadel-members
+        read_only: true
+      - type: bind
+        source: ${SWARMFORGE_WORKDIR:?}/admin-api
+        target: /run/secrets/admin-api
         read_only: true
     depends_on:
       migrate:

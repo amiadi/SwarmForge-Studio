@@ -1,0 +1,181 @@
+{{- if .Values.adminApi.configure }}
+{{- $secret := .Values.secrets.existingSecret -}}
+{{- /*
+The system admin API's service accounts with Helm alone
+(adminApi.configure): after every install and upgrade, a Job keeps a
+valid token of the Zitadel account `swarmforge-admin-api`
+(deploy/ensure_members_account.py --account admin) and, with
+observability on, of the monitoring service account
+(deploy/ensure_grafana_access.py) in their Secrets, and restarts the api
+Deployment when it made a new one. Idempotent. Its service account may
+only read and write those Secrets and restart the api Deployment.
+*/}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: admin-api-setup
+  labels:
+    {{- include "swarmforge.labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: admin-api-setup
+  labels:
+    {{- include "swarmforge.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames:
+      - {{ .Values.adminApi.zitadelSecretName | quote }}
+      {{- if .Values.observability.enabled }}
+      - {{ .Values.adminApi.grafanaSecretName | quote }}
+      {{- end }}
+    verbs: ["get", "update"]
+  # Kubernetes can't limit "create" to a name: the first run creates them.
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: ["api"]
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: admin-api-setup
+  labels:
+    {{- include "swarmforge.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: admin-api-setup
+subjects:
+  - kind: ServiceAccount
+    name: admin-api-setup
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: admin-api-setup
+  labels:
+    {{- include "swarmforge.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  # Zitadel may still be starting: each try fails fast and is retried.
+  backoffLimit: 10
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        {{- include "swarmforge.selector" "admin-api-setup" | nindent 8 }}
+    spec:
+      restartPolicy: OnFailure
+      serviceAccountName: admin-api-setup
+      automountServiceAccountToken: true
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      enableServiceLinks: false
+      securityContext:
+        {{- include "swarmforge.podSecurity" . | nindent 8 }}
+      {{- if .Values.observability.enabled }}
+      # Zitadel first, then Grafana (each step is idempotent).
+      initContainers:
+        - name: zitadel
+          image: {{ .Values.images.api }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          command:
+            - python
+            - -m
+            - deploy.ensure_members_account
+            - --account
+            - admin
+            - --k8s-secret
+            - {{ .Values.adminApi.zitadelSecretName | quote }}
+            - --k8s-rollout
+            - api
+            - --if-needed
+            - --revoke-others
+          env:
+            - name: ZITADEL_SEED_ISSUER
+              value: http://zitadel:8080
+            - name: ZITADEL_SEED_HOST
+              value: {{ .Values.hosts.auth | quote }}
+            - name: ZITADEL_SEED_PAT
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: zitadel-admin-token
+                  optional: true
+          securityContext:
+            {{- include "swarmforge.containerSecurity" . | nindent 12 }}
+          resources:
+            requests: {cpu: 10m, memory: 64Mi}
+            limits: {memory: 256Mi}
+      containers:
+        - name: grafana
+          image: {{ .Values.images.api }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          command:
+            - python
+            - -m
+            - deploy.ensure_grafana_access
+            - --k8s-secret
+            - {{ .Values.adminApi.grafanaSecretName | quote }}
+            - --k8s-rollout
+            - api
+            - --if-needed
+            - --revoke-others
+          env:
+            - name: GRAFANA_URL
+              value: http://grafana:3000
+            - name: GRAFANA_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: grafana-admin-password
+          securityContext:
+            {{- include "swarmforge.containerSecurity" . | nindent 12 }}
+          resources:
+            requests: {cpu: 10m, memory: 64Mi}
+            limits: {memory: 256Mi}
+      {{- else }}
+      containers:
+        - name: zitadel
+          image: {{ .Values.images.api }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          command:
+            - python
+            - -m
+            - deploy.ensure_members_account
+            - --account
+            - admin
+            - --k8s-secret
+            - {{ .Values.adminApi.zitadelSecretName | quote }}
+            - --k8s-rollout
+            - api
+            - --if-needed
+            - --revoke-others
+          env:
+            - name: ZITADEL_SEED_ISSUER
+              value: http://zitadel:8080
+            - name: ZITADEL_SEED_HOST
+              value: {{ .Values.hosts.auth | quote }}
+            - name: ZITADEL_SEED_PAT
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: zitadel-admin-token
+                  optional: true
+          securityContext:
+            {{- include "swarmforge.containerSecurity" . | nindent 12 }}
+          resources:
+            requests: {cpu: 10m, memory: 64Mi}
+            limits: {memory: 256Mi}
+      {{- end }}
+{{- end }}

@@ -314,6 +314,12 @@ Details and the known limits are in [docs/security](docs/security/README.md).
     checked end to end in CI (`scripts/check_sso.sh`).
   - Zitadel upgraded to v4.22.0 (fixes a critical Login V2 sign-in
     bypass, CVE-2026-140412).
+  - The system admin API (`/v1/admin/*`, `docs/deployment/admin-api.md`):
+    Zitadel's sign-in settings, identity providers and mail; granting
+    system administrators (who then reach Grafana and the Temporal UI with
+    no installer run); Grafana's health, alerts and alert recipients;
+    Temporal's namespace and workflows. Its Zitadel and Grafana service
+    accounts are set up by the installer and Helm, checked in CI.
 - Next: billing/metering, usage dashboards, developer docs portal,
   onboarding flow, and the web interface itself.
 

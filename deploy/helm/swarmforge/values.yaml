@@ -158,6 +158,30 @@ members:
   # a new one restarts the api pods.
   tokenRevision: ""
 
+# The system admin API (/v1/admin/*, docs/deployment/admin-api.md): the
+# admin area changes Zitadel's sign-in, identity provider and mail
+# settings as the service account `swarmforge-admin-api` (instance role
+# IAM_OWNER), and reads Grafana as a Grafana service account (role
+# Admin). ./install.sh sets up both and puts the tokens in
+# secrets.existingSecret (zitadel-admin-api-token, grafana-api-token), so
+# it leaves `configure` off. With Helm alone, either put tokens there
+# yourself, or turn `configure` on: a Job after each install and upgrade
+# keeps a valid Zitadel token in the Secret `zitadelSecretName` (it reads
+# zitadel-admin-token to create the account) and, with observability on,
+# a Grafana token in `grafanaSecretName` (it reads grafana-admin-password),
+# restarting the api pods when one changes. Without a token the
+# endpoints that need it answer 501; the rest work.
+adminApi:
+  configure: false
+  zitadelSecretName: swarmforge-admin-api-zitadel
+  grafanaSecretName: swarmforge-admin-api-grafana
+  # Set by ./install.sh: the ids (not the tokens), so a new token
+  # restarts the api pods.
+  tokenRevision: ""
+  # The "SwarmForge System" project (sso below): a system admin granted
+  # through the admin API is let into Grafana and the Temporal UI too.
+  systemProjectId: ""
+
 # One sign-in for the system tools (docs/deployment/sso.md): Grafana and
 # the Temporal UI sign people in through Zitadel, and only system
 # administrators get in. deploy/ensure_system_access.py creates the
