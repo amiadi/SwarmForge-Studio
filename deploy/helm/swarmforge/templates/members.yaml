@@ -1,0 +1,112 @@
+{{- if .Values.members.configure }}
+{{- $secret := .Values.secrets.existingSecret -}}
+# Org member management with Helm alone (members.configure): after every
+# install and upgrade, deploy/ensure_members_account.py makes sure the
+# Zitadel service account exists and that the Secret below holds a token
+# of it that doesn't expire within members.renewDays, then restarts the
+# api Deployment when it made a new one. Idempotent. Its service account
+# may only read and write that one Secret and restart the api Deployment.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: members-setup
+  labels:
+    {{- include "swarmforge.labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: members-setup
+  labels:
+    {{- include "swarmforge.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: [{{ .Values.members.secretName | quote }}]
+    verbs: ["get", "update"]
+  # Kubernetes can't limit "create" to a name: the first run creates it.
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: ["api"]
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: members-setup
+  labels:
+    {{- include "swarmforge.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: members-setup
+subjects:
+  - kind: ServiceAccount
+    name: members-setup
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: members-setup
+  labels:
+    {{- include "swarmforge.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  # Zitadel may still be starting: each try fails fast and is retried.
+  backoffLimit: 10
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        {{- include "swarmforge.selector" "members-setup" | nindent 8 }}
+    spec:
+      restartPolicy: OnFailure
+      serviceAccountName: members-setup
+      automountServiceAccountToken: true
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      enableServiceLinks: false
+      securityContext:
+        {{- include "swarmforge.podSecurity" . | nindent 8 }}
+      containers:
+        - name: members-setup
+          image: {{ .Values.images.api }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          command:
+            - python
+            - -m
+            - deploy.ensure_members_account
+            - --k8s-secret
+            - {{ .Values.members.secretName | quote }}
+            - --k8s-rollout
+            - api
+            - --if-needed
+            - --revoke-others
+            - --days
+            - {{ .Values.members.tokenDays | int | quote }}
+            - --renew-days
+            - {{ .Values.members.renewDays | int | quote }}
+          env:
+            - name: ZITADEL_SEED_ISSUER
+              value: http://zitadel:8080
+            - name: ZITADEL_SEED_HOST
+              value: {{ .Values.hosts.auth | quote }}
+            - name: ZITADEL_SEED_PAT
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: zitadel-admin-token
+                  optional: true
+          securityContext:
+            {{- include "swarmforge.containerSecurity" . | nindent 12 }}
+          resources:
+            requests: {cpu: 10m, memory: 64Mi}
+            limits: {memory: 256Mi}
+{{- end }}

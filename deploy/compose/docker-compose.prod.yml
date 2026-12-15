@@ -227,6 +227,13 @@ services:
       # "email" once the installer has set up Zitadel's mail server
       # (answers "email"), else "link": invitations come back as a link.
       SWARMFORGE_MEMBER_INVITES: ${SWARMFORGE_MEMBER_INVITES:-link}
+      # Org member management (/v1/members) calls Zitadel as the service
+      # account `swarmforge-members`, with a token the installer keeps in
+      # <workdir>/zitadel-members/members.pat (deploy/ensure_members_account.py,
+      # installer/members.py). Read on every call: a new token needs no
+      # restart. No token there: /v1/members answers 501.
+      SWARMFORGE_ZITADEL_API_TOKEN_PATH: /run/secrets/zitadel-members/members.pat
+      SWARMFORGE_ZITADEL_API_URL: http://zitadel:8080
     command: ["uvicorn", "app.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*"]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
@@ -237,6 +244,10 @@ services:
     volumes:
       - type: tmpfs
         target: /tmp
+      - type: bind
+        source: ${SWARMFORGE_WORKDIR:?}/zitadel-members
+        target: /run/secrets/zitadel-members
+        read_only: true
     depends_on:
       migrate:
         condition: service_completed_successfully

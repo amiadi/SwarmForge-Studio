@@ -4,7 +4,8 @@ name: Deploy
 # (deploy/compose, deploy/helm) for real: a full install on Docker
 # (compose), Docker Swarm and Kubernetes (k3d, i.e. k3s in Docker), each
 # with the system's own DNS and CA, a health check over HTTPS, the
-# Zitadel seed, the monitoring stack (Grafana with Prometheus, Loki and
+# Zitadel seed, org member management (its Zitadel service account,
+# checked with a real list and invitation), the monitoring stack (Grafana with Prometheus, Loki and
 # Tempo, checked for real metrics, logs and traces), and a second run to
 # show re-runs change nothing.
 
@@ -22,6 +23,7 @@ on:
       - migrations/**
       - scripts/check_observability.sh
       - scripts/check_alerts.sh
+      - scripts/check_members.sh
       - scripts/alert_sink.py
       - scripts/grafana_dashboards.py
       - .github/workflows/deploy.yml
@@ -37,6 +39,7 @@ on:
       - migrations/**
       - scripts/check_observability.sh
       - scripts/check_alerts.sh
+      - scripts/check_members.sh
       - scripts/alert_sink.py
       - scripts/grafana_dashboards.py
       - .github/workflows/deploy.yml
@@ -57,7 +60,7 @@ jobs:
       - name: shellcheck
         run: |
           shellcheck install.sh deploy/compose/db-init.sh scripts/check_observability.sh scripts/check_alerts.sh \
-            scripts/smtp_setup.sh \
+            scripts/smtp_setup.sh scripts/check_members.sh \
             deploy/helm/swarmforge/files/db-init.sh \
             deploy/helm/swarmforge/files/temporal-schema.sh \
             deploy/helm/swarmforge/files/temporal-namespace.sh
@@ -91,6 +94,16 @@ jobs:
           grep -q 'name: email-setup' /tmp/email.yaml
           grep -A1 'SWARMFORGE_MEMBER_INVITES' /tmp/email.yaml | grep -q '"email"'
           if helm template t "$chart" --set email.configure=true > /dev/null 2>&1; then exit 1; fi
+          # Members: the api always mounts the token file (optional); the
+          # setup Job and its narrow Role only with members.configure, and
+          # then the api reads the Job's Secret.
+          grep -q 'SWARMFORGE_ZITADEL_API_TOKEN_PATH' /tmp/default.yaml
+          grep -q 'key: zitadel-members-token' /tmp/default.yaml
+          if grep -n 'members-setup' /tmp/default.yaml; then exit 1; fi
+          helm template t "$chart" --set members.configure=true --set members.tokenRevision=pat1 > /tmp/members.yaml
+          grep -q 'name: members-setup' /tmp/members.yaml
+          grep -q 'secretName: swarmforge-zitadel-members' /tmp/members.yaml
+          grep -q 'swarmforge.io/members-token: "pat1"' /tmp/members.yaml
       - name: Grafana dashboards match their generator
         run: python3 scripts/grafana_dashboards.py --check
       - name: the chart publishes as an OCI chart (as images.yml does on a tag)
@@ -133,11 +146,26 @@ jobs:
           curl -fsS --cacert $ca --resolve auth.swarmforge.internal:443:$HOST_IP \
             https://auth.swarmforge.internal/.well-known/openid-configuration | jq -e .issuer
           jq -e '.seed.org_id' ~/.swarmforge/state.json
-          for secret in db_password grafana_admin_password; do
+          # Without tracing, so the secrets don't land in this log either.
+          set +x
+          for secret in db_password grafana_admin_password zitadel_members_token; do
             if grep -qF "$(jq -r .$secret ~/.swarmforge/secrets.json)" ~/.swarmforge/install.log; then
-              echo "a secret reached install.log"; exit 1
+              echo "$secret reached install.log"; exit 1
             fi
           done
+      - name: member management works
+        run: |
+          set -eu
+          jq -e '.members.token_id' ~/.swarmforge/state.json
+          token=$(docker run --rm -v swarmforge_zitadel-bootstrap:/b:ro --entrypoint cat postgres:15.20 /b/admin.pat)
+          login=$(docker run --rm -v swarmforge_zitadel-bootstrap:/b:ro --entrypoint cat postgres:15.20 /b/login-client.pat)
+          echo "::add-mask::$token"
+          echo "::add-mask::$login"
+          ZITADEL_ADMIN_TOKEN=$token LOGIN_CLIENT_TOKEN=$login ORG_ID=$(jq -r .seed.org_id ~/.swarmforge/state.json) \
+            PROJECT_ID=$(jq -r .seed.project_id ~/.swarmforge/state.json) \
+            scripts/check_members.sh https://auth.swarmforge.internal https://api.swarmforge.internal \
+            --cacert ~/.swarmforge/certs/ca.crt --resolve auth.swarmforge.internal:443:$HOST_IP \
+            --resolve api.swarmforge.internal:443:$HOST_IP
       - name: monitoring works
         run: |
           # Health probes aren't recorded, so send a few real (unauthenticated,
@@ -182,8 +210,30 @@ jobs:
           docker rm -f alert-sink
       - name: second run changes nothing
         run: |
+          set -eux
+          before=$(jq -r .members.token_id ~/.swarmforge/state.json)
           ./install.sh --non-interactive --health-timeout 600
           ./install.sh status --non-interactive
+          test "$(jq -r .members.token_id ~/.swarmforge/state.json)" = "$before"
+      - name: the member-management token renews itself without an admin token
+        run: |
+          set -eux
+          before=$(jq -r .members.token_id ~/.swarmforge/state.json)
+          # A refused admin token: the service account renews its own token.
+          ZITADEL_SEED_PAT=not-a-valid-token ./install.sh --non-interactive --health-timeout 600 \
+            --rotate-members-token
+          after=$(jq -r .members.token_id ~/.swarmforge/state.json)
+          test -n "$after" && test "$after" != "$before"
+          test "$(jq -r .members.renewed_by ~/.swarmforge/state.json)" = self
+          token=$(docker run --rm -v swarmforge_zitadel-bootstrap:/b:ro --entrypoint cat postgres:15.20 /b/admin.pat)
+          login=$(docker run --rm -v swarmforge_zitadel-bootstrap:/b:ro --entrypoint cat postgres:15.20 /b/login-client.pat)
+          echo "::add-mask::$token"
+          echo "::add-mask::$login"
+          ZITADEL_ADMIN_TOKEN=$token LOGIN_CLIENT_TOKEN=$login ORG_ID=$(jq -r .seed.org_id ~/.swarmforge/state.json) \
+            PROJECT_ID=$(jq -r .seed.project_id ~/.swarmforge/state.json) \
+            scripts/check_members.sh https://auth.swarmforge.internal https://api.swarmforge.internal \
+            --cacert ~/.swarmforge/certs/ca.crt --resolve auth.swarmforge.internal:443:$HOST_IP \
+            --resolve api.swarmforge.internal:443:$HOST_IP
       - name: diagnostics
         if: failure()
         run: |
@@ -217,6 +267,19 @@ jobs:
           curl -fsS --cacert ~/.swarmforge/certs/ca.crt --resolve api.swarmforge.internal:443:$HOST_IP \
             https://api.swarmforge.internal/readyz
           jq -e '.seed.org_id' ~/.swarmforge/state.json
+      - name: member management works
+        run: |
+          set -eu
+          jq -e '.members.token_id' ~/.swarmforge/state.json
+          token=$(docker run --rm -v swarmforge_zitadel-bootstrap:/b:ro --entrypoint cat postgres:15.20 /b/admin.pat)
+          login=$(docker run --rm -v swarmforge_zitadel-bootstrap:/b:ro --entrypoint cat postgres:15.20 /b/login-client.pat)
+          echo "::add-mask::$token"
+          echo "::add-mask::$login"
+          ZITADEL_ADMIN_TOKEN=$token LOGIN_CLIENT_TOKEN=$login ORG_ID=$(jq -r .seed.org_id ~/.swarmforge/state.json) \
+            PROJECT_ID=$(jq -r .seed.project_id ~/.swarmforge/state.json) \
+            scripts/check_members.sh https://auth.swarmforge.internal https://api.swarmforge.internal \
+            --cacert ~/.swarmforge/certs/ca.crt --resolve auth.swarmforge.internal:443:$HOST_IP \
+            --resolve api.swarmforge.internal:443:$HOST_IP
       - name: monitoring works
         run: |
           # Health probes aren't recorded, so send a few real (unauthenticated,
@@ -229,7 +292,11 @@ jobs:
             scripts/check_observability.sh https://grafana.swarmforge.internal \
             --cacert ~/.swarmforge/certs/ca.crt --resolve grafana.swarmforge.internal:443:$HOST_IP
       - name: second run changes nothing
-        run: ./install.sh --non-interactive --health-timeout 900
+        run: |
+          set -eux
+          before=$(jq -r .members.token_id ~/.swarmforge/state.json)
+          ./install.sh --non-interactive --health-timeout 900
+          test "$(jq -r .members.token_id ~/.swarmforge/state.json)" = "$before"
       - name: diagnostics
         if: failure()
         run: |
@@ -273,6 +340,21 @@ jobs:
           org=$(jq -r .seed.org_id ~/.swarmforge/state.json)
           kubectl -n swarmforge get deploy api -o json | jq -e --arg org "$org" \
             '.spec.template.spec.containers[0].env[] | select(.name == "SWARMFORGE_UNLIMITED_ORG_ID") | .value == $org'
+      - name: member management works
+        run: |
+          set -eu
+          rev=$(jq -er '.members.token_id' ~/.swarmforge/state.json)
+          kubectl -n swarmforge get deploy api -o json | jq -e --arg rev "$rev" \
+            '.spec.template.metadata.annotations["swarmforge.io/members-token"] == $rev'
+          token=$(kubectl -n swarmforge exec deploy/zitadel -c login -- cat /zitadel/bootstrap/admin.pat)
+          login=$(kubectl -n swarmforge exec deploy/zitadel -c login -- cat /zitadel/bootstrap/login-client.pat)
+          echo "::add-mask::$token"
+          echo "::add-mask::$login"
+          ZITADEL_ADMIN_TOKEN=$token LOGIN_CLIENT_TOKEN=$login ORG_ID=$(jq -r .seed.org_id ~/.swarmforge/state.json) \
+            PROJECT_ID=$(jq -r .seed.project_id ~/.swarmforge/state.json) \
+            scripts/check_members.sh https://auth.swarmforge.internal:8443 https://api.swarmforge.internal:8443 \
+            --cacert ~/.swarmforge/certs/ca.crt --resolve auth.swarmforge.internal:8443:$HOST_IP \
+            --resolve api.swarmforge.internal:8443:$HOST_IP
       - name: monitoring works
         run: |
           for i in 1 2 3 4 5; do
@@ -293,11 +375,45 @@ jobs:
             scripts/check_observability.sh https://grafana.swarmforge.internal:8443 \
             --cacert ~/.swarmforge/certs/ca.crt --resolve grafana.swarmforge.internal:8443:$HOST_IP
       - name: second run changes nothing
-        run: ./install.sh --non-interactive --health-timeout 900
+        run: |
+          set -eux
+          before=$(jq -r .members.token_id ~/.swarmforge/state.json)
+          ./install.sh --non-interactive --health-timeout 900
+          test "$(jq -r .members.token_id ~/.swarmforge/state.json)" = "$before"
+      - name: member management with Helm alone (members.configure)
+        run: |
+          set -eu
+          # As an Argo CD user would: the admin token in the chart's Secret,
+          # members.configure on, and the chart's own Job does the rest.
+          token=$(kubectl -n swarmforge exec deploy/zitadel -c login -- cat /zitadel/bootstrap/admin.pat)
+          login=$(kubectl -n swarmforge exec deploy/zitadel -c login -- cat /zitadel/bootstrap/login-client.pat)
+          echo "::add-mask::$token"
+          echo "::add-mask::$login"
+          jq -n --arg t "$token" '{stringData: {"zitadel-admin-token": $t}}' > "$RUNNER_TEMP/patch.json"
+          kubectl -n swarmforge patch secret swarmforge-secrets --type merge --patch-file "$RUNNER_TEMP/patch.json"
+          rm "$RUNNER_TEMP/patch.json"
+          helm upgrade swarmforge deploy/helm/swarmforge -n swarmforge --reuse-values \
+            --set members.configure=true --wait --timeout 15m
+          rev=$(kubectl -n swarmforge get secret swarmforge-zitadel-members \
+            -o jsonpath='{.metadata.annotations.swarmforge\.io/members-token}')
+          test -n "$rev"
+          kubectl -n swarmforge get deploy api -o json | jq -e --arg rev "$rev" \
+            '.spec.template.metadata.annotations["swarmforge.io/members-token"] == $rev'
+          kubectl -n swarmforge rollout status deploy/api --timeout=300s
+          ZITADEL_ADMIN_TOKEN=$token LOGIN_CLIENT_TOKEN=$login ORG_ID=$(jq -r .seed.org_id ~/.swarmforge/state.json) \
+            PROJECT_ID=$(jq -r .seed.project_id ~/.swarmforge/state.json) \
+            scripts/check_members.sh https://auth.swarmforge.internal:8443 https://api.swarmforge.internal:8443 \
+            --cacert ~/.swarmforge/certs/ca.crt --resolve auth.swarmforge.internal:8443:$HOST_IP \
+            --resolve api.swarmforge.internal:8443:$HOST_IP
+          # Another upgrade keeps the valid token.
+          helm upgrade swarmforge deploy/helm/swarmforge -n swarmforge --reuse-values --wait --timeout 15m
+          test "$(kubectl -n swarmforge get secret swarmforge-zitadel-members \
+            -o jsonpath='{.metadata.annotations.swarmforge\.io/members-token}')" = "$rev"
       - name: diagnostics
         if: failure()
         run: |
           kubectl -n swarmforge get all,ingress,pvc || true
+          kubectl -n swarmforge logs job/members-setup --tail 80 || true
           kubectl -n swarmforge describe pods | tail -n 150 || true
           for d in deploy/api deploy/worker deploy/zitadel deploy/temporal sts/prometheus sts/loki sts/tempo sts/grafana; do
             kubectl -n swarmforge logs "$d" --all-containers --tail 80 || true

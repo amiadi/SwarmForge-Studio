@@ -8,8 +8,9 @@ import shutil
 import time
 from pathlib import Path
 
-from installer import config, render
+from installer import config, members, render
 from installer.mailserver import EMAIL_SHELL
+from installer.members import MEMBERS_SHELL
 from installer.runner import CommandError
 from installer.state import write_private
 from installer.targets.base import SEED_SHELL, DeployError, Target, parse_seed_output, seed_args
@@ -68,7 +69,29 @@ class DockerTarget(Target):
             (dns_dir / "zone.db").write_text(render.zone_file(self.answers))
             for path in (dns_dir, dns_dir / "Corefile", dns_dir / "zone.db"):
                 path.chmod(0o755 if path.is_dir() else 0o644)
+        self.write_members_token()
         write_private(self.env_path, render.env_file_text(self.env()))
+
+    def write_members_token(self) -> None:
+        """The member-management token (installer/members.py), in a
+        directory mounted read-only into the api container, which reads
+        it on every call. The file must be readable by the container's
+        own user; the work directory around it stays private (0700)."""
+        directory = self.ctx.workdir.path / "zitadel-members"
+        directory.mkdir(parents=True, exist_ok=True)
+        directory.chmod(0o755)
+        path = directory / members.FILE_NAME
+        token = self.ctx.secrets.get(members.SECRET_KEY, "")
+        if not token:
+            if path.exists():
+                path.unlink()
+            return
+        if path.exists() and path.read_text(encoding="utf-8").strip() == token:
+            return
+        tmp = directory / (members.FILE_NAME + ".tmp")
+        write_private(tmp, token + "\n")
+        tmp.chmod(0o644)
+        tmp.replace(path)
 
     def write_observability(self, src: Path) -> None:
         """Prometheus, Loki, Tempo and Grafana settings, readable by their
@@ -202,6 +225,34 @@ class DockerTarget(Target):
         self.ui.say(self.run.redact(result.stdout or "").rstrip())
         if result.returncode != 0:
             raise DeployError("the email setup step failed (see above)")
+
+    def run_members_setup(self, args: list[str], input_text: str):
+        return self.run.run(
+            [
+                "docker",
+                "run",
+                "--rm",
+                "-i",
+                "--network",
+                NETWORK,
+                "-e",
+                "ZITADEL_SEED_ISSUER=http://zitadel:8080",
+                "-e",
+                f"ZITADEL_SEED_HOST={self.answers['dns']['auth_host']}",
+                "--entrypoint",
+                "sh",
+                self.ctx.images["api"],
+                "-c",
+                MEMBERS_SHELL,
+                "members",
+                *args,
+            ],
+            input_text=input_text,
+            check=False,
+            merge_stderr=False,
+            log_output=False,
+            timeout=300,
+        )
 
     # -- rollback ----------------------------------------------------------
     def snapshot(self) -> dict:

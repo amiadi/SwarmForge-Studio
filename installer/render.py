@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from urllib.parse import quote
 
-from installer import config, mailserver
+from installer import config, mailserver, members
 
 INTERNAL_CERT = "/certs/tls.crt /certs/tls.key"
 
@@ -226,6 +226,10 @@ def helm_values(answers: dict, state: dict, images: dict, *, target_ip: str | No
             "memberInvites": mailserver.member_invites(state),
         },
         "zitadel": {"seedPatExpires": state["seed_pat_expires"]},
+        # The installer sets up member management itself (installer/members.py)
+        # and puts the token in the Secret; its id (not secret) rolls the
+        # api pods when it changes.
+        "members": {"configure": False, "tokenRevision": members.token_revision(state)},
         "observability": {"enabled": config.observability_enabled(answers)},
     }
     if config.observability_enabled(answers):
@@ -262,6 +266,10 @@ def kubernetes_secret(answers: dict, secrets: dict, namespace: str) -> dict:
         # For the chart's own email setup Job, when it's turned on
         # (email.configure); the installer itself passes it directly.
         data["smtp-password"] = secrets["smtp_password"]
+    if secrets.get(members.SECRET_KEY):
+        # The member-management service account's token, mounted into the
+        # api pods as a file (installer/members.py).
+        data["zitadel-members-token"] = secrets[members.SECRET_KEY]
     return {
         "apiVersion": "v1",
         "kind": "Secret",

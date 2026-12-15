@@ -424,8 +424,10 @@ ZITADEL_SEED_PAT=<instance admin token> python -m deploy.ensure_members_account 
     --out .swarmforge-dev/zitadel-members/members.pat --world-readable
 ```
 
-The dev stack mounts that folder into the API and reads the token on
-every call, so no restart is needed. Elsewhere, set
+`./install.sh` and the Helm chart do this themselves and keep the token
+valid; see [the members guide](deployment/members.md). The dev stack
+mounts that folder into the API and reads the token on every call, so
+no restart is needed. Elsewhere, set
 `SWARMFORGE_ZITADEL_API_TOKEN_PATH` to the token file and
 `SWARMFORGE_ZITADEL_API_URL` to where the API reaches Zitadel. Without
 a token, `/v1/members` answers 501 and members are managed in Zitadel's
