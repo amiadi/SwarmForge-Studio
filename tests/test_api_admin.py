@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 
 import pytest
 from sqlalchemy import select
@@ -308,7 +308,7 @@ async def test_upstream_failures_are_502_and_audited(
 
 @pytest.mark.asyncio
 async def test_workflows_show_the_org_of_each_run(api_client, temporal, sqlite_session_factory):
-    now = datetime.now(UTC)
+    now = datetime.now(timezone.utc)
     async with sqlite_session_factory() as session:
         swarm = SwarmDefinition(
             org_id=DEFAULT_TEST_ORG, name="s", agents=[], created_at=now, updated_at=now
