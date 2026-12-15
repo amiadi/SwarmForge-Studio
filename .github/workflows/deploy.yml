@@ -5,7 +5,8 @@ name: Deploy
 # (compose), Docker Swarm and Kubernetes (k3d, i.e. k3s in Docker), each
 # with the system's own DNS and CA, a health check over HTTPS, the
 # Zitadel seed, org member management (its Zitadel service account,
-# checked with a real list and invitation), the monitoring stack (Grafana with Prometheus, Loki and
+# checked with a real list and invitation), one sign-in for Grafana and the
+# Temporal UI (system administrators only), the monitoring stack (Grafana with Prometheus, Loki and
 # Tempo, checked for real metrics, logs and traces), and a second run to
 # show re-runs change nothing.
 
@@ -24,6 +25,7 @@ on:
       - scripts/check_observability.sh
       - scripts/check_alerts.sh
       - scripts/check_members.sh
+      - scripts/check_sso.sh
       - scripts/alert_sink.py
       - scripts/grafana_dashboards.py
       - .github/workflows/deploy.yml
@@ -40,6 +42,7 @@ on:
       - scripts/check_observability.sh
       - scripts/check_alerts.sh
       - scripts/check_members.sh
+      - scripts/check_sso.sh
       - scripts/alert_sink.py
       - scripts/grafana_dashboards.py
       - .github/workflows/deploy.yml
@@ -60,7 +63,7 @@ jobs:
       - name: shellcheck
         run: |
           shellcheck install.sh deploy/compose/db-init.sh scripts/check_observability.sh scripts/check_alerts.sh \
-            scripts/smtp_setup.sh scripts/check_members.sh \
+            scripts/smtp_setup.sh scripts/check_members.sh scripts/check_sso.sh \
             deploy/helm/swarmforge/files/db-init.sh \
             deploy/helm/swarmforge/files/temporal-schema.sh \
             deploy/helm/swarmforge/files/temporal-namespace.sh
@@ -104,6 +107,21 @@ jobs:
           grep -q 'name: members-setup' /tmp/members.yaml
           grep -q 'secretName: swarmforge-zitadel-members' /tmp/members.yaml
           grep -q 'swarmforge.io/members-token: "pat1"' /tmp/members.yaml
+          # One sign-in for the system tools: nothing of it by default;
+          # with sso on, the gateway, Grafana's OAuth settings, the
+          # Temporal UI behind oauth2-proxy and its ingress host.
+          if grep -nE 'sso-gateway|temporal-auth|GF_AUTH_GENERIC_OAUTH' /tmp/default.yaml; then exit 1; fi
+          helm template t "$chart" --set sso.enabled=true --set sso.grafanaClientId=g1 \
+            --set sso.temporalClientId=t1 --set hosts.httpsPort=8443 > /tmp/sso.yaml
+          grep -q 'name: sso-gateway' /tmp/sso.yaml
+          grep -q 'header_up Host auth.swarmforge.internal:8443' /tmp/sso.yaml
+          grep -q 'GF_AUTH_GENERIC_OAUTH_CLIENT_ID' /tmp/sso.yaml
+          grep -q 'name: temporal-auth' /tmp/sso.yaml
+          grep -q 'host: "temporal.swarmforge.internal"' /tmp/sso.yaml
+          grep -A1 'SWARMFORGE_TEMPORAL_UI_URL' /tmp/sso.yaml | grep -q 'temporal.swarmforge.internal:8443'
+          helm template t "$chart" --set sso.enabled=true --set sso.grafanaClientId=g1 > /tmp/sso-grafana.yaml
+          grep -q 'name: sso-gateway' /tmp/sso-grafana.yaml
+          if grep -nE 'temporal-auth|temporal-ui' /tmp/sso-grafana.yaml; then exit 1; fi
       - name: Grafana dashboards match their generator
         run: python3 scripts/grafana_dashboards.py --check
       - name: the chart publishes as an OCI chart (as images.yml does on a tag)
@@ -166,6 +184,23 @@ jobs:
             scripts/check_members.sh https://auth.swarmforge.internal https://api.swarmforge.internal \
             --cacert ~/.swarmforge/certs/ca.crt --resolve auth.swarmforge.internal:443:$HOST_IP \
             --resolve api.swarmforge.internal:443:$HOST_IP
+      - name: one sign-in for Grafana and the Temporal UI works
+        run: |
+          set -eu
+          jq -e '.sso.system_project_id and .sso.grafana.client_id and .sso.temporal.client_id' ~/.swarmforge/state.json
+          token=$(docker run --rm -v swarmforge_zitadel-bootstrap:/b:ro --entrypoint cat postgres:15.20 /b/admin.pat)
+          login=$(docker run --rm -v swarmforge_zitadel-bootstrap:/b:ro --entrypoint cat postgres:15.20 /b/login-client.pat)
+          echo "::add-mask::$token"
+          echo "::add-mask::$login"
+          ZITADEL_ADMIN_TOKEN=$token LOGIN_CLIENT_TOKEN=$login ORG_ID=$(jq -r .seed.org_id ~/.swarmforge/state.json) \
+            PROJECT_ID=$(jq -r .seed.project_id ~/.swarmforge/state.json) \
+            SYSTEM_PROJECT_ID=$(jq -r .sso.system_project_id ~/.swarmforge/state.json) \
+            scripts/check_sso.sh https://auth.swarmforge.internal https://api.swarmforge.internal \
+            https://grafana.swarmforge.internal https://temporal.swarmforge.internal \
+            --cacert ~/.swarmforge/certs/ca.crt --resolve auth.swarmforge.internal:443:$HOST_IP \
+            --resolve api.swarmforge.internal:443:$HOST_IP \
+            --resolve grafana.swarmforge.internal:443:$HOST_IP \
+            --resolve temporal.swarmforge.internal:443:$HOST_IP
       - name: monitoring works
         run: |
           # Health probes aren't recorded, so send a few real (unauthenticated,
@@ -212,9 +247,11 @@ jobs:
         run: |
           set -eux
           before=$(jq -r .members.token_id ~/.swarmforge/state.json)
+          sso_before=$(jq -c '.sso | {system_project_id, grafana, temporal}' ~/.swarmforge/state.json)
           ./install.sh --non-interactive --health-timeout 600
           ./install.sh status --non-interactive
           test "$(jq -r .members.token_id ~/.swarmforge/state.json)" = "$before"
+          test "$(jq -c '.sso | {system_project_id, grafana, temporal}' ~/.swarmforge/state.json)" = "$sso_before"
       - name: the member-management token renews itself without an admin token
         run: |
           set -eux
@@ -280,6 +317,23 @@ jobs:
             scripts/check_members.sh https://auth.swarmforge.internal https://api.swarmforge.internal \
             --cacert ~/.swarmforge/certs/ca.crt --resolve auth.swarmforge.internal:443:$HOST_IP \
             --resolve api.swarmforge.internal:443:$HOST_IP
+      - name: one sign-in for Grafana and the Temporal UI works
+        run: |
+          set -eu
+          jq -e '.sso.system_project_id and .sso.grafana.client_id and .sso.temporal.client_id' ~/.swarmforge/state.json
+          token=$(docker run --rm -v swarmforge_zitadel-bootstrap:/b:ro --entrypoint cat postgres:15.20 /b/admin.pat)
+          login=$(docker run --rm -v swarmforge_zitadel-bootstrap:/b:ro --entrypoint cat postgres:15.20 /b/login-client.pat)
+          echo "::add-mask::$token"
+          echo "::add-mask::$login"
+          ZITADEL_ADMIN_TOKEN=$token LOGIN_CLIENT_TOKEN=$login ORG_ID=$(jq -r .seed.org_id ~/.swarmforge/state.json) \
+            PROJECT_ID=$(jq -r .seed.project_id ~/.swarmforge/state.json) \
+            SYSTEM_PROJECT_ID=$(jq -r .sso.system_project_id ~/.swarmforge/state.json) \
+            scripts/check_sso.sh https://auth.swarmforge.internal https://api.swarmforge.internal \
+            https://grafana.swarmforge.internal https://temporal.swarmforge.internal \
+            --cacert ~/.swarmforge/certs/ca.crt --resolve auth.swarmforge.internal:443:$HOST_IP \
+            --resolve api.swarmforge.internal:443:$HOST_IP \
+            --resolve grafana.swarmforge.internal:443:$HOST_IP \
+            --resolve temporal.swarmforge.internal:443:$HOST_IP
       - name: monitoring works
         run: |
           # Health probes aren't recorded, so send a few real (unauthenticated,
@@ -340,6 +394,23 @@ jobs:
           org=$(jq -r .seed.org_id ~/.swarmforge/state.json)
           kubectl -n swarmforge get deploy api -o json | jq -e --arg org "$org" \
             '.spec.template.spec.containers[0].env[] | select(.name == "SWARMFORGE_UNLIMITED_ORG_ID") | .value == $org'
+      - name: one sign-in for Grafana and the Temporal UI works
+        run: |
+          set -eu
+          jq -e '.sso.system_project_id and .sso.grafana.client_id and .sso.temporal.client_id' ~/.swarmforge/state.json
+          token=$(kubectl -n swarmforge exec deploy/zitadel -c login -- cat /zitadel/bootstrap/admin.pat)
+          login=$(kubectl -n swarmforge exec deploy/zitadel -c login -- cat /zitadel/bootstrap/login-client.pat)
+          echo "::add-mask::$token"
+          echo "::add-mask::$login"
+          ZITADEL_ADMIN_TOKEN=$token LOGIN_CLIENT_TOKEN=$login ORG_ID=$(jq -r .seed.org_id ~/.swarmforge/state.json) \
+            PROJECT_ID=$(jq -r .seed.project_id ~/.swarmforge/state.json) \
+            SYSTEM_PROJECT_ID=$(jq -r .sso.system_project_id ~/.swarmforge/state.json) \
+            scripts/check_sso.sh https://auth.swarmforge.internal:8443 https://api.swarmforge.internal:8443 \
+            https://grafana.swarmforge.internal:8443 https://temporal.swarmforge.internal:8443 \
+            --cacert ~/.swarmforge/certs/ca.crt --resolve auth.swarmforge.internal:8443:$HOST_IP \
+            --resolve api.swarmforge.internal:8443:$HOST_IP \
+            --resolve grafana.swarmforge.internal:8443:$HOST_IP \
+            --resolve temporal.swarmforge.internal:8443:$HOST_IP
       - name: member management works
         run: |
           set -eu
@@ -415,7 +486,7 @@ jobs:
           kubectl -n swarmforge get all,ingress,pvc || true
           kubectl -n swarmforge logs job/members-setup --tail 80 || true
           kubectl -n swarmforge describe pods | tail -n 150 || true
-          for d in deploy/api deploy/worker deploy/zitadel deploy/temporal sts/prometheus sts/loki sts/tempo sts/grafana; do
+          for d in deploy/api deploy/worker deploy/zitadel deploy/temporal deploy/sso-gateway deploy/temporal-ui deploy/temporal-auth sts/prometheus sts/loki sts/tempo sts/grafana; do
             kubectl -n swarmforge logs "$d" --all-containers --tail 80 || true
           done
           tail -n 200 ~/.swarmforge/install.log || true

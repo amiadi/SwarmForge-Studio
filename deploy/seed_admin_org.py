@@ -1,5 +1,6 @@
 """One-time bootstrap: creates a fully-provisioned Zitadel org, project
-(with this app's admin/editor/viewer roles), and an admin user — so
+(with this app's admin/editor/viewer roles and the system_admin role),
+and an admin user who is also the deployment's system admin — so
 there's a ready-to-use environment immediately after `docker compose up`
 instead of starting from an empty instance.
 
@@ -50,6 +51,12 @@ import httpx
 
 DEFAULT_PROJECT_NAME = "SwarmForge Studio API"
 DEFAULT_ROLES = ["admin", "editor", "viewer"]
+# Not an org role: it marks a system administrator of the whole deployment
+# (deployment settings, Grafana, Temporal UI). The API counts it only when
+# it is granted in the platform org (SWARMFORGE_PLATFORM_ORG_ID), which is
+# the org this script creates, and only this script's user gets it here.
+SYSTEM_ADMIN_ROLE = "system_admin"
+PROJECT_ROLES = [*DEFAULT_ROLES, SYSTEM_ADMIN_ROLE]
 
 
 def _zitadel_base_url() -> str:
@@ -140,7 +147,16 @@ def create_project_with_roles(pat: str, org_id: str, project_name: str, roles: l
     return project_id
 
 
-def grant_role(pat: str, org_id: str, project_id: str, user_id: str, role: str) -> None:
+def grant_role(
+    pat: str,
+    org_id: str,
+    project_id: str,
+    user_id: str,
+    role: str,
+    *,
+    system_admin: bool = False,
+) -> None:
+    role_keys = [role, SYSTEM_ADMIN_ROLE] if system_admin else [role]
     _request(
         pat,
         "POST",
@@ -149,11 +165,11 @@ def grant_role(pat: str, org_id: str, project_id: str, user_id: str, role: str) 
             "userId": user_id,
             "projectId": project_id,
             "organizationId": org_id,
-            "roleKeys": [role],
+            "roleKeys": role_keys,
         },
         connect=True,
     )
-    print(f"Granted {role!r} to user {user_id} in org {org_id}")
+    print(f"Granted {', '.join(role_keys)} to user {user_id} in org {org_id}")
 
 
 def main() -> None:
@@ -182,9 +198,9 @@ def main() -> None:
                 pat, args.org_name, args.user_email, args.username
             )
             project_id = create_project_with_roles(
-                pat, org_id, args.project_name, DEFAULT_ROLES
+                pat, org_id, args.project_name, PROJECT_ROLES
             )
-            grant_role(pat, org_id, project_id, user_id, args.role)
+            grant_role(pat, org_id, project_id, user_id, args.role, system_admin=True)
         print(
             json.dumps(
                 {
@@ -202,11 +218,13 @@ def main() -> None:
     org_id, user_id, password = create_org_with_admin(
         pat, args.org_name, args.user_email, args.username
     )
-    project_id = create_project_with_roles(pat, org_id, args.project_name, DEFAULT_ROLES)
-    grant_role(pat, org_id, project_id, user_id, args.role)
+    project_id = create_project_with_roles(pat, org_id, args.project_name, PROJECT_ROLES)
+    grant_role(pat, org_id, project_id, user_id, args.role, system_admin=True)
 
     print()
     print("Done. Next steps:")
+    print(f"  - Set SWARMFORGE_PLATFORM_ORG_ID={org_id} wherever the API runs, so the")
+    print("    system_admin role counts only from this org (see docs/deployment/sso.md).")
     print(f"  - Set SWARMFORGE_UNLIMITED_ORG_ID={org_id} wherever the API runs, to give")
     print("    this org the platform's own keys for the free-tier connectors (Qwen/GLM/")
     print("    OpenRouter) instead of needing its own — see app/api/config.py.")

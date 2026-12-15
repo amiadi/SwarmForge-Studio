@@ -388,11 +388,19 @@ class AuditChainRead(BaseModel):
     reason: str | None = None
 
 
+class DeploymentTools(BaseModel):
+    # The operations tools a system admin opens with the same login
+    # (docs/deployment/sso.md). Null: not set up on this deployment.
+    grafana_url: str | None = None
+    temporal_ui_url: str | None = None
+
+
 class DeploymentSettingsRead(BaseModel):
     trusted_issuers: list[str]
     api_base_urls: list[str]
     add_domain_command: str
     can_add_domain_live: bool
+    tools: DeploymentTools = DeploymentTools()
 
 
 class DeploymentDomainCreate(BaseModel):
@@ -439,6 +447,9 @@ class MemberRead(BaseModel):
     display_name: str | None
     state: str
     is_you: bool = False
+    # Also a system administrator of this deployment (role system_admin).
+    # Only a system admin can change or remove such a member.
+    system_admin: bool = False
 
 
 class MemberInvited(MemberRead):

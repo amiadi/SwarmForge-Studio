@@ -8,10 +8,11 @@ import shutil
 import time
 from pathlib import Path
 
-from installer import config, members, render
+from installer import config, members, render, sso
 from installer.mailserver import EMAIL_SHELL
 from installer.members import MEMBERS_SHELL
 from installer.runner import CommandError
+from installer.sso import SSO_SHELL
 from installer.state import write_private
 from installer.targets.base import SEED_SHELL, DeployError, Target, parse_seed_output, seed_args
 
@@ -35,7 +36,9 @@ class DockerTarget(Target):
         )
 
     def files(self) -> list[Path]:
-        return render.compose_files(self.answers, self.ctx.repo)
+        return render.compose_files(
+            self.answers, self.ctx.repo, self.ctx.secrets, self.ctx.state
+        )
 
     def file_args(self) -> list[str]:
         args: list[str] = []
@@ -57,7 +60,15 @@ class DockerTarget(Target):
         if config.observability_enabled(self.answers):
             caddyfile += (src / "Caddyfile.grafana").read_text()
             self.write_observability(files / "observability")
+        tools = sso.ready(self.answers, self.ctx.secrets, self.ctx.state)
+        if "temporal" in tools:
+            caddyfile += (src / "Caddyfile.temporal").read_text()
         (compose_dir / "Caddyfile").write_text(caddyfile)
+        gateway = compose_dir / "Caddyfile.sso-gateway"
+        if tools:
+            shutil.copyfile(src / "Caddyfile.sso-gateway", gateway)
+        elif gateway.exists():
+            gateway.unlink()
         for path in compose_dir.iterdir():
             if path.name != "stack.json":
                 path.chmod(0o644)
@@ -227,6 +238,12 @@ class DockerTarget(Target):
             raise DeployError("the email setup step failed (see above)")
 
     def run_members_setup(self, args: list[str], input_text: str):
+        return self._run_in_api(MEMBERS_SHELL, "members", args, input_text)
+
+    def run_sso_setup(self, args: list[str], input_text: str):
+        return self._run_in_api(SSO_SHELL, "sso", args, input_text)
+
+    def _run_in_api(self, shell: str, name: str, args: list[str], input_text: str):
         return self.run.run(
             [
                 "docker",
@@ -243,8 +260,8 @@ class DockerTarget(Target):
                 "sh",
                 self.ctx.images["api"],
                 "-c",
-                MEMBERS_SHELL,
-                "members",
+                shell,
+                name,
                 *args,
             ],
             input_text=input_text,

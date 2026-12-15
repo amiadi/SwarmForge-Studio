@@ -12,10 +12,19 @@ Two Zitadel-specific claims carry what `app/api` needs:
   is what every swarm/run is scoped by for tenant isolation.
 - `urn:zitadel:iam:org:project:roles` — `{role_name: {org_id: org_name}}`
   for every org-scoped role grant the user has, from this app's Zitadel
-  Project. This app defines three roles — admin > editor > viewer — set
-  up as Zitadel Project roles and granted to users per organization.
+  Project. This app defines three org roles — admin > editor > viewer —
+  set up as Zitadel Project roles and granted to users per organization.
+
+A fourth role, `system_admin`, is not an org role and isn't ranked with
+them: it is for whoever runs the deployment itself (its domains, and the
+operations tools — Grafana, the Temporal UI — through the same login).
+It counts only when granted in the platform org (the seed org,
+`Settings.system_admin_org_id`), so no other org's admin can give it to
+anyone. An org admin is not a system admin, and a system admin needs an
+org role as well for org work. See docs/deployment/sso.md.
 """
 
+import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from functools import lru_cache
@@ -30,6 +39,15 @@ _RESOURCE_OWNER_CLAIM = "urn:zitadel:iam:user:resourceowner:id"
 _PROJECT_ROLES_CLAIM = "urn:zitadel:iam:org:project:roles"
 
 ROLE_RANK = {"viewer": 0, "editor": 1, "admin": 2}
+SYSTEM_ADMIN_ROLE = "system_admin"
+# Every role this app's Zitadel project defines. A sign-in asks for each
+# by name (`urn:zitadel:iam:org:project:role:<role>`): the project
+# doesn't assert roles by itself, so a token only carries the roles that
+# were asked for.
+ALL_ROLES = ("admin", "editor", "viewer", SYSTEM_ADMIN_ROLE)
+ROLE_SCOPES = " ".join(f"urn:zitadel:iam:org:project:role:{role}" for role in ALL_ROLES)
+
+logger = logging.getLogger(__name__)
 
 _bearer = HTTPBearer(auto_error=False)
 
@@ -39,6 +57,9 @@ class AuthContext:
     user_id: str
     org_id: str
     roles: frozenset[str]
+    # Holds `system_admin`, granted in the platform org (see the module
+    # docstring). Not part of `roles`' ranking.
+    system_admin: bool = False
 
     def has_role_at_least(self, minimum: str) -> bool:
         required = ROLE_RANK[minimum]
@@ -91,8 +112,38 @@ def decode_access_token(token: str) -> AuthContext:
         # endpoint still refuses them.
         return AuthContext(user_id=user_id, org_id=personal_org_id(user_id), roles=frozenset())
 
-    roles = frozenset((claims.get(_PROJECT_ROLES_CLAIM) or {}).keys())
-    return AuthContext(user_id=user_id, org_id=org_id, roles=roles)
+    role_claim = claims.get(_PROJECT_ROLES_CLAIM) or {}
+    if not isinstance(role_claim, dict):
+        role_claim = {}
+    roles = frozenset(role_claim.keys())
+    return AuthContext(
+        user_id=user_id,
+        org_id=org_id,
+        roles=roles,
+        system_admin=_is_system_admin(role_claim, settings.system_admin_org_id()),
+    )
+
+
+def _is_system_admin(role_claim: dict, platform_org_id: str | None) -> bool:
+    """`system_admin` in the roles claim, granted in the platform org.
+    The claim maps each role to {org id: org domain} of the orgs it was
+    granted in."""
+    granted_in = role_claim.get(SYSTEM_ADMIN_ROLE)
+    if granted_in is None:
+        return False
+    if platform_org_id is None:
+        return True
+    return isinstance(granted_in, dict) and platform_org_id in granted_in
+
+
+def warn_if_system_admin_unscoped() -> None:
+    """Startup: says so when `system_admin` would count from any org."""
+    if get_settings().system_admin_org_id() is None:
+        logger.warning(
+            "SWARMFORGE_PLATFORM_ORG_ID (or SWARMFORGE_UNLIMITED_ORG_ID) is not set: "
+            "the system_admin role counts from any organization. Set it to the seed "
+            "organization's id (./install.sh does)."
+        )
 
 
 async def get_current_user(
@@ -128,6 +179,38 @@ def require_role(minimum: str) -> Callable[..., Awaitable[AuthContext]]:
             )
             raise HTTPException(
                 status_code=403, detail=f"requires at least {minimum!r} role, has {user.roles!r}"
+            )
+        return user
+
+    return _check
+
+
+def require_system_admin() -> Callable[..., Awaitable[AuthContext]]:
+    """A FastAPI dependency: the caller must be a system admin (the
+    `system_admin` role from the platform org — an org admin is not
+    enough). A refusal is written to the audit log as `authz.denied`."""
+
+    async def _check(
+        request: Request, user: AuthContext = Depends(get_current_user)
+    ) -> AuthContext:
+        if not user.system_admin:
+            from app.security.audit import OUTCOME_DENIED, audit_user_action
+
+            await audit_user_action(
+                request,
+                user,
+                "authz.denied",
+                outcome=OUTCOME_DENIED,
+                details={
+                    "method": request.method,
+                    "path": request.url.path,
+                    "required": SYSTEM_ADMIN_ROLE,
+                },
+            )
+            raise HTTPException(
+                status_code=403,
+                detail="requires the system_admin role (a system administrator of this "
+                "deployment; an organization admin is not enough)",
             )
         return user
 

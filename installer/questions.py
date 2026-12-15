@@ -316,6 +316,44 @@ def ask_observability(ui: UI, answers: dict) -> None:
         warn_dns(ui, answers, [obs["grafana_host"]])
 
 
+def ask_system_tools(ui: UI, answers: dict) -> None:
+    """One sign-in for Grafana and the Temporal UI (installer/sso.py)."""
+    tools = answers["system_tools"]
+    if not answers.get("seed", True):
+        # The sign-in builds on the organization the seed creates.
+        tools["single_sign_on"] = False
+        tools["temporal_ui"] = False
+        return
+    ui.section("System tools: Grafana and the Temporal UI")
+    ui.info(
+        "System administrators sign in to Grafana and the Temporal UI with their SwarmForge "
+        "account; everyone else is turned away."
+    )
+    tools["single_sign_on"] = ui.confirm(
+        "Sign in to the system tools through SwarmForge's login?",
+        bool(tools.get("single_sign_on", True)),
+        assume=bool(tools.get("single_sign_on", True)),
+    )
+    if not tools["single_sign_on"]:
+        tools["temporal_ui"] = False
+        return
+    tools["temporal_ui"] = ui.confirm(
+        "Deploy the Temporal UI (workflows and their history), for system administrators?",
+        bool(tools.get("temporal_ui", True)),
+        assume=bool(tools.get("temporal_ui", True)),
+    )
+    if not tools["temporal_ui"]:
+        return
+    tools["temporal_host"] = ui.ask(
+        "Temporal UI hostname",
+        config.temporal_host(answers),
+        validate=config.valid_hostname,
+        key="system_tools.temporal_host",
+    ).lower()
+    if answers["dns"]["mode"] == "existing":
+        warn_dns(ui, answers, [tools["temporal_host"]])
+
+
 def ask_kubernetes(ui: UI, answers: dict) -> None:
     if not config.is_kubernetes(answers):
         return
@@ -419,6 +457,7 @@ def ask_all(
     ask_host_ip(ui, answers, host)
     ask_dns(ui, answers)
     ask_observability(ui, answers)
+    ask_system_tools(ui, answers)
     ask_tls(ui, answers)
     ask_postgres(ui, answers, provided)
     ask_ports(ui, answers, our_ports)

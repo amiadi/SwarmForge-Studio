@@ -154,3 +154,18 @@ capabilities:
 {{- define "swarmforge.memberInvites" -}}
 {{- if .Values.api.memberInvites -}}{{ .Values.api.memberInvites }}{{- else if .Values.email.configure -}}email{{- else -}}link{{- end -}}
 {{- end -}}
+
+{{/* The public address of a hostname (adds the port when it isn't 443). */}}
+{{- define "swarmforge.publicURL" -}}
+https://{{ .host }}{{ if ne (int .root.Values.hosts.httpsPort) 443 }}:{{ .root.Values.hosts.httpsPort }}{{ end }}
+{{- end -}}
+
+{{/* "true" when Grafana signs in through Zitadel (sso). */}}
+{{- define "swarmforge.ssoGrafana" -}}
+{{- if and .Values.observability.enabled .Values.sso.enabled .Values.sso.grafanaClientId }}true{{ end -}}
+{{- end -}}
+
+{{/* "true" when the Temporal UI runs, behind the sign-in (sso). */}}
+{{- define "swarmforge.ssoTemporal" -}}
+{{- if and .Values.sso.enabled .Values.sso.temporalUi .Values.sso.temporalClientId }}true{{ end -}}
+{{- end -}}

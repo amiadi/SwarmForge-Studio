@@ -23,6 +23,7 @@ from installer import (
     members,
     preflight,
     questions,
+    sso,
 )
 from installer.detect import detect
 from installer.runner import CommandError, Runner
@@ -225,6 +226,16 @@ def members_line(ui: UI, state: dict | None) -> None:
         ui.info("Members:  not set up yet; /v1/members answers 501 (docs/deployment/members.md)")
 
 
+def sso_line(ui: UI, answers: dict, tools: dict) -> None:
+    missing = [t for t in sso.wanted(answers) if t not in tools]
+    if missing:
+        names = " and ".join("Grafana" if t == "grafana" else "the Temporal UI" for t in missing)
+        ui.info(
+            f"Tools:    the shared sign-in for {names} isn't set up yet "
+            "(docs/deployment/sso.md)"
+        )
+
+
 def summary(
     ui: UI,
     answers: dict,
@@ -236,11 +247,24 @@ def summary(
     ui.heading("SwarmForge is running")
     ui.info(f"API:      {config.api_url(answers)}   (health: /healthz, /readyz, docs: /docs)")
     ui.info(f"Sign-in:  {config.auth_url(answers)}/ui/console")
+    tools = sso.ready(answers, workdir.load_secrets(), state or {})
     if config.observability_enabled(answers):
+        if "grafana" in tools:
+            ui.info(
+                f"Grafana:  {config.grafana_url(answers)}   (sign in with your SwarmForge "
+                "account; system admins only)"
+            )
+        else:
+            ui.info(
+                f"Grafana:  {config.grafana_url(answers)}   (user 'admin', password = "
+                "grafana_admin_password in secrets.json)"
+            )
+    if "temporal" in tools:
         ui.info(
-            f"Grafana:  {config.grafana_url(answers)}   (user 'admin', password = "
-            "grafana_admin_password in secrets.json)"
+            f"Temporal: {config.temporal_ui_url(answers)}   (sign in with your SwarmForge "
+            "account; system admins only)"
         )
+    sso_line(ui, answers, tools)
     members_line(ui, state)
     if ca:
         ui.heading("Trust the system's CA")
@@ -379,6 +403,8 @@ def run_install(args: argparse.Namespace) -> int:
             restart_for.append("the member-management token")
         if apply_email(ui, target, answers, secrets, state, workdir):
             restart_for.append("the new invitation mode")
+        if ensure_sso(ui, target, answers, secrets, state, workdir):
+            restart_for.append("the shared sign-in for Grafana and the Temporal UI")
         if restart_for:
             ui.info("Restarting the API with " + " and ".join(restart_for) + "...")
             target.deploy()
@@ -466,6 +492,59 @@ def ensure_members(
         ui.ok(f"Member management has a new token (valid until {outcome.get('expires', '?')}).")
     else:
         ui.ok(f"Member management is set up (token valid until {outcome.get('expires', '?')}).")
+    return changed
+
+
+def ensure_sso(ui: UI, target, answers: dict, secrets: dict, state: dict, workdir) -> bool:
+    """Sets up (or keeps in step) the one sign-in for Grafana and the
+    Temporal UI (installer/sso.py). A failure here doesn't undo the
+    install: Grafana keeps its own login and the Temporal UI waits, and
+    the warning says how to finish. Returns True when the stack has to be
+    redeployed to use new sign-in settings."""
+    if not config.single_sign_on(answers) or not (state.get("seed") or {}).get("project_id"):
+        return False
+    ui.heading("One sign-in for Grafana and the Temporal UI")
+    sso.ensure_cookie_secret(secrets)
+    target.run.add_secrets([secrets[sso.COOKIE_SECRET_KEY]])
+    workdir.save_secrets(secrets)
+    admin = target.optional_admin_token()
+    setup = sso.needs_setup(answers, secrets, state)
+    if setup and not admin:
+        ui.warn(
+            "The shared sign-in for the system tools needs an instance admin's token for this "
+            "step, and Zitadel's one-time token has expired. Run the installer again with "
+            "ZITADEL_SEED_PAT set to an instance admin's token (docs/deployment/sso.md)."
+        )
+        return False
+    sync_only = not setup and not admin
+    if sync_only and not secrets.get(members.SECRET_KEY):
+        return False
+    result = target.run_sso_setup(
+        sso.script_args(answers, secrets, state, sync_only=sync_only),
+        admin + "\n" + secrets.get(members.SECRET_KEY, "") + "\n",
+    )
+    progress = target.run.redact((result.stderr or "").strip())
+    if progress:
+        ui.say(progress)
+    try:
+        if result.returncode != 0:
+            raise ValueError("the single sign-on step failed (see above)")
+        outcome = sso.parse_result(result.stdout or "")
+    except ValueError as exc:
+        ui.warn(str(exc))
+        ui.warn(
+            "Grafana keeps its own login and the Temporal UI isn't deployed until this step "
+            "works. Fix the cause and run the installer again (docs/deployment/sso.md)."
+        )
+        return False
+    target.run.add_secrets(
+        [t.get("client_secret", "") for t in (outcome.get(k) or {} for k in sso.SECRET_KEYS)]
+    )
+    changed = sso.record(outcome, secrets, state)
+    workdir.save_secrets(secrets)
+    workdir.save_state(state)
+    admins = len(outcome.get("system_admins") or [])
+    ui.ok(f"Grafana and the Temporal UI sign in through Zitadel ({admins} system admin(s)).")
     return changed
 
 
@@ -630,10 +709,10 @@ def run_uninstall(args: argparse.Namespace) -> int:
     state.pop("last_good", None)
     if args.purge:
         # A fresh database means a fresh Zitadel first start and seed.
-        for key in ("seed", "seed_pat_expires", "created_at", "members", "email"):
+        for key in ("seed", "seed_pat_expires", "created_at", "members", "email", "sso"):
             state.pop(key, None)
         secrets = workdir.load_secrets()
-        for key in (members.SECRET_KEY, "smtp_password_applied"):
+        for key in (members.SECRET_KEY, "smtp_password_applied", *sso.SECRET_KEYS.values()):
             secrets.pop(key, None)
         workdir.save_secrets(secrets)
     workdir.save_state(state)

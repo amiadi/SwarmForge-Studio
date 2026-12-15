@@ -321,6 +321,16 @@ role come from two claims Zitadel puts on the token:
   `viewer` (each implies the ones below it). Creating a swarm or starting
   a run needs `editor`+; reading needs `viewer`+.
 
+A fourth role, `system_admin`, is separate from the org roles: it runs
+the deployment itself (`/v1/deployment/*`, `/admin/deployment`, Grafana
+and the Temporal UI) and counts only when granted in the platform org
+(`SWARMFORGE_PLATFORM_ORG_ID`, falling back to
+`SWARMFORGE_UNLIMITED_ORG_ID`). `GET /v1/me` reports it as
+`system_admin`. The project doesn't assert roles by itself, so clients
+ask for each one by name in the scope
+(`urn:zitadel:iam:org:project:role:<role>`). See
+[the single sign-on guide](deployment/sso.md).
+
 **Why Zitadel, and why this topology:** self-hosted, to match the
 self-hosted-Temporal decision already made in Phase 1c rather than
 taking on an external auth vendor. Zitadel's current version splits its
@@ -453,6 +463,12 @@ sign-in methods and MFA rules, and creating a new org.
   does on the host, so the JWKS has to be fetched from the `zitadel`
   service's own docker-network address instead
   (`docker-compose.yml` sets this already).
+- `SWARMFORGE_PLATFORM_ORG_ID` — the org whose `system_admin` grants
+  count (empty: `SWARMFORGE_UNLIMITED_ORG_ID`; neither: nobody is a
+  system administrator, and the API logs a warning).
+- `SWARMFORGE_GRAFANA_URL`, `SWARMFORGE_TEMPORAL_UI_URL` — the system
+  tools' public addresses, linked from `/admin/deployment` for system
+  administrators (the installer sets them).
 
 ## Integrations (`app/connectors`, `app/tools/plugins.py`; Phase 4)
 

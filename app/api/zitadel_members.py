@@ -52,12 +52,20 @@ import jwt
 from app.api.config import Settings
 
 ROLES = ("admin", "editor", "viewer")
+# Not an org role: never granted or taken away here (deploy/
+# ensure_system_access.py does that), only kept on a member's grant.
+SYSTEM_ADMIN_ROLE = "system_admin"
 _ROLE_RANK = {"viewer": 0, "editor": 1, "admin": 2}
 _TIMEOUT = 15.0
 
 
 class MembersNotConfigured(RuntimeError):
     """No credential for Zitadel's management API is configured."""
+
+
+class MemberProtected(Exception):
+    """The member is a system administrator of the deployment, and the
+    caller isn't one."""
 
 
 class MemberNotFound(LookupError):
@@ -90,10 +98,15 @@ class Member:
     state: str
     # Set only when an invitation was just created in link mode.
     invite_link: str | None = None
+    # Also holds `system_admin` on the same grant (app/api/auth.py). Kept
+    # through a role change; only a system admin can change or remove
+    # such a member.
+    system_admin: bool = False
 
     @classmethod
     def from_grant(cls, grant: dict[str, Any]) -> Member:
-        roles = [r for r in grant.get("roleKeys", []) if r in ROLES]
+        keys = grant.get("roleKeys", []) or []
+        roles = [r for r in keys if r in ROLES]
         role = max(roles, key=lambda r: _ROLE_RANK[r]) if roles else "none"
         state = str(grant.get("state", "")).removeprefix("USER_GRANT_STATE_").lower()
         return cls(
@@ -105,6 +118,7 @@ class Member:
             username=grant.get("userName") or grant.get("preferredLoginName") or None,
             display_name=grant.get("displayName") or None,
             state=state or "active",
+            system_admin=SYSTEM_ADMIN_ROLE in keys,
         )
 
 
@@ -428,8 +442,12 @@ class ZitadelMembers:
         )
         return None
 
-    async def set_role(self, user_id: str, role: str) -> tuple[Member, str]:
-        """Returns the member after the change and their previous role."""
+    async def set_role(
+        self, user_id: str, role: str, *, by_system_admin: bool = False
+    ) -> tuple[Member, str]:
+        """Returns the member after the change and their previous role.
+        A system admin member keeps `system_admin`, and only a system
+        admin (`by_system_admin`) may change their role."""
         if role not in ROLES:
             raise ValueError(f"role must be one of {', '.join(ROLES)}")
         members = await self.list_members()
@@ -437,26 +455,32 @@ class ZitadelMembers:
         if member is None:
             raise MemberNotFound(f"no member with user id {user_id!r} in this org")
         previous = member.role
+        self._protect_system_admin(member, by_system_admin)
         if previous == "admin" and role != "admin":
             self._keep_an_admin(members, user_id)
         if previous != role:
+            keys = [role] + ([SYSTEM_ADMIN_ROLE] if member.system_admin else [])
             await self._call(
                 "PUT",
                 f"/management/v1/users/{member.user_id}/grants/{member.grant_id}",
-                {"roleKeys": [role]},
+                {"roleKeys": keys},
             )
         member.role = role
         member.roles = [role]
         return member, previous
 
-    async def remove(self, user_id: str, delete_user: bool = False) -> Member:
+    async def remove(
+        self, user_id: str, delete_user: bool = False, *, by_system_admin: bool = False
+    ) -> Member:
         """Takes away the member's access (their grant on the project).
         With `delete_user`, also deletes their Zitadel user — only ever a
-        user of this org."""
+        user of this org. A system admin member can only be removed by a
+        system admin (`by_system_admin`)."""
         members = await self.list_members()
         member = next((m for m in members if m.user_id == user_id), None)
         if member is None:
             raise MemberNotFound(f"no member with user id {user_id!r} in this org")
+        self._protect_system_admin(member, by_system_admin)
         if member.role == "admin":
             self._keep_an_admin(members, user_id)
         await self._call(
@@ -468,6 +492,14 @@ class ZitadelMembers:
             if owner == self.org_id:
                 await self._call("DELETE", f"/v2/users/{member.user_id}", in_org=False)
         return member
+
+    @staticmethod
+    def _protect_system_admin(member: Member, by_system_admin: bool) -> None:
+        if member.system_admin and not by_system_admin:
+            raise MemberProtected(
+                "this member is a system administrator of the deployment; only a "
+                "system administrator can change or remove them"
+            )
 
     @staticmethod
     def _keep_an_admin(members: list[Member], leaving_user_id: str) -> None:

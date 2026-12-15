@@ -25,6 +25,9 @@ spec:
         {{- if .Values.observability.enabled }}
         - {{ .Values.hosts.grafana | quote }}
         {{- end }}
+        {{- if include "swarmforge.ssoTemporal" . }}
+        - {{ .Values.hosts.temporal | quote }}
+        {{- end }}
       secretName: {{ $tls.secretName }}
   {{- end }}
   rules:
@@ -66,6 +69,18 @@ spec:
                 name: grafana
                 port:
                   number: 3000
+    {{- end }}
+    {{- if include "swarmforge.ssoTemporal" . }}
+    - host: {{ .Values.hosts.temporal | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: temporal-auth
+                port:
+                  number: 4180
     {{- end }}
 {{- if eq $tls.mode "letsencrypt" }}
 ---

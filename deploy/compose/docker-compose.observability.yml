@@ -28,6 +28,8 @@ services:
   api:
     environment:
       <<: *telemetry-env
+      # Linked from the deployment settings page, for system admins.
+      SWARMFORGE_GRAFANA_URL: ${SWARMFORGE_GRAFANA_URL:?}
 
   worker:
     environment:

@@ -83,6 +83,17 @@ DEFAULTS: dict[str, Any] = {
         "grafana_host": None,
         "retention_days": 14,
     },
+    "system_tools": {
+        # One sign-in for the deployment's own tools: Grafana and the
+        # Temporal UI use the stack's Zitadel login, and only system
+        # administrators (role system_admin, docs/deployment/sso.md) get
+        # in. Needs the seed (the platform org it creates).
+        "single_sign_on": True,
+        # Temporal's web UI (workflows and their history), at
+        # temporal_host (default temporal.<domain>), behind that sign-in.
+        "temporal_ui": True,
+        "temporal_host": None,
+    },
     "email": {
         # The mail server Zitadel sends through: member invitations,
         # password resets. none: no email; invitations come back as a
@@ -278,6 +289,26 @@ def validate(answers: dict) -> list[str]:
             isinstance(days, int) and 1 <= days <= 3650,
             "observability.retention_days must be a whole number of days (1-3650)",
         )
+    tools = answers.get("system_tools") or {}
+    if temporal_ui_enabled(answers):
+        host = temporal_host(answers)
+        need(
+            bool(host) and valid_hostname(host) is None,
+            "system_tools.temporal_host must be a host name",
+        )
+        others = (dns.get("api_host"), dns.get("auth_host"), grafana_host(answers))
+        if host and host in others:
+            errors.append("system_tools.temporal_host must differ from the other host names")
+    if tools.get("temporal_ui") and not tools.get("single_sign_on", True):
+        errors.append(
+            "system_tools.temporal_ui needs system_tools.single_sign_on: the Temporal UI has "
+            "no sign-in of its own"
+        )
+    if single_sign_on(answers) and not answers.get("seed", True):
+        errors.append(
+            "system_tools.single_sign_on needs the seed (it signs in the platform org's "
+            "system admins); turn it off or keep seed on"
+        )
     admin_email = answers["admin"].get("email")
     if admin_email:
         need(valid_email(admin_email) is None, "admin.email must be an email address")
@@ -306,17 +337,51 @@ def observability_enabled(answers: dict) -> bool:
     return bool((answers.get("observability") or {}).get("enabled"))
 
 
-def grafana_host(answers: dict) -> str | None:
-    """observability.grafana_host, or grafana.<domain>: the internal zone,
-    or else the API name without its first label."""
-    obs = answers.get("observability") or {}
-    if obs.get("grafana_host"):
-        return str(obs["grafana_host"]).lower().rstrip(".")
+def _sibling_host(answers: dict, label: str) -> str | None:
+    """<label>.<domain>: the internal zone, or else the API name without
+    its first label."""
     dns = answers.get("dns") or {}
     domain = dns.get("domain") if dns.get("mode") == "internal" else None
     if not domain and dns.get("api_host") and "." in dns["api_host"]:
         domain = dns["api_host"].split(".", 1)[1]
-    return f"grafana.{domain.lower().rstrip('.')}" if domain else None
+    return f"{label}.{domain.lower().rstrip('.')}" if domain else None
+
+
+def grafana_host(answers: dict) -> str | None:
+    """observability.grafana_host, or grafana.<domain>."""
+    obs = answers.get("observability") or {}
+    if obs.get("grafana_host"):
+        return str(obs["grafana_host"]).lower().rstrip(".")
+    return _sibling_host(answers, "grafana")
+
+
+def single_sign_on(answers: dict) -> bool:
+    """Grafana and the Temporal UI sign in through Zitadel
+    (system_tools.single_sign_on, on by default)."""
+    return bool((answers.get("system_tools") or {}).get("single_sign_on", True))
+
+
+def temporal_ui_enabled(answers: dict) -> bool:
+    tools = answers.get("system_tools") or {}
+    return bool(tools.get("temporal_ui", True)) and single_sign_on(answers)
+
+
+def temporal_host(answers: dict) -> str | None:
+    """system_tools.temporal_host, or temporal.<domain>."""
+    tools = answers.get("system_tools") or {}
+    if tools.get("temporal_host"):
+        return str(tools["temporal_host"]).lower().rstrip(".")
+    return _sibling_host(answers, "temporal")
+
+
+def temporal_ui_url(answers: dict) -> str:
+    return f"https://{temporal_host(answers)}{https_suffix(answers)}"
+
+
+def auth_netloc(answers: dict) -> str:
+    """The sign-in service's public host[:port], which Zitadel goes by to
+    pick the instance and to write the issuer into tokens."""
+    return f"{answers['dns']['auth_host']}{https_suffix(answers)}"
 
 
 def grafana_url(answers: dict) -> str:
@@ -329,6 +394,8 @@ def public_hosts(answers: dict) -> list[str]:
     hosts = [answers["dns"]["api_host"], answers["dns"]["auth_host"]]
     if observability_enabled(answers) and grafana_host(answers):
         hosts.append(grafana_host(answers))
+    if temporal_ui_enabled(answers) and temporal_host(answers):
+        hosts.append(temporal_host(answers))
     return hosts
 
 

@@ -84,6 +84,16 @@ spec:
               value: {{ .Values.api.unlimitedOrgId | quote }}
             - name: SWARMFORGE_MEMBER_INVITES
               value: {{ include "swarmforge.memberInvites" . | quote }}
+            - name: SWARMFORGE_PLATFORM_ORG_ID
+              value: {{ .Values.api.platformOrgId | quote }}
+            {{- if .Values.observability.enabled }}
+            - name: SWARMFORGE_GRAFANA_URL
+              value: {{ include "swarmforge.publicURL" (dict "root" . "host" .Values.hosts.grafana) | quote }}
+            {{- end }}
+            {{- if include "swarmforge.ssoTemporal" . }}
+            - name: SWARMFORGE_TEMPORAL_UI_URL
+              value: {{ include "swarmforge.publicURL" (dict "root" . "host" .Values.hosts.temporal) | quote }}
+            {{- end }}
             # Org member management (/v1/members): the Zitadel service
             # account's token, read from this file on every call (no file:
             # /v1/members answers 501). See `members` in values.yaml.

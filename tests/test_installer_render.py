@@ -55,6 +55,22 @@ SECRETS = {
 }
 STATE = {"seed_pat_expires": "2030-01-01T00:00:00Z", "seed": {"org_id": "123"}}
 IMAGES = {"api": "swarmforge/api:abc", "worker": "swarmforge/worker:abc"}
+# After the single sign-on step set up both tools (installer/sso.py).
+SSO_SECRETS = {
+    **SECRETS,
+    "sso_grafana_client_secret": "grafana-client-secret",
+    "sso_temporal_client_secret": "temporal-client-secret",
+    "sso_temporal_cookie_secret": "k" * 32,
+}
+SSO_STATE = {
+    **STATE,
+    "seed": {"org_id": "123", "project_id": "p-1", "user_id": "u-1"},
+    "sso": {
+        "system_project_id": "p-sys",
+        "grafana": {"client_id": "g@sf", "url": "https://grafana.swarmforge.internal"},
+        "temporal": {"client_id": "t@sf", "url": "https://temporal.swarmforge.internal"},
+    },
+}
 
 
 # -- answers -------------------------------------------------------------
@@ -114,13 +130,13 @@ def referenced_variables() -> set[str]:
         for match in re.finditer(r"\$\{([A-Z0-9_]+)([^}]*)\}", path.read_text()):
             if not match.group(2).startswith(":-"):
                 names.add(match.group(1))
-    for caddyfile in ("Caddyfile", "Caddyfile.grafana"):
+    for caddyfile in ("Caddyfile", "Caddyfile.grafana", "Caddyfile.temporal"):
         names |= set(re.findall(r"\{\$([A-Z0-9_]+)\}", (COMPOSE / caddyfile).read_text()))
     return names
 
 
 def test_compose_env_provides_every_variable_the_files_need(tmp_path):
-    env = render.compose_env(answers(), SECRETS, STATE, tmp_path, IMAGES)
+    env = render.compose_env(answers(), SSO_SECRETS, SSO_STATE, tmp_path, IMAGES)
     missing = referenced_variables() - set(env)
     assert not missing, f"compose files read variables the installer doesn't set: {missing}"
 
@@ -179,7 +195,7 @@ def test_caddy_tls_setting():
 
 
 # -- DNS -------------------------------------------------------------------
-def test_zone_file_answers_for_both_hosts():
+def test_zone_file_answers_for_every_host():
     zone = render.zone_file(answers(), serial=2026010101)
     assert "$ORIGIN swarmforge.internal." in zone
     assert "api IN A 192.168.50.10" in zone
@@ -207,7 +223,8 @@ def test_kubernetes_secret_has_every_key_the_chart_reads():
         used |= set(
             re.findall(r"secretKeyRef:\s*\n\s*name:[^\n]*\n\s*key:\s*([\w-]+)", path.read_text())
         )
-    secret = render.kubernetes_secret(answers(target="k3s"), SECRETS, "swarmforge")
+    # With the system tools' sign-in set up (the chart's `sso`).
+    secret = render.kubernetes_secret(answers(target="k3s"), SSO_SECRETS, "swarmforge")
     assert used, "no secretKeyRef found in the chart"
     assert used <= set(secret["stringData"])
 
@@ -351,9 +368,9 @@ def test_observability_answers_are_checked():
 
 def test_grafana_gets_a_name_a_certificate_and_a_record():
     a = answers()
-    assert config.public_hosts(a)[-1] == "grafana.swarmforge.internal"
+    assert "grafana.swarmforge.internal" in config.public_hosts(a)
     assert "grafana IN A 192.168.50.10" in render.zone_file(a, serial=1)
-    off = answers(observability={"enabled": False})
+    off = answers(observability={"enabled": False}, system_tools={"temporal_ui": False})
     assert config.public_hosts(off) == ["api.swarmforge.internal", "auth.swarmforge.internal"]
     assert "grafana" not in render.zone_file(off, serial=1)
 

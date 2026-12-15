@@ -1,7 +1,11 @@
 """Phase 9: how this deployment is currently reachable, and — when a
 Zitadel system user is configured — a way to add another address live.
 
-`GET /v1/deployment/settings` (admin): every issuer/host this API
+Everything here needs the `system_admin` role (a system administrator
+of this deployment, granted in the platform org — app/api/auth.py's
+`require_system_admin`); an organization admin gets 403.
+
+`GET /v1/deployment/settings` (system admin): every issuer/host this API
 currently accepts a login from (see app/api/config.py's
 `trusted_issuers`), plus either the command to add another one by hand
 (`scripts/dev_stack_up.sh`, which restarts Zitadel) or, when this
@@ -9,7 +13,10 @@ deployment has a Zitadel system user configured (see
 app/api/zitadel_system.py), confirmation that `POST
 /v1/deployment/domains` can add one with no restart at all.
 
-`POST /v1/deployment/domains` (admin): registers a new domain with the
+It also returns where the operations tools are (Grafana, the Temporal
+UI), which a system admin opens with the same login.
+
+`POST /v1/deployment/domains` (system admin): registers a new domain with the
 running Zitadel instance right now — no restart — then persists it
 (`Settings.deployment_state_path`) so this API's own token check trusts
 it immediately too, and keeps trusting it after this process restarts.
@@ -40,12 +47,13 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
 
-from app.api.auth import AuthContext, require_role
+from app.api.auth import ROLE_SCOPES, AuthContext, require_system_admin
 from app.api.config import Settings, get_settings
 from app.api.schemas import (
     DeploymentDomainCreate,
     DeploymentDomainCreated,
     DeploymentSettingsRead,
+    DeploymentTools,
 )
 from app.api.zitadel_system import DomainRejected, SystemApiNotConfigured, add_instance_domain
 from app.security.audit import audit_user_action
@@ -74,7 +82,7 @@ def _system_api_ready(settings: Settings) -> bool:
 
 @router.get("/v1/deployment/settings", response_model=DeploymentSettingsRead)
 async def get_deployment_settings(
-    user: AuthContext = Depends(require_role("admin")),
+    user: AuthContext = Depends(require_system_admin()),
 ) -> DeploymentSettingsRead:
     settings = get_settings()
     issuers = settings.trusted_issuers()
@@ -83,6 +91,10 @@ async def get_deployment_settings(
         api_base_urls=[_api_base_for(i) for i in issuers],
         add_domain_command="./scripts/dev_stack_up.sh <new-host-or-ip>",
         can_add_domain_live=_system_api_ready(settings),
+        tools=DeploymentTools(
+            grafana_url=settings.grafana_url or None,
+            temporal_ui_url=settings.temporal_ui_url or None,
+        ),
     )
 
 
@@ -103,7 +115,7 @@ def _persist_issuer(state_path: str, issuer: str) -> None:
 async def add_deployment_domain(
     body: DeploymentDomainCreate,
     request: Request,
-    user: AuthContext = Depends(require_role("admin")),
+    user: AuthContext = Depends(require_system_admin()),
 ) -> DeploymentDomainCreated:
     settings = get_settings()
     if not _system_api_ready(settings):
@@ -187,15 +199,16 @@ _PAGE = r"""<!doctype html>
 <body>
 <h1>Deployment settings</h1>
 <p>Shows how this API is currently reachable, and — when this
-deployment has a Zitadel system user configured — lets an admin add
-another address right now, with no restart.</p>
+deployment has a Zitadel system user configured — lets a system admin
+add another address right now, with no restart. Needs the
+<code>system_admin</code> role; an organization admin is not enough.</p>
 <div id="loginRow" style="display:none">
   <button id="login">Log in</button>
   <span style="color:#666"> — or paste a token instead:</span>
 </div>
-<label for="tok">Admin access token (Bearer)</label>
+<label for="tok">System admin access token (Bearer)</label>
 <input id="tok" type="password" autocomplete="off"
-  placeholder="paste an access token with the admin role">
+  placeholder="paste an access token with the system_admin role">
 <button id="load">Load</button>
 <div id="err"></div>
 <div id="out"></div>
@@ -203,7 +216,9 @@ another address right now, with no restart.</p>
 const LOGIN_CLIENT_ID = "__LOGIN_CLIENT_ID__";
 const ZITADEL_BASE = location.protocol + '//' + location.hostname + ':8081';
 const REDIRECT_URI = location.origin + location.pathname;
-const PKCE_SCOPE = 'openid profile email urn:zitadel:iam:org:project:roles ' +
+// The project doesn't assert roles by itself, so the sign-in asks for
+// each role by name; the token then carries the ones the user holds.
+const PKCE_SCOPE = 'openid profile email __ROLE_SCOPES__ ' +
   'urn:zitadel:iam:user:resourceowner urn:zitadel:iam:org:project:id:zitadel:aud';
 
 function b64url(bytes) {
@@ -351,11 +366,26 @@ function render() {
       '<div id="addErr"></div><div id="addOk"></div>'
     : '<h2>Add another address</h2><pre>' + lastData.add_domain_command + '</pre>';
   out.innerHTML =
+    '<h2>Operations tools</h2><ul id="tools"></ul>' +
     '<h2>Reachable at</h2><ul>' +
     lastData.api_base_urls.map(u => '<li><code>' + u + '</code></li>').join('') +
     '</ul><h2>Trusted token issuers</h2><ul>' +
     lastData.trusted_issuers.map(i => '<li><code>' + i + '</code></li>').join('') +
     '</ul>' + addSection;
+  const tools = document.getElementById('tools');
+  const links = [['Grafana (metrics, logs, traces, alerts)', (lastData.tools || {}).grafana_url],
+                 ['Temporal UI (workflows)', (lastData.tools || {}).temporal_ui_url]];
+  for (const [label, url] of links) {
+    const li = document.createElement('li');
+    if (url && /^https?:\/\//.test(url)) {
+      const a = document.createElement('a');
+      a.href = url; a.textContent = label; a.target = '_blank'; a.rel = 'noopener';
+      li.appendChild(a);
+    } else {
+      li.textContent = label + ': not set up on this deployment';
+    }
+    tools.appendChild(li);
+  }
   if (lastData.can_add_domain_live) {
     document.getElementById('add').onclick = addDomain;
   }
@@ -401,7 +431,8 @@ async function load() {
     });
     if (!res.ok) {
       err.textContent =
-        'Request failed: HTTP ' + res.status + ' (needs the admin role in some org).';
+        'Request failed: HTTP ' + res.status +
+        (res.status === 403 ? ' (needs the system_admin role).' : '.');
       return;
     }
     lastData = await res.json();
@@ -424,7 +455,9 @@ async def deployment_settings_page(request: Request) -> HTMLResponse:
     # Not a secret (see Settings.zitadel_login_client_id's docstring) —
     # still escaped, since it ends up inside a `<script>` string literal.
     escaped_client_id = client_id.replace("\\", "\\\\").replace('"', '\\"')
-    html = _PAGE.replace("__LOGIN_CLIENT_ID__", escaped_client_id)
+    html = _PAGE.replace("__LOGIN_CLIENT_ID__", escaped_client_id).replace(
+        "__ROLE_SCOPES__", ROLE_SCOPES
+    )
 
     # The page's own PKCE token exchange (login(), handleCallback() above)
     # calls Zitadel directly from the browser at this request's own host —

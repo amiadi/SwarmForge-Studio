@@ -138,7 +138,7 @@ Setting `SWARMFORGE_EXTERNAL_HOST` by hand and running `docker compose up -d` di
 
 That setting (and the login client id, and the system key env below) only lasts for the shell session that set it — a later plain `docker compose up -d` from a fresh shell drops it, and `/admin/deployment` starts returning `401` for the addresses that fell off the trusted list. Put whichever of these you rely on regularly in a local `.env` file (gitignored) next to `docker-compose.yml`, which Compose loads automatically, instead of re-exporting them by hand each time.
 
-`GET /v1/deployment/settings` (admin role; also at `/admin/deployment` as a small page) reports which addresses the running API currently trusts, from any of them — no more pasting a token by hand: the page's "Log in" button is a real OIDC client (Authorization Code + PKCE, registered by `deploy/ensure_login_app.py`) that signs you in and loads the page itself. See [`docs/integration/sample-login-app.md`](docs/integration/sample-login-app.md) if you want to log a person into your own client the same way — that app doubles as a template for exactly this.
+`GET /v1/deployment/settings` (system administrators only; also at `/admin/deployment` as a small page) reports which addresses the running API currently trusts, from any of them — no more pasting a token by hand: the page's "Log in" button is a real OIDC client (Authorization Code + PKCE, registered by `deploy/ensure_login_app.py`) that signs you in and loads the page itself. See [`docs/integration/sample-login-app.md`](docs/integration/sample-login-app.md) if you want to log a person into your own client the same way — that app doubles as a template for exactly this.
 
 For scripting or CI, where there's no browser to click "Log in" in, `./scripts/get_admin_token.sh [host]` runs the same kind of OIDC sign-in (device authorization, this time) from the terminal and prints an access token to use with `curl` or `httpie` directly.
 
@@ -161,7 +161,7 @@ A real public domain (TLS, one canonical hostname) is still a separate, later st
 ./install.sh
 ```
 
-The installer finds what the host already runs (Docker, Docker Swarm, k3s or a Kubernetes cluster), asks only what it can't work out itself (DNS, TLS certificate, Postgres), checks the host before changing anything, deploys the whole stack behind HTTPS, checks its health, and creates the first organization and admin. It can also provide its own private DNS zone and certificate authority without touching your network's DNS or firewall, and run fully unattended from an answers file. Monitoring comes with it: Grafana at its own address, showing metrics (Prometheus), logs (Loki) and traces (Tempo), with ready dashboards and alerts. See the [deployment guide](docs/deployment/README.md) and the [monitoring guide](docs/observability/README.md).
+The installer finds what the host already runs (Docker, Docker Swarm, k3s or a Kubernetes cluster), asks only what it can't work out itself (DNS, TLS certificate, Postgres), checks the host before changing anything, deploys the whole stack behind HTTPS, checks its health, and creates the first organization and admin. It can also provide its own private DNS zone and certificate authority without touching your network's DNS or firewall, and run fully unattended from an answers file. Monitoring comes with it: Grafana at its own address, showing metrics (Prometheus), logs (Loki) and traces (Tempo), with ready dashboards and alerts. System administrators sign in to Grafana and the Temporal UI with the same SwarmForge account they use everywhere else, and nobody else gets in. See the [deployment guide](docs/deployment/README.md), the [monitoring guide](docs/observability/README.md) and the [single sign-on guide](docs/deployment/sso.md).
 
 ## Project status and roadmap
 
@@ -217,6 +217,7 @@ To contribute code: fork the repository, create a branch, make your change with 
 - [Technical reference](docs/technical-reference.md): providers and credential types, orchestration internals, API endpoints, auth setup and configuration, connectors and plugins, personal service connections.
 - [Sample login app](docs/integration/sample-login-app.md): the Authorization Code + PKCE flow `/admin/deployment`'s "Log in" button uses, as a template for logging a person into your own client.
 - [Deployment](docs/deployment/README.md): installing on Docker, Docker Swarm, k3s or Kubernetes, DNS and TLS options, answers file, limits.
+- [One sign-in for the system tools](docs/deployment/sso.md): system administrators, and how Grafana and the Temporal UI sign in through Zitadel.
 - [Monitoring](docs/observability/README.md): Grafana, the dashboards and alerts, retention, and what telemetry never records.
 - [Security](docs/security/README.md): threat model, data inventory, key rotation, audit log, tool execution controls and a SOC 2 control mapping. To report a vulnerability, see [SECURITY.md](SECURITY.md).
 - [Roadmap](ROADMAP.md): what's done, what's next, and why.

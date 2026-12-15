@@ -3,7 +3,14 @@ SwarmForge Studio is deploying.
   API:     https://{{ .Values.hosts.api }}{{ if ne (int .Values.hosts.httpsPort) 443 }}:{{ .Values.hosts.httpsPort }}{{ end }}
   Sign-in: {{ include "swarmforge.authURL" . }}/ui/console
 {{- if .Values.observability.enabled }}
-  Grafana: https://{{ .Values.hosts.grafana }}{{ if ne (int .Values.hosts.httpsPort) 443 }}:{{ .Values.hosts.httpsPort }}{{ end }}  (user admin, password: grafana-admin-password in the Secret)
+{{- if include "swarmforge.ssoGrafana" . }}
+  Grafana: {{ include "swarmforge.publicURL" (dict "root" . "host" .Values.hosts.grafana) }}  (sign in as a system administrator)
+{{- else }}
+  Grafana: {{ include "swarmforge.publicURL" (dict "root" . "host" .Values.hosts.grafana) }}  (user admin, password: grafana-admin-password in the Secret)
+{{- end }}
+{{- end }}
+{{- if include "swarmforge.ssoTemporal" . }}
+  Temporal UI: {{ include "swarmforge.publicURL" (dict "root" . "host" .Values.hosts.temporal) }}  (sign in as a system administrator)
 {{- end }}
 
 Watch it come up:  kubectl -n {{ .Release.Namespace }} get pods -w

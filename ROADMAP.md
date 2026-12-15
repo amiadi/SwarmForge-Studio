@@ -294,14 +294,28 @@ Details and the known limits are in [docs/security](docs/security/README.md).
     and compose files, results in the Security tab; weekly as well.
   - `images.yml`: images with build provenance and an SBOM; on a version
     tag the Helm chart is also published to GHCR as an OCI chart.
-- Left for later: multi-node Swarm with shared storage, Grafana sign-in
-  through Zitadel, a highly available monitoring setup, read-only root
+- Left for later: multi-node Swarm with shared storage, a highly available monitoring setup, read-only root
   filesystems for the Temporal, Zitadel and app containers (flagged by
   Trivy), and the development `docker-compose.yml` still uses
   `auto-setup` and has no monitoring.
 
 ## Phase 7 — Productization
-- Billing/metering, usage dashboards, developer docs portal, onboarding flow
+- Goal: one web interface where a user or an org sets up everything,
+  and where system administrators also run the deployment itself
+  (Zitadel, Temporal, Grafana and the rest) without switching between
+  tools that each have their own login.
+- Done toward it:
+  - A separate `system_admin` role, counted only in the platform org,
+    for the deployment settings (`/v1/deployment/*`); org admins can't
+    change or remove a system administrator.
+  - One sign-in for Grafana and a new Temporal UI deployment
+    (`docs/deployment/sso.md`): both go through Zitadel and let in only
+    system administrators, on compose, Swarm, k3s/Kubernetes and Helm,
+    checked end to end in CI (`scripts/check_sso.sh`).
+  - Zitadel upgraded to v4.22.0 (fixes a critical Login V2 sign-in
+    bypass, CVE-2026-140412).
+- Next: billing/metering, usage dashboards, developer docs portal,
+  onboarding flow, and the web interface itself.
 
 ## Phase 8 — Personal connections to third-party services (first slice done)
 Added at Ami's request and built ahead of Phases 5–7: every user — in an
