@@ -66,9 +66,13 @@ class SmtpSettings:
     reply_to: str = ""
     tls: bool = True
 
-    def body(self) -> dict:
+    def body(self, with_password: bool = True) -> dict:
         """The request body Zitadel's admin API takes for adding or
-        updating an SMTP email provider (password as plain auth)."""
+        updating an SMTP email provider (password as plain auth).
+
+        An update leaves the password out: Zitadel sets it through its own
+        endpoint (set_password), because a config update that carries it
+        breaks Zitadel's smtp_configs projection on newer versions."""
         body: dict = {
             "senderAddress": self.sender_address,
             "senderName": self.sender_name,
@@ -78,6 +82,8 @@ class SmtpSettings:
             "replyToAddress": self.reply_to,
             "description": DESCRIPTION,
         }
+        if not with_password:
+            return body
         if self.user:
             body["plain"] = {"password": self.password}
         else:
@@ -150,7 +156,13 @@ def ensure(z: Zitadel, settings: SmtpSettings, test_to: str | None = None) -> st
     existing = find_provider(z)
     if existing:
         provider_id = str(existing["id"])
-        z.request("PUT", f"/admin/v1/email/smtp/{provider_id}", settings.body())
+        z.request("PUT", f"/admin/v1/email/smtp/{provider_id}", settings.body(with_password=False))
+        if settings.user:
+            z.request(
+                "PUT",
+                f"/admin/v1/email/smtp/{provider_id}/password",
+                {"password": settings.password},
+            )
         print(f"Updated the SMTP provider ({provider_id}): {settings.host}")
     else:
         _, created = z.request("POST", "/admin/v1/email/smtp", settings.body())
@@ -159,8 +171,21 @@ def ensure(z: Zitadel, settings: SmtpSettings, test_to: str | None = None) -> st
 
     if test_to:
         print(f"Sending a test email to {test_to}...")
-        z.request("POST", f"/admin/v1/email/smtp/{provider_id}/_test", {"receiverAddress": test_to})
-        print("Test email sent.")
+        status, _ = z.request(
+            "POST",
+            f"/admin/v1/email/smtp/{provider_id}/_test",
+            {"receiverAddress": test_to},
+            ok=(501,),
+        )
+        if status == 501:
+            # Some Zitadel versions don't implement the test call; any
+            # other failure (a wrong password, say) still stops here.
+            print(
+                "This Zitadel version can't send a test email (501), so the settings "
+                "weren't tested. Invite someone to check that email goes out."
+            )
+        else:
+            print("Test email sent.")
 
     if existing and existing.get("state") == ACTIVE:
         print("It was already the active email provider.")

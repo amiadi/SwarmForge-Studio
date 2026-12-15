@@ -19,11 +19,18 @@ SECRET = "abcd efgh ijkl mnop"
 
 
 class FakeZitadel:
-    def __init__(self, *, sender_must_match: bool = False, test_fails: bool = False) -> None:
+    def __init__(
+        self,
+        *,
+        sender_must_match: bool = False,
+        test_fails: bool = False,
+        test_unimplemented: bool = False,
+    ) -> None:
         self.providers: dict[str, dict] = {}
         self.calls: list[tuple[str, str, dict | None]] = []
         self.sender_must_match = sender_must_match
         self.test_fails = test_fails
+        self.test_unimplemented = test_unimplemented
         self.tests_sent: list[str] = []
         self._n = 0
 
@@ -45,6 +52,10 @@ class FakeZitadel:
             return self._ok({"id": pid})
         if path.startswith("/admin/v1/email/smtp/") and path.endswith("/_test"):
             pid = path.split("/")[5]
+            if self.test_unimplemented:
+                return httpx.Response(
+                    501, json={"message": "Not Implemented"}, request=httpx.Request(method, url)
+                )
             if self.test_fails:
                 return httpx.Response(
                     400,
@@ -54,9 +65,17 @@ class FakeZitadel:
             self.tests_sent.append(json["receiverAddress"])
             assert pid in self.providers
             return self._ok({})
+        if path.startswith("/admin/v1/email/smtp/") and path.endswith("/password"):
+            assert method == "PUT"
+            self.providers[path.split("/")[5]]["_auth"] = {"password": json["password"]}
+            return self._ok({})
         if path.startswith("/admin/v1/email/smtp/") and method == "PUT":
+            # A config update that carries the password breaks newer
+            # Zitadels' smtp_configs projection: it goes on its own call.
+            assert "plain" not in json and "password" not in json
             pid = path.split("/")[5]
-            self.providers[pid] = self._view(pid, json, self.providers[pid]["state"])
+            old = self.providers[pid]
+            self.providers[pid] = dict(self._view(pid, json, old["state"]), _auth=old["_auth"])
             return self._ok({})
         if path.endswith("/_activate"):
             pid = path.split("/")[4]
@@ -146,6 +165,25 @@ def test_rerun_updates_the_same_provider(fake, password_file):
     assert fake.providers["p1"]["state"] == "EMAIL_PROVIDER_ACTIVE"
     # Already active: not activated a second time.
     assert [p for _, p, _ in fake.calls].count("/admin/v1/email/p1/_activate") == 1
+
+
+def test_an_update_sets_the_password_through_its_own_call(fake, password_file, tmp_path):
+    assert ensure_smtp.main(["--gmail", "me@gmail.com", "--password-file", password_file]) == 0
+    new_password = tmp_path / "new"
+    new_password.write_text("qrst uvwx yzab cdef\n")
+    assert ensure_smtp.main(["--gmail", "me@gmail.com", "--password-file", str(new_password)]) == 0
+    assert fake.providers["p1"]["_auth"] == {"password": "qrstuvwxyzabcdef"}
+    assert ("PUT", "/admin/v1/email/smtp/p1/password") in [(m, p) for m, p, _ in fake.calls]
+
+
+def test_a_zitadel_without_the_test_call_still_activates(fake, password_file, capsys):
+    fake.test_unimplemented = True
+    code = ensure_smtp.main(
+        ["--gmail", "me@gmail.com", "--password-file", password_file, "--test-to", "t@x.org"]
+    )
+    assert code == 0
+    assert fake.providers["p1"]["state"] == "EMAIL_PROVIDER_ACTIVE"
+    assert "can't send a test email" in capsys.readouterr().out
 
 
 def test_failed_test_email_leaves_it_inactive_and_redacts(fake, password_file, monkeypatch, capsys):

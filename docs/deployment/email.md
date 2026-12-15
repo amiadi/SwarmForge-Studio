@@ -62,7 +62,9 @@ git). Then:
 
 The first command sets up Zitadel's mail server, sends a test email
 (when `--test-to` is given) and activates it only if the test went
-through. It needs an instance admin token: it uses `ZITADEL_SEED_PAT`
+through. Some Zitadel versions can't send a test email (they answer
+501); then it says so and activates it untested, so invite someone to
+check. It needs an instance admin token: it uses `ZITADEL_SEED_PAT`
 when set, otherwise it runs `scripts/get_admin_token.sh` (a device login
 you approve in the browser). Re-running `dev_stack_up.sh` switches the
 API to `SWARMFORGE_MEMBER_INVITES=email`.
