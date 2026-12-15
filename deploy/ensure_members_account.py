@@ -52,7 +52,7 @@ import json
 import os
 import sys
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
@@ -165,7 +165,7 @@ def ensure_instance_role(pat: str, user_id: str) -> None:
     _log(f"Instance role {ROLE} set")
 
 
-def list_tokens(pat: str, account: Account) -> list[dict]:
+def list_pats(pat: str, account: Account) -> list[dict]:
     _, body = _request(
         pat,
         "POST",
@@ -184,7 +184,7 @@ def _parse_time(value: str) -> datetime:
         tz = rest[len(digits) :]
         value = f"{head}.{digits[:6]}{tz}"
     parsed = datetime.fromisoformat(value)
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 
 def soonest_expiry(tokens: list[dict]) -> datetime | None:
@@ -193,7 +193,7 @@ def soonest_expiry(tokens: list[dict]) -> datetime | None:
 
 
 def create_token(pat: str, account: Account, days: int) -> tuple[str, str, str]:
-    expires = (datetime.now(UTC) + timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    expires = (datetime.now(timezone.utc) + timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
     _, result = _request(
         pat,
         "POST",
@@ -207,12 +207,13 @@ def create_token(pat: str, account: Account, days: int) -> tuple[str, str, str]:
 
 def revoke_other_tokens(pat: str, account: Account, keep: str) -> int:
     removed = 0
-    for token in list_tokens(pat, account):
-        if token.get("id") and token["id"] != keep:
+    for entry in list_pats(pat, account):
+        pat_id = entry.get("id")
+        if pat_id and pat_id != keep:
             _request(
                 pat,
                 "DELETE",
-                f"/management/v1/users/{account.user_id}/pats/{token['id']}",
+                f"/management/v1/users/{account.user_id}/pats/{pat_id}",
                 ok=(404,),
                 org_id=account.org_id or None,
             )
@@ -338,8 +339,8 @@ def run(store, args: argparse.Namespace, admin: str) -> dict:
         _log("The current token no longer signs in as the service account (expired or revoked).")
 
     if args.if_needed and current_account and not args.force:
-        expiry = soonest_expiry(list_tokens(current, current_account))
-        if expiry and expiry - datetime.now(UTC) > timedelta(days=args.renew_days):
+        expiry = soonest_expiry(list_pats(current, current_account))
+        if expiry and expiry - datetime.now(timezone.utc) > timedelta(days=args.renew_days):
             _log(f"The token of {USERNAME} is valid until {expiry:%Y-%m-%d}: nothing to do.")
             return {
                 "changed": False,
@@ -393,7 +394,12 @@ def main(argv: list[str] | None = None) -> None:
     where.add_argument(
         "--json", action="store_true", help="print the result (and a new token) as one JSON line"
     )
-    where.add_argument("--k8s-secret", help="Kubernetes Secret to keep the token in (key: token)")
+    where.add_argument(
+        "--k8s-secret",
+        dest="k8s_store",
+        metavar="NAME",
+        help="Kubernetes Secret to keep the token in (key: token)",
+    )
     parser.add_argument("--k8s-rollout", help="Deployment to restart after a new token")
     parser.add_argument("--days", type=int, default=365, help="token lifetime (default 365)")
     parser.add_argument("--world-readable", action="store_true")
@@ -416,8 +422,8 @@ def main(argv: list[str] | None = None) -> None:
 
     if args.json:
         store = EnvStore()
-    elif args.k8s_secret:
-        store = KubernetesSecretStore(args.k8s_secret, args.k8s_rollout)
+    elif args.k8s_store:
+        store = KubernetesSecretStore(args.k8s_store, args.k8s_rollout)
     else:
         store = FileStore(Path(args.out), args.world_readable)
 

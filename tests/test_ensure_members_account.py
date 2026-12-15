@@ -11,7 +11,7 @@ from __future__ import annotations
 import base64
 import json
 import stat
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
@@ -45,7 +45,7 @@ class FakeZitadel:
 
     def add_pat(self, token: str, days: float) -> None:
         self._n += 1
-        expires = datetime.now(UTC) + timedelta(days=days)
+        expires = datetime.now(timezone.utc) + timedelta(days=days)
         self.pats[token] = {"id": f"pat{self._n}", "expirationDate": _iso(expires)}
 
     def _who(self, bearer: str) -> str | None:
@@ -149,7 +149,9 @@ def test_a_valid_token_far_from_expiry_changes_nothing(zitadel, monkeypatch, cap
     zitadel.add_pat("current", days=200)
     result, _ = run_json(monkeypatch, capsys, current="current")
     assert result["changed"] is False and "token" not in result
-    assert result["expires"].startswith((datetime.now(UTC) + timedelta(days=200)).strftime("%Y"))
+    assert result["expires"].startswith(
+        (datetime.now(timezone.utc) + timedelta(days=200)).strftime("%Y")
+    )
     assert list(zitadel.pats) == ["current"]
     # Nothing was asked of the admin token at all.
     assert all(who != "admin" for _, _, who in zitadel.calls)
@@ -290,6 +292,6 @@ def test_kubernetes_secret_mode_creates_then_keeps_then_renews(zitadel, monkeypa
 
 def test_zitadels_nanosecond_times_are_read():
     assert ema._parse_time("2027-01-02T03:04:05.123456789Z") == datetime(
-        2027, 1, 2, 3, 4, 5, 123456, tzinfo=UTC
+        2027, 1, 2, 3, 4, 5, 123456, tzinfo=timezone.utc
     )
     assert ema._parse_time("2027-01-02T03:04:05Z").year == 2027

@@ -57,7 +57,12 @@ user_id=$(zitadel POST /management/v1/users/machine \
 zitadel POST "/management/v1/users/$user_id/grants" \
     "{\"projectId\": \"$PROJECT_ID\", \"roleKeys\": [\"admin\"]}" >/dev/null
 zitadel PUT "/management/v1/users/$user_id/secret" '{}' >"$work/client"
-scope="openid urn:zitadel:iam:org:project:id:$PROJECT_ID:aud urn:zitadel:iam:org:project:roles urn:zitadel:iam:user:resourceowner"
+# A machine user signs in for itself (no application), so it asks for
+# the roles by name: the role scope and the roles of the projects in its
+# audience.
+scope="openid urn:zitadel:iam:org:project:id:$PROJECT_ID:aud urn:zitadel:iam:org:project:roles"
+scope="$scope urn:zitadel:iam:org:projects:roles urn:zitadel:iam:org:project:role:admin"
+scope="$scope urn:zitadel:iam:user:resourceowner"
 # shellcheck disable=SC2086
 curl -fsS $opts -u "$(jq -r .clientId "$work/client"):$(jq -r .clientSecret "$work/client")" \
     --data-urlencode grant_type=client_credentials --data-urlencode "scope=$scope" \
@@ -75,7 +80,13 @@ members() {
 
 code=$(members GET "")
 if [ "$code" != 200 ]; then
-    echo "GET /v1/members answered $code:"; cat "$work/out"; echo; exit 1
+    echo "GET /v1/members answered $code:"; cat "$work/out"; echo
+    # The names of the token's claims (no values) and the role claims, to
+    # see why. The token is the check's own throwaway user's.
+    sed 's/^Authorization: Bearer //' "$user_header" | cut -d. -f2 | tr '_-' '/+' |
+        { b=$(cat); while [ $((${#b} % 4)) -ne 0 ]; do b="$b="; done; printf '%s' "$b"; } |
+        base64 -d 2>/dev/null | jq '{claims: keys, roles: with_entries(select(.key | test("roles")))}' || true
+    exit 1
 fi
 jq -e --arg id "$user_id" 'map(.user_id) | index($id) != null' "$work/out" >/dev/null
 echo "GET /v1/members: $(jq length "$work/out") member(s), the signed-in admin among them"
