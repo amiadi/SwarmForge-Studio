@@ -95,8 +95,12 @@ client_id=$(jq -r .clientId "$work/app.json")
 
 # shellcheck disable=SC2086
 login_uid=$(curl -fsS -H "@$login_header" $opts "$auth/auth/v1/users/me" | jq -r .user.id)
-scope="openid urn:zitadel:iam:org:project:id:$PROJECT_ID:aud urn:zitadel:iam:org:project:roles"
-scope="$scope urn:zitadel:iam:user:resourceowner"
+# The project doesn't assert roles by itself (projectRoleAssertion is
+# off), so the sign-in asks for each role by name, as a front end would;
+# Zitadel then puts the user's roles in the claim the API reads.
+scope="openid urn:zitadel:iam:org:project:id:$PROJECT_ID:aud urn:zitadel:iam:user:resourceowner"
+scope="$scope urn:zitadel:iam:org:project:role:admin urn:zitadel:iam:org:project:role:editor"
+scope="$scope urn:zitadel:iam:org:project:role:viewer"
 # The sign-in: an authorization request on behalf of the login client
 # (as the login page does), a session from the user's password, the
 # request finished with that session, and the code traded for a token.
@@ -137,7 +141,7 @@ claims() {
         base64 -d 2>/dev/null
 }
 
-# Zitadel applies a new role grant a moment later, so sign in again until
+# A new role grant can take a moment to apply, so sign in again until
 # the token carries the role.
 tries=0
 until sign_in && claims | jq -e '."urn:zitadel:iam:org:project:roles".admin' >/dev/null 2>&1; do
