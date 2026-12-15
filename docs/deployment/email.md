@@ -132,7 +132,13 @@ and never prints the password. Zitadel refuses a sender address outside
 the instance's domains when its domain policy requires that; the script
 checks that first and says so.
 
-The invitation email links to Zitadel's own invite page on the auth
-host. `SWARMFORGE_ZITADEL_INVITE_URL` points the link at another page
-instead. The email's wording is edited in Zitadel's console (Default
+The invitation email links to Zitadel's own invite page, on the address
+the API reaches Zitadel by (its issuer). With `./install.sh` and Helm
+that is already the public auth host. The dev stack's issuer is
+`localhost`, so `dev_stack_up.sh` sets `SWARMFORGE_ZITADEL_PUBLIC_URL`
+to the first address it was given (`./scripts/dev_stack_up.sh
+192.168.1.50` gives `http://192.168.1.50:8081`), or to
+`SWARMFORGE_PUBLIC_HOST` when that is set, and invitation links open
+there. `SWARMFORGE_ZITADEL_INVITE_URL` points the link at another page
+altogether. The email's wording is edited in Zitadel's console (Default
 settings, Message texts).

@@ -246,6 +246,9 @@ services:
       SWARMFORGE_ZITADEL_API_TOKEN_PATH: /run/secrets/zitadel-members/members.pat
       SWARMFORGE_ZITADEL_API_URL: http://zitadel:8080
       SWARMFORGE_MEMBER_INVITES: ${SWARMFORGE_MEMBER_INVITES:-link}
+      # Where invitation links point (dev_stack_up.sh sets it to the LAN
+      # address or domain it was given; empty: the issuer, localhost).
+      SWARMFORGE_ZITADEL_PUBLIC_URL: ${SWARMFORGE_ZITADEL_PUBLIC_URL:-}
       # Phase 4, both optional: SWARMFORGE_SECRETS_KEY encrypts
       # connector credentials (GitHub/Slack tokens) at rest — generate
       # with `python -c "from cryptography.fernet import Fernet;

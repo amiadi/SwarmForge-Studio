@@ -136,6 +136,19 @@ fi
 export SWARMFORGE_MEMBER_INVITES
 echo "==> Member invitations: $SWARMFORGE_MEMBER_INVITES"
 
+# Where links in invitations point. Zitadel's ExternalDomain stays
+# localhost, so without this an invitation opens http://localhost:8081,
+# which works only on this machine. SWARMFORGE_PUBLIC_HOST picks the
+# address; otherwise the first one given after localhost.
+public_host="${SWARMFORGE_PUBLIC_HOST:-}"
+if [ -z "$public_host" ] && [ "${#domains[@]}" -gt 1 ]; then
+	public_host="${domains[1]}"
+fi
+if [ -n "$public_host" ]; then
+	export SWARMFORGE_ZITADEL_PUBLIC_URL="http://$public_host:8081"
+	echo "==> Invitation links open on $SWARMFORGE_ZITADEL_PUBLIC_URL"
+fi
+
 echo "==> Starting the rest of the stack (ExternalDomain stays $primary; API trusts: ${domains[*]})"
 export SWARMFORGE_EXTERNAL_HOST="$primary"
 export SWARMFORGE_ZITADEL_EXTRA_ISSUERS="$extra_issuers"

@@ -380,9 +380,18 @@ class ZitadelMembers:
         )
         return member, created
 
+    def _public_invite_page(self) -> str | None:
+        """Zitadel's own invite page at the address people's browsers
+        reach it on, when that differs from the one the API talks to
+        (SWARMFORGE_ZITADEL_PUBLIC_URL; the dev stack sets it to its LAN
+        address or domain)."""
+        public = self.settings.zitadel_public_url
+        return f"{public.rstrip('/')}/ui/login/user/invite" if public else None
+
     async def send_invitation(self, user_id: str) -> str | None:
         """Has Zitadel email an invitation (`email` mode), or returns a
         link the admin can pass on themselves (`link` mode)."""
+        public_page = None if self.settings.zitadel_invite_url else self._public_invite_page()
         if self.settings.member_invites == "link":
             result = await self._call(
                 "POST", f"/v2/users/{user_id}/invite_code", {"returnCode": {}}, in_org=False
@@ -390,6 +399,9 @@ class ZitadelMembers:
             code = result.get("inviteCode")
             if not code:
                 return None
+            if public_page:
+                query = urlencode({"userID": user_id, "code": code, "orgID": self.org_id})
+                return f"{public_page}?{query}"
             template = self.settings.zitadel_invite_url or (
                 f"{self.settings.zitadel_issuer.rstrip('/')}/ui/v2/login/verify"
             )
@@ -400,11 +412,16 @@ class ZitadelMembers:
         send_code: dict[str, str] = {"applicationName": "SwarmForge Studio"}
         if self.settings.zitadel_invite_url:
             # The emailed link opens the same page a link-mode link does.
-            # Without it, Zitadel links to its own hosted invite page.
             template = self.settings.zitadel_invite_url
             send_code["urlTemplate"] = (
                 f"{template}{'&' if '?' in template else '?'}"
                 "userId={{.UserID}}&code={{.Code}}&orgId={{.OrgID}}&invite=true"
+            )
+        elif public_page:
+            # Zitadel's own invite page, on the public address. Without
+            # this, Zitadel links to the address the API called it on.
+            send_code["urlTemplate"] = (
+                f"{public_page}?userID={{{{.UserID}}}}&code={{{{.Code}}}}&orgID={{{{.OrgID}}}}"
             )
         await self._call(
             "POST", f"/v2/users/{user_id}/invite_code", {"sendCode": send_code}, in_org=False

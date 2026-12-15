@@ -89,6 +89,11 @@ class Settings(BaseSettings):
     # hosted login at the issuer, /ui/v2/login/verify. Email mode: unset
     # means Zitadel's own invite page; set, the emailed link points here.
     zitadel_invite_url: str | None = None
+    # Zitadel's address as people's browsers reach it, when it differs
+    # from the issuer the API uses (the dev stack's issuer is localhost;
+    # scripts/dev_stack_up.sh sets this to its LAN address or domain).
+    # Set, invitation links open Zitadel's invite page there.
+    zitadel_public_url: str | None = None
 
     # The OIDC app /admin/deployment's "Log in" button uses (Authorization
     # Code + PKCE, no secret — see deploy/ensure_login_app.py, which

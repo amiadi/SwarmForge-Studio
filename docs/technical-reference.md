@@ -410,7 +410,11 @@ switch to `email` (the setting's own default). `link` sends no mail: the invite
 call returns `invite_link` for the admin to pass on. The emailed link
 opens Zitadel's own invite page and `link` opens Zitadel's hosted login
 (`/ui/v2/login/verify`); `SWARMFORGE_ZITADEL_INVITE_URL` points either
-elsewhere.
+elsewhere. `SWARMFORGE_ZITADEL_PUBLIC_URL` is Zitadel's address as
+browsers reach it when that differs from the issuer (the dev stack's
+issuer is `localhost`; `dev_stack_up.sh` sets it to the LAN address or
+domain it was given): links then open Zitadel's invite page
+(`/ui/login/user/invite`) there.
 
 **Setup.** The API needs a Zitadel service account with the instance
 role `IAM_USER_MANAGER` and a Personal Access Token for it:
