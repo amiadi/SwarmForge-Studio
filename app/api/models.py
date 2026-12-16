@@ -67,6 +67,9 @@ class SwarmDefinition(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
     runs: Mapped[list["Run"]] = relationship(back_populates="swarm", cascade="all, delete-orphan")
+    schedules: Mapped[list["Schedule"]] = relationship(
+        back_populates="swarm", cascade="all, delete-orphan"
+    )
 
 
 class Run(Base):
@@ -92,12 +95,63 @@ class Run(Base):
     # Who started it (migration 0009): a Zitadel user id, or None for a
     # run started by an inbound webhook or before this column existed.
     started_by: Mapped[str | None] = mapped_column(String(255), default=None)
-    # "api" (a person, in the web interface or with a token) or "webhook".
+    # "api" (a person, in the web interface or with a token), "webhook",
+    # "github", "slack", or "schedule" (migration 0010).
     trigger: Mapped[str | None] = mapped_column(String(40), default=None)
+    # The schedule that started it (migration 0010), when one did. Not a
+    # foreign key: deleting a schedule keeps the runs it started.
+    schedule_id: Mapped[str | None] = mapped_column(String(36), default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
     swarm: Mapped[SwarmDefinition] = relationship(back_populates="runs")
+
+
+class Schedule(Base):
+    """When a swarm runs by itself (migration 0010): a task, which saved
+    model credential to use, and when.
+
+    The schedule itself lives in Temporal (a Temporal Schedule with the
+    id `swarmforge-schedule-<id>`, app/api/schedules.py); this row is
+    the source of truth Temporal's copy is rebuilt from, and what the
+    worker reads each time the schedule fires
+    (app/durable/scheduled_activity.py), so an edit here takes effect
+    on the next firing without touching anything already running.
+
+    `spec` is what the person chose, as JSON: `{"kind": "once", "date":
+    "2027-01-05", "time": "09:00"}`, `{"kind": "daily", "time": ...}`,
+    `{"kind": "weekly", "days": [0, 4], "time": ...}` (0 is Sunday),
+    `{"kind": "monthly", "day": 1, "time": ...}`, or `{"kind": "cron",
+    "cron": "*/30 8-18 * * 0-4"}`; all read in `timezone`.
+
+    `credential_id` is a saved model credential of the same scope, or
+    None for the scope's default one at the time it fires. A schedule
+    never holds a key. `created_by` is who the runs are started as.
+    """
+
+    __tablename__ = "schedules"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid_str)
+    org_id: Mapped[str] = mapped_column(String(255), index=True)
+    swarm_id: Mapped[str] = mapped_column(
+        ForeignKey("swarm_definitions.id", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(200))
+    task: Mapped[str] = mapped_column(Text)
+    credential_id: Mapped[str | None] = mapped_column(String(36), default=None)
+    spec: Mapped[dict] = mapped_column(JSON)
+    timezone: Mapped[str] = mapped_column(String(64))
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_by: Mapped[str | None] = mapped_column(String(255), default=None)
+    last_run_id: Mapped[str | None] = mapped_column(String(36), default=None)
+    last_fired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    # Why the last firing started no run (no saved key, the tool policy
+    # refused it, the previous run was still going), or None.
+    last_error: Mapped[str | None] = mapped_column(Text, default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    swarm: Mapped[SwarmDefinition] = relationship(back_populates="schedules")
 
 
 class RunEvent(Base):

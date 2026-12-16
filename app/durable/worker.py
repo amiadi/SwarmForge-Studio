@@ -26,6 +26,8 @@ from temporalio.worker.workflow_sandbox import SandboxedWorkflowRunner, SandboxR
 
 from app.durable.activities import resolve_route, run_agent_step
 from app.durable.codec import data_converter
+from app.durable.scheduled_activity import start_scheduled_run
+from app.durable.scheduled_workflow import ScheduledRunWorkflow
 from app.durable.workflows import SwarmWorkflow
 from app.observability import (
     configure_logging,
@@ -95,8 +97,9 @@ async def main() -> None:
     worker = Worker(
         client,
         task_queue=TASK_QUEUE,
-        workflows=[SwarmWorkflow],
-        activities=[run_agent_step, resolve_route],
+        # ScheduledRunWorkflow: a schedule firing (app/api/schedules.py).
+        workflows=[SwarmWorkflow, ScheduledRunWorkflow],
+        activities=[run_agent_step, resolve_route, start_scheduled_run],
         workflow_runner=workflow_runner(),
     )
     await worker.run()
