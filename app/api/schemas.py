@@ -199,6 +199,12 @@ class RunRead(BaseModel):
     error: str | None
     credential_id: str | None = None
     swarm_version: int | None = None
+    # Who started it (a Zitadel user id) and how ("api" or "webhook");
+    # None for runs from before these were recorded.
+    started_by: str | None = None
+    trigger: str | None = None
+    # Filled in only by the org-wide list (GET /v1/runs).
+    swarm_name: str | None = None
     created_at: datetime
     updated_at: datetime
 

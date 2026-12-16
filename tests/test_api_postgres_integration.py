@@ -241,3 +241,45 @@ async def test_run_events_are_written_in_order_and_listed_by_org_against_real_po
         assert await service.list_run_events(session, "org-other", run_id) == []
         later = await service.list_run_events(session, "org-pg-test", run_id, after=events[9].id)
         assert [e.data["n"] for e in later] == list(range(10, 20))
+
+
+async def test_org_wide_run_list_search_and_cancelled_against_real_postgres(
+    postgres_session_factory,
+):
+    """The web interface's runs list (GET /v1/runs): text search with
+    `%` and `_` taken as text, the `cancelled` status, newest first."""
+    async with postgres_session_factory() as session:
+        swarm = await service.create_swarm(
+            session,
+            "org-pg-runs",
+            SwarmDefinitionCreate(
+                name="pg-runs-swarm",
+                agents=[AgentConfigIn(name="planner", model="m", system_prompt="s")],
+            ),
+        )
+        base = datetime.now(timezone.utc)
+        for i, (task, status) in enumerate(
+            [("plain task", RunStatus.succeeded), ("50% done_now", RunStatus.cancelled)]
+        ):
+            session.add(
+                Run(
+                    org_id="org-pg-runs",
+                    swarm_id=swarm.id,
+                    task=task,
+                    status=status,
+                    started_by="u1",
+                    created_at=base.replace(microsecond=i),
+                    updated_at=base,
+                )
+            )
+        await session.commit()
+
+    async with postgres_session_factory() as session:
+        newest_first = await service.list_runs(session, "org-pg-runs")
+        assert [r.task for r in newest_first] == ["50% done_now", "plain task"]
+        found = await service.list_runs(session, "org-pg-runs", search="0% DONE_")
+        assert [r.task for r in found] == ["50% done_now"]
+        assert await service.list_runs(session, "org-pg-runs", search="5_%") == []
+        cancelled = await service.list_runs(session, "org-pg-runs", status=RunStatus.cancelled)
+        assert len(cancelled) == 1
+        assert await service.count_runs(session, "org-pg-runs", started_by="u1") == 2

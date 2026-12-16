@@ -393,8 +393,9 @@ async def test_a_user_with_no_org_and_no_roles_can_still_connect(
     result = await _connect_slack(api_client, fake_services, headers=headers)
     assert result["provider"] == "slack"
     assert len((await api_client.get("/v1/me/integrations", headers=headers)).json()) == 1
-    # ...but nothing org-scoped opens up for them.
-    assert (await api_client.get("/v1/swarms", headers=headers)).status_code == 403
+    # ...but nothing org-scoped opens up for them (their personal space
+    # has swarms of its own, but no org connections).
+    assert (await api_client.get("/v1/connections", headers=headers)).status_code == 403
 
 
 async def test_disconnect_revokes_and_deletes(api_client, fake_services):

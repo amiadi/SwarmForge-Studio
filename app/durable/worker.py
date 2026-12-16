@@ -67,6 +67,11 @@ async def main() -> None:
     plugin_tools = load_tool_plugins()
     if plugin_tools:
         logger.info("loaded tool plugins: %s", ", ".join(plugin_tools))
+    # So the web interface can offer these tools by name (app/tools/
+    # catalog.py); the API process never loads them itself.
+    from app.tools.catalog import publish as publish_tool_catalog
+
+    await publish_tool_catalog()
     from app.security.sandbox_check import report
 
     lines, sandbox_ok = report()

@@ -193,7 +193,7 @@ async def _run_and_post_to_slack(
             for _ in range(60):  # poll up to ~60s; see _sync_run_from_temporal's write-through
                 await asyncio.sleep(1)
                 run = await service.get_run(session, connection.org_id, run.id)
-                if run.status in (service.RunStatus.succeeded, service.RunStatus.failed):
+                if run.status not in service.ACTIVE_RUN_STATUSES:
                     break
 
         slack = SlackConnector(secret_payload["bot_token"])

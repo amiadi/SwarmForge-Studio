@@ -14,7 +14,7 @@ It first replays the run's events so far, so a viewer who opens a run
 midway (or after it ended) sees it from the start. A client that
 reconnects with a `Last-Event-ID` header, or `?after=<id>`, gets only
 what came after that id. The stream closes after the run reaches
-`succeeded` or `failed`, with every agent event already sent before the
+`succeeded`, `failed` or `cancelled`, with every agent event already sent before the
 final `run` event. Between events it sends a `: keep-alive` comment now
 and then so idle proxies don't drop the connection.
 
@@ -42,30 +42,114 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.api import service
-from app.api.auth import AuthContext, require_role
+from app.api.auth import AuthContext, require_role_or_personal
 from app.api.config import get_settings
 from app.api.db import get_session, get_session_factory
+from app.api.models import RunStatus, SwarmDefinition
 from app.api.ratelimit import limit_api_requests
 from app.api.schemas import RunEventRead, RunRead
-from app.api.service import NotFoundError
+from app.api.service import NotFoundError, RunNotActiveError
+from app.security.audit import audit_user_action
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(
-    prefix="/v1/runs", tags=["runs"], dependencies=[Depends(limit_api_requests)]
-)
+router = APIRouter(prefix="/v1/runs", tags=["runs"], dependencies=[Depends(limit_api_requests)])
+
+
+TOTAL_COUNT_HEADER = "X-Total-Count"
+DEFAULT_PAGE_SIZE = 50
+MAX_PAGE_SIZE = 500
+
+
+@router.get("", response_model=list[RunRead])
+async def list_runs(
+    response: Response,
+    status: RunStatus | None = Query(None),
+    swarm_id: str | None = Query(None, max_length=36),
+    mine: bool = Query(False, description="only runs the caller started"),
+    q: str | None = Query(None, max_length=200, description="text in the run's task"),
+    limit: int = Query(DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
+    offset: int = Query(0, ge=0),
+    session: AsyncSession = Depends(get_session),
+    user: AuthContext = Depends(require_role_or_personal("viewer")),
+) -> list[RunRead]:
+    """Every run in the caller's org (or personal space), newest first,
+    with each run's swarm name. The total that match is in
+    `X-Total-Count`."""
+    started_by = user.user_id if mine else None
+    search = q or None
+    runs = await service.list_runs(
+        session,
+        user.org_id,
+        status=status,
+        swarm_id=swarm_id,
+        started_by=started_by,
+        search=search,
+        limit=limit,
+        offset=offset,
+    )
+    total = await service.count_runs(
+        session,
+        user.org_id,
+        status=status,
+        swarm_id=swarm_id,
+        started_by=started_by,
+        search=search,
+    )
+    response.headers[TOTAL_COUNT_HEADER] = str(total)
+    swarm_ids = {run.swarm_id for run in runs}
+    names: dict[str, str] = {}
+    if swarm_ids:
+        rows = await session.execute(
+            select(SwarmDefinition.id, SwarmDefinition.name).where(
+                SwarmDefinition.org_id == user.org_id, SwarmDefinition.id.in_(swarm_ids)
+            )
+        )
+        names = {row.id: row.name for row in rows}
+    return [
+        RunRead.model_validate(run).model_copy(update={"swarm_name": names.get(run.swarm_id)})
+        for run in runs
+    ]
+
+
+@router.post("/{run_id}/cancel", response_model=RunRead)
+async def cancel_run(
+    run_id: str,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    user: AuthContext = Depends(require_role_or_personal("editor")),
+) -> RunRead:
+    """Stops a run that is still going. The agent turn under way may
+    finish, but no next turn starts; the run ends as `cancelled`. A run
+    that already ended answers 409."""
+    try:
+        run = await service.cancel_run(session, user.org_id, run_id)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except RunNotActiveError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    await audit_user_action(
+        request,
+        user,
+        "run.cancel",
+        resource_type="run",
+        resource_id=run.id,
+        details={"swarm_id": run.swarm_id},
+    )
+    return RunRead.model_validate(run)
 
 
 @router.get("/{run_id}", response_model=RunRead)
 async def get_run(
     run_id: str,
     session: AsyncSession = Depends(get_session),
-    user: AuthContext = Depends(require_role("viewer")),
+    user: AuthContext = Depends(require_role_or_personal("viewer")),
 ) -> RunRead:
     try:
         run = await service.get_run(session, user.org_id, run_id)
@@ -86,7 +170,7 @@ async def get_run_timeline(
     after: int = Query(0, ge=0),
     limit: int = Query(MAX_TIMELINE_PAGE, ge=1, le=MAX_TIMELINE_PAGE),
     session: AsyncSession = Depends(get_session),
-    user: AuthContext = Depends(require_role("viewer")),
+    user: AuthContext = Depends(require_role_or_personal("viewer")),
 ) -> list[RunEventRead]:
     try:
         await service.get_run(session, user.org_id, run_id)
@@ -103,7 +187,7 @@ async def stream_run_events(
     last_event_id: str | None = Header(None, alias="Last-Event-ID"),
     session: AsyncSession = Depends(get_session),
     session_factory: async_sessionmaker[AsyncSession] = Depends(get_session_factory),
-    user: AuthContext = Depends(require_role("viewer")),
+    user: AuthContext = Depends(require_role_or_personal("viewer")),
 ) -> StreamingResponse:
     try:
         run = await service.get_run(session, user.org_id, run_id)
@@ -144,7 +228,7 @@ async def _new_agent_events(
 
 
 def _is_finished(run: RunRead) -> bool:
-    return run.status in (service.RunStatus.succeeded, service.RunStatus.failed)
+    return run.status not in service.ACTIVE_RUN_STATUSES
 
 
 async def _run_events(
@@ -190,9 +274,7 @@ async def _run_events(
                 sent_any = True
                 yield chunk
             async with session_factory() as session:
-                current = RunRead.model_validate(
-                    await service.get_run(session, org_id, initial.id)
-                )
+                current = RunRead.model_validate(await service.get_run(session, org_id, initial.id))
             if _is_finished(current):
                 # The last agent's events are written before its turn
                 # returns, so they're all stored by now.

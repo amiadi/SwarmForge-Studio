@@ -34,6 +34,7 @@ from app.api.config import get_settings
 from app.api.db import get_session_factory
 from app.api.ratelimit import limit_api_requests
 from app.api.routers import (
+    account,
     admin,
     connections,
     deployment,
@@ -42,9 +43,12 @@ from app.api.routers import (
     runs,
     security,
     swarms,
+    tools,
+    web,
     webhooks,
 )
 from app.api.routers import integrations as integrations_router
+from app.api.routers import me as me_router
 from app.observability import configure_logging, instrument_fastapi, setup_telemetry
 from app.observability.http import RequestContextMiddleware
 from app.security.headers import SecurityHeadersMiddleware
@@ -96,6 +100,10 @@ app.include_router(integrations_router.public_router)
 app.include_router(security.router)
 app.include_router(deployment.router)
 app.include_router(admin.router)
+app.include_router(me_router.router)
+app.include_router(account.router)
+app.include_router(tools.router)
+app.include_router(web.router)
 instrument_fastapi(app)
 
 
