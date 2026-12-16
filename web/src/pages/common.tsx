@@ -69,13 +69,15 @@ export function ErrorNote({ error, onRetry }: { error: unknown; onRetry?: () => 
 const STATUS_CLASS: Record<RunStatus, string> = {
   pending: "part",
   running: "ok live",
-  completed: "ok",
+  succeeded: "ok",
   failed: "need",
   cancelled: "mut",
 };
 
 export function StatusBadge({ status }: { status: RunStatus }) {
   const { t } = useI18n();
+  // A status this version doesn't know shows as it is, not as a crash.
+  if (!(status in STATUS_CLASS)) return <span className="badge mut">{status}</span>;
   return <span className={`badge ${STATUS_CLASS[status]}`}>{t(`st_${status}` as Key)}</span>;
 }
 

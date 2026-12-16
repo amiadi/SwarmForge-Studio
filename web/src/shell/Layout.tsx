@@ -9,6 +9,7 @@ import { useSession } from "../lib/session";
 import type { Space } from "../lib/types";
 import { Icon } from "./icons";
 import { GROUPS, visibleNav } from "./nav";
+import { PageBoundary } from "./PageBoundary";
 import { Palette } from "./Palette";
 import { applyTheme, loadTheme } from "./theme";
 import type { Theme } from "./theme";
@@ -231,7 +232,9 @@ export function Layout() {
           <strong>{spaceLabel(session.current, t) || t("appName")}</strong>
         </div>
         <main id="main" tabIndex={-1}>
-          <Outlet />
+          <PageBoundary key={location.pathname}>
+            <Outlet />
+          </PageBoundary>
         </main>
       </div>
       <nav className="mbar" aria-label={t("menu")}>

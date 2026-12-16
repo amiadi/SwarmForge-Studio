@@ -37,7 +37,7 @@ export interface Swarm {
   updated_at: string;
 }
 
-export type RunStatus = "pending" | "running" | "completed" | "failed" | "cancelled";
+export type RunStatus = "pending" | "running" | "succeeded" | "failed" | "cancelled";
 
 export interface Run {
   id: string;

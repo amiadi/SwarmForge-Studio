@@ -67,6 +67,12 @@ export const S = {
   retry: ["לנסות שוב", "Try again"],
   readOnly: ["יש לך הרשאת צפייה בלבד במרחב הזה.", "You can only view in this space."],
   notFound: ["העמוד לא נמצא", "Page not found"],
+  pageFailed: ["משהו בעמוד הזה נכשל", "Something on this page failed"],
+  pageFailedHint: [
+    "שאר הממשק עובד. אפשר לטעון את העמוד מחדש או לעבור לעמוד אחר.",
+    "The rest of the interface still works. Reload the page or go to another one.",
+  ],
+  reloadPage: ["לטעון מחדש", "Reload"],
   noAccess: ["אין לך גישה למרחב הזה.", "You have no access to this space."],
   name: ["שם", "Name"],
   description: ["תיאור", "Description"],
@@ -162,7 +168,7 @@ export const S = {
   shownOf: ["{shown} מתוך {total}", "{shown} of {total}"],
   st_pending: ["ממתינה", "Waiting"],
   st_running: ["רצה", "Running"],
-  st_completed: ["הסתיימה", "Done"],
+  st_succeeded: ["הסתיימה", "Done"],
   st_failed: ["נכשלה", "Failed"],
   st_cancelled: ["נעצרה", "Stopped"],
   // Run view
