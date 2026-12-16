@@ -175,6 +175,52 @@ Endpoints:
   JSON list (oldest first, up to 1000 a page), for loading a finished
   run's history in one request
 
+### Scheduled runs
+
+A swarm can run by itself on a schedule (`app/api/schedules.py`,
+`app/api/routers/schedules.py`, migration 0010). Each schedule is a row
+in `schedules` (task, saved `credential_id` or none for the scope's
+default, `spec`, `timezone`, `enabled`, `created_by`, and what its last
+firing did) and a Temporal Schedule with the id
+`swarmforge-schedule-<id>`. Temporal's copy holds only the timing and
+the row's id, never the task or a key; it is rebuilt from the row every
+time the row's timing, time zone or pause state is saved, and a change
+Temporal refuses isn't saved (`503` if Temporal can't be reached, `400`
+if it refuses the spec).
+
+`spec` is one of `{"kind": "once", "date": "YYYY-MM-DD", "time":
+"HH:MM"}` (a calendar spec with one remaining action), `{"kind":
+"daily", "time"}`, `{"kind": "weekly", "days": [0-6], "time"}` (0 is
+Sunday, as in Temporal), `{"kind": "monthly", "day": 1-31, "time"}` and
+`{"kind": "cron", "cron": "<5 fields>"}`, all read in `timezone` (an
+IANA name). Overlap policy skip; catch-up window 15 minutes.
+
+When it fires, Temporal starts `ScheduledRunWorkflow`
+(`app/durable/scheduled_workflow.py`) on the swarm task queue; its one
+activity, `start_scheduled_run` (`app/durable/scheduled_activity.py`,
+registered on the worker), reads the row and calls the same
+`service.start_run` as the API, with the worker's own Temporal client,
+`owner_user_id=created_by`, `trigger="schedule"` and the run's
+`schedule_id`. It skips the firing, and says why in the row's
+`last_error` and the audit log (`schedule.fire`, actor `system`), when
+the run it started last is still going, or no run can start (no
+credential, the tool policy, the swarm gone); a firing whose row is gone
+deletes its Temporal schedule. Deleting a swarm deletes its schedules.
+
+Endpoints (`viewer` reads, `editor` changes; all in the audit log as
+`schedule.create`/`update`/`delete`):
+- `GET /v1/swarms/{id}/schedules` — each with `next_runs` (up to three,
+  from Temporal), `last_run_id`, `last_run_status`, `last_fired_at`,
+  `last_error`, and `scheduler`: `ok`, `missing` (Temporal lost it;
+  `PATCH` with `{}` recreates it) or `unreachable`
+- `POST /v1/swarms/{id}/schedules` — `{name, task, spec, timezone,
+  credential_id?, enabled?}`; a one-time schedule must be in the future
+- `PATCH /v1/swarms/{id}/schedules/{sid}` — only the fields sent;
+  `{"enabled": false}` pauses, `true` resumes
+- `DELETE /v1/swarms/{id}/schedules/{sid}`
+- `POST /v1/swarms/{id}/schedules/{sid}/run` — start its task now, as
+  the caller
+
 ### Live agent events
 
 Each agent turn runs as one Temporal activity, so the activity itself

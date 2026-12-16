@@ -100,6 +100,48 @@ meantime. If someone did, the form says so and loads their version,
 so no change is lost silently. **Delete** is refused while the swarm
 has runs that are still going.
 
+## Schedules
+
+A saved swarm's page has a **Schedules** section: the swarm runs by
+itself at the times chosen there, with a task and a model key chosen
+there too. **New schedule** asks for:
+
+- a name and the task;
+- the model key (the space's default at the time it fires, if none is
+  chosen);
+- when: **Once** (a date and a time), **Every day** (a time), **On
+  chosen days of the week** (the days, Sunday first, and a time),
+  **Every month** (a day of the month and a time; a month without that
+  day, such as April 31, is skipped) or **Cron expression (advanced)**
+  (five fields: minute, hour, day of month, month, day of week, where 0
+  is Sunday; for example `*/30 8-18 * * 0-4` is every half hour from
+  8:00 to 18:00, Sunday to Thursday);
+- the time zone the times are read in, the browser's by default
+  (`Asia/Jerusalem` in Israel); daylight saving time is taken care of.
+
+Each schedule shows its times in words, when it runs next (in the
+browser's time zone) and its last run with that run's status. **Run
+now** starts the task at once and opens the run; **Pause** and
+**Resume** stop and restart it; **Edit** and **Delete** do what they
+say. Viewers see the schedules without the buttons.
+
+A run a schedule started is marked **Scheduled** in **Runs** and on its
+own page, and is started as the person who made the schedule (**Run
+now**: as the person who pressed it). When a schedule fires but can't
+start a run, it says why under the schedule, for example no saved
+model key, a tool the organization's policy now blocks, or the run it
+started last time still going (that firing is skipped, so runs never
+pile up). Every change to a schedule and every firing is in the
+**Audit log**.
+
+Temporal keeps the timing. If its server or every worker is down when
+a schedule is due, the run still starts if they come back within 15
+minutes; later than that, that firing is skipped. If Temporal can't be
+reached the list says so instead of showing the next run, and saving a
+schedule is refused until it can. A schedule Temporal no longer has is
+marked, with a **Recreate** button. Deleting a swarm deletes its
+schedules.
+
 ## Runs
 
 **Runs** lists every run in the space, newest first, with filters for
@@ -360,11 +402,16 @@ the API; see `web/README.md`.
      both in the **Audit log**; check the log is intact.
   6. Add an incoming webhook, call its address with a task, see the
      run start, and remove the connection.
+  7. On a swarm, add a schedule for two minutes from now with a saved
+     key, see its next run, wait for the run (marked **Scheduled** in
+     **Runs**), then pause it and delete it.
 
 `scripts/check_web.sh` runs these checks by script after an install,
 in CI (compose, Swarm, k3d) and on lab-station: the page and its
 security headers, a real sign-in through the installation's Zitadel,
-the API calls behind each page, the account page, and, with the same
+the API calls behind each page, a swarm's schedules (one that fires
+every minute is fired by the real Temporal and handled by the worker,
+then paused and deleted with its swarm), the account page, and, with the same
 user made an org admin, the organization pages: inviting, changing a
 role, the tool policy (put back as it was), adding and removing
 webhooks, the audit log and its chain, and handing over the admin

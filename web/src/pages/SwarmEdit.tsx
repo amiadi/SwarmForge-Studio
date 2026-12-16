@@ -10,6 +10,7 @@ import { useSession } from "../lib/session";
 import type { Agent, Swarm, Tool } from "../lib/types";
 import { ErrorNote, Loading, PageHead } from "./common";
 import { ModelField, useLocalServers } from "./ModelField";
+import { SwarmSchedules } from "./Schedules";
 
 const blankAgent = (n: number): Agent => ({
   name: `agent-${n}`,
@@ -254,6 +255,7 @@ export function SwarmEdit() {
           </div>
         </fieldset>
       </form>
+      {!isNew && id && <SwarmSchedules swarmId={id} canEdit={session.canEdit} />}
     </div>
   );
 }

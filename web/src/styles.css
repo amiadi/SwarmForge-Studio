@@ -227,3 +227,9 @@ tr.open > td { background: var(--soft); }
 .panel.result .rich { font-size: 16px; }
 .ev .evbody { margin-top: 6px; background: var(--soft); border-radius: 8px; padding: 8px 11px; max-height: 360px; overflow: auto; font-size: 14px; }
 .ev .evbody .rich code, .ev .evbody .rich pre.code { background: var(--panel); }
+
+/* A swarm's schedules (pages/Schedules.tsx) */
+ul.schedules { list-style: none; margin: 0; padding: 0; }
+ul.schedules .muted { margin: 6px 0 10px; }
+ul.schedules .note { margin: 10px 0 0; }
+.hint code { font-size: 12px; background: var(--soft); padding: 0 4px; border-radius: 4px; }
