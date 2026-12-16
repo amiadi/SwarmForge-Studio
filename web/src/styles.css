@@ -203,3 +203,27 @@ label.field > span { display: block; font-weight: 600; font-size: 13px; margin-b
 .note p { margin: 0 0 6px; }
 textarea.in.pat { font-family: var(--mono); direction: ltr; text-align: left; }
 tr.open > td { background: var(--soft); }
+
+/* A model's words: run result and agent answers (lib/richtext.tsx). */
+.rich { overflow-wrap: anywhere; line-height: 1.65; }
+.rich > * { margin: 0; }
+.rich > * + * { margin-top: 10px; }
+.rich h3 { font-size: 17px; }
+.rich h4 { font-size: 15px; }
+.rich ul, .rich ol { padding-inline-start: 22px; }
+.rich li + li { margin-top: 4px; }
+.rich[dir], .rich [dir="rtl"] { text-align: start; }
+.rich code { font-family: var(--mono); font-size: 0.88em; background: var(--soft); border-radius: 5px; padding: 1px 5px; unicode-bidi: isolate; }
+.rich pre.code { background: var(--soft); border-radius: 8px; padding: 8px 11px; overflow: auto; text-align: left; font-size: 13px; }
+.rich pre.code code { background: none; padding: 0; }
+.rich blockquote { border-inline-start: 3px solid var(--line); padding-inline-start: 12px; color: var(--mut); }
+.rich hr { border: 0; border-top: 1px solid var(--line); }
+.rich a { color: var(--acc); }
+.rich .tablewrap { overflow-x: auto; }
+.rich table { border-collapse: collapse; font-size: 14px; }
+.rich th, .rich td { border: 1px solid var(--line); padding: 5px 9px; text-align: start; vertical-align: top; }
+.rich th { background: var(--soft); font-weight: 600; }
+.panel.result { border-color: var(--acc); margin-bottom: 12px; }
+.panel.result .rich { font-size: 16px; }
+.ev .evbody { margin-top: 6px; background: var(--soft); border-radius: 8px; padding: 8px 11px; max-height: 360px; overflow: auto; font-size: 14px; }
+.ev .evbody .rich code, .ev .evbody .rich pre.code { background: var(--panel); }

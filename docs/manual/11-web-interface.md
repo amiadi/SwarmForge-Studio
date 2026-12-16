@@ -117,6 +117,15 @@ the page reconnects and carries on from the last event it saw. A
 finished run shows the same steps from its history. **Stop run** stops a
 run that is still going, after asking.
 
+The result sits at the top of the page, with a **Copy** button. It and
+the model's answers are shown formatted: headings, lists, bold, code
+blocks, quotes, tables and links (only `http`/`https`, opened in a new
+tab), from the Markdown the model wrote; nothing in them runs as HTML.
+Each paragraph, list or table is set right to left when most of its
+letters are Hebrew or Arabic and left to right otherwise, so a Hebrew
+answer reads from the right and an English one from the left on the
+same page. Tool arguments and results stay as plain left-to-right text.
+
 ## Model keys
 
 **Model keys** holds the space's saved model credentials (chapter 7):

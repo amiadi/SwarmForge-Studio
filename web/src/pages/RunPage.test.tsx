@@ -51,7 +51,7 @@ describe("run page", () => {
       ],
     });
     renderAt("/runs/r1");
-    expect(await screen.findByText("All sorted.")).toBeInTheDocument();
+    expect(await screen.findByText("All sorted.")).toHaveAttribute("dir", "ltr");
     expect(screen.getByText("Done")).toBeInTheDocument();
     expect(await screen.findByText("Sorted.")).toBeInTheDocument();
   });
