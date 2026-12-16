@@ -7,16 +7,19 @@ import { ApiError, setSignedOutHandler } from "./lib/api";
 import { finishSignIn, getTokens, loadConfig, signIn } from "./lib/auth";
 import type { WebConfig } from "./lib/auth";
 import { I18nProvider, useI18n } from "./lib/i18n";
-import { SessionProvider } from "./lib/session";
+import { SessionProvider, useSession } from "./lib/session";
 import { Account } from "./pages/Account";
+import { Audit } from "./pages/Audit";
 import { Connections } from "./pages/Connections";
 import { Home } from "./pages/Home";
+import { Members } from "./pages/Members";
 import { ModelKeys } from "./pages/ModelKeys";
 import { RunNew } from "./pages/RunNew";
 import { RunView } from "./pages/RunView";
 import { Runs } from "./pages/Runs";
 import { SwarmEdit } from "./pages/SwarmEdit";
 import { Swarms } from "./pages/Swarms";
+import { ToolPolicy } from "./pages/ToolPolicy";
 import { Layout } from "./shell/Layout";
 
 const BASE = import.meta.env.BASE_URL; // "/app/"
@@ -116,6 +119,24 @@ function SignedIn({ children }: { children: ReactNode }) {
   return <SessionProvider>{children}</SessionProvider>;
 }
 
+/** The organization pages: an admin of an org space, else a plain note
+ * (the API refuses anyway; this says why). */
+export function OrgAdmin({ children }: { children: ReactNode }) {
+  const { t } = useI18n();
+  const session = useSession();
+  if (session.loading) return null;
+  if (session.isPersonal || !session.isAdmin) {
+    return (
+      <div className="wrap">
+        <div className="note" role="status">
+          <span className="grow">{t(session.isPersonal ? "orgOnlyPage" : "adminOnlyPage")}</span>
+        </div>
+      </div>
+    );
+  }
+  return <>{children}</>;
+}
+
 export function NotFound() {
   const { t } = useI18n();
   return (
@@ -153,6 +174,9 @@ export function AppRoutes() {
         <Route path="keys" element={<ModelKeys />} />
         <Route path="connections" element={<Connections />} />
         <Route path="account" element={<Account />} />
+        <Route path="members" element={<OrgAdmin><Members /></OrgAdmin>} />
+        <Route path="policy" element={<OrgAdmin><ToolPolicy /></OrgAdmin>} />
+        <Route path="audit" element={<OrgAdmin><Audit /></OrgAdmin>} />
         <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>

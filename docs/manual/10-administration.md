@@ -17,6 +17,7 @@ at `https://api.<domain>/docs`. The examples below use
 | Invite someone | `POST /v1/members/invitations` with `{"email", "role", "given_name"?, "family_name"?}` |
 | Send the invitation again | `POST /v1/members/{user_id}/invitation` |
 | Change a role | `PATCH /v1/members/{user_id}` with `{"role"}` |
+| Hand over the admin role (you keep editor or viewer) | `POST /v1/members/{user_id}/handover` with `{"your_role"}` |
 | Remove someone | `DELETE /v1/members/{user_id}` (add `?delete_user=true` to delete their account too, only if it belongs to your org) |
 
 The last admin can't be demoted or removed, and an email that belongs

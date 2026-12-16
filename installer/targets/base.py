@@ -55,8 +55,22 @@ def seed_args(answers: dict) -> list[str]:
 
 
 # What the Dockerfile copies (keep in step with it and .dockerignore).
-IMAGE_SOURCES = ("Dockerfile", "pyproject.toml", "alembic.ini", "app", "migrations", "deploy")
-IMAGE_EXCLUDE = ("deploy/helm",)
+IMAGE_SOURCES = (
+    "Dockerfile",
+    "pyproject.toml",
+    "alembic.ini",
+    "app",
+    "migrations",
+    "deploy",
+    "web",
+)
+IMAGE_EXCLUDE = (
+    "deploy/helm",
+    "web/node_modules",
+    "web/dist",
+    "web/test-results",
+    "web/playwright-report",
+)
 
 
 def source_hash(repo: Path) -> str:

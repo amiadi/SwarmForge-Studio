@@ -453,6 +453,54 @@ async def test_zitadel_refusing_the_service_account_is_a_502_without_the_token(
     assert "wrong" not in resp.text and "test-pat" not in resp.text
 
 
+# --- handing over the admin role ---------------------------------------------------
+
+
+async def test_handover_makes_them_admin_and_the_caller_steps_down(api_client, zitadel):
+    zitadel.add_user("u-ed", "ed@example.com", ORG, role="editor")
+    resp = await api_client.post("/v1/members/u-ed/handover", json={"your_role": "viewer"})
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["new_admin"]["role"] == "admin" and body["new_admin"]["email"] == "ed@example.com"
+    assert body["you"]["role"] == "viewer" and body["you"]["is_you"] is True
+    assert zitadel.roles_of("u-ed") == ["admin"]
+    assert zitadel.roles_of("user-test") == ["viewer"]
+    event = (await _audit(api_client, "member.handover"))[0]
+    assert event["outcome"] == "success"
+    assert event["details"]["their_previous_role"] == "editor"
+    assert event["details"]["your_role"] == "viewer"
+
+
+async def test_handover_keeps_editor_by_default(api_client, zitadel):
+    zitadel.add_user("u-v", "v@example.com", ORG, role="viewer")
+    resp = await api_client.post("/v1/members/u-v/handover", json={})
+    assert resp.status_code == 200
+    assert zitadel.roles_of("user-test") == ["editor"]
+
+
+async def test_handover_to_yourself_or_a_stranger_changes_nothing(api_client, zitadel):
+    resp = await api_client.post("/v1/members/user-test/handover", json={})
+    assert resp.status_code == 409
+    zitadel.add_user("u-out", "out@example.com", OTHER_ORG, role="viewer")
+    assert (await api_client.post("/v1/members/u-out/handover", json={})).status_code == 404
+    assert zitadel.roles_of("user-test") == ["admin"]
+    assert zitadel.roles_of("u-out") == ["viewer"]
+    events = await _audit(api_client, "member.handover")
+    assert {e["outcome"] for e in events} == {"denied"}
+
+
+async def test_handover_is_for_admins_and_cant_make_you_admin_again(
+    api_client, make_token, zitadel
+):
+    zitadel.add_user("u-v", "v@example.com", ORG, role="viewer")
+    editor = _auth(make_token(roles=("editor",), user_id="u-ed"))
+    resp = await api_client.post("/v1/members/u-v/handover", json={}, headers=editor)
+    assert resp.status_code == 403
+    resp = await api_client.post("/v1/members/u-v/handover", json={"your_role": "admin"})
+    assert resp.status_code == 422
+    assert zitadel.roles_of("u-v") == ["viewer"]
+
+
 # --- system administrators ---------------------------------------------------------
 
 

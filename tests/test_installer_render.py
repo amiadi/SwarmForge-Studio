@@ -285,6 +285,24 @@ def test_image_tag_follows_the_source(tmp_path):
     assert source_hash(REPO) == source_hash(REPO)
 
 
+def test_image_tag_follows_the_web_interface(tmp_path):
+    # The image also carries the built web interface, so a change under
+    # web/ alone must give a new tag; build output and installs don't count.
+    from installer.targets.base import source_hash
+
+    (tmp_path / "Dockerfile").write_text("FROM x\n")
+    (tmp_path / "web" / "src").mkdir(parents=True)
+    (tmp_path / "web" / "src" / "App.tsx").write_text("export const a = 1;\n")
+    first = source_hash(tmp_path)
+    for junk in ("node_modules/x/index.js", "dist/index.html"):
+        path = tmp_path / "web" / junk
+        path.parent.mkdir(parents=True)
+        path.write_text("x\n")
+    assert source_hash(tmp_path) == first
+    (tmp_path / "web" / "src" / "App.tsx").write_text("export const a = 2;\n")
+    assert source_hash(tmp_path) != first
+
+
 def test_failing_containers_picks_the_ones_to_read_logs_from():
     import json
 

@@ -1,11 +1,12 @@
 # 11. The web interface: users and organizations
 
-**Status: Partial.** The first part is built: signing in, switching
-between spaces, swarms, runs, model keys, connections and the account
-security page. The organization pages (members, tool policy, audit
-log), teams, personal API keys, an organization's own identity system
-and sign-up come in the next parts of stage 3, and appear in the menu
-as "soon" until then. Until a page exists, the same task is done
+**Status: Partial.** Built so far: signing in, switching between
+spaces, swarms, runs, model keys, connections, the account security
+page, and the organization pages (members and invitations, handing
+over the admin role, tool policy, audit log, and adding and removing
+the organization's connections). Teams and permissions, personal API
+keys, an organization's own identity system and sign-up come in the
+next parts of stage 3. Until a page exists, the same task is done
 through the API (chapter 10).
 
 The goal: one interface where a user or an organization sets up and
@@ -131,8 +132,104 @@ been registered with shows "not set up on this server".
 **Updates** lists what the connected services sent recently.
 
 In an organization's space, **Organization connections** lists the
-org's own connectors (GitHub, Slack, webhooks) for reading. Changing
-them is done through the API for now (chapter 10).
+org's own connectors. Editors add them with **New connection**; only
+admins remove them. There are four kinds:
+
+- **GitHub**: a swarm reviews each pull request that is opened. It
+  needs a GitHub token and a webhook secret (the page makes one up at
+  random). After saving, the page shows the address and the secret to
+  set in the repository's webhook settings.
+- **Slack**: starts a swarm from Slack. It needs the Slack app's bot
+  token and signing secret, and shows the address for the app's event
+  settings.
+- **Incoming webhook**: another system starts a swarm by sending
+  `POST` with `{"task": "..."}` to an address that holds its own
+  secret. The page shows the address **only once**, right after it is
+  made; afterwards only its fingerprint is kept, so a lost address
+  means deleting the connection and adding a new one.
+- **Outgoing webhook**: the system calls an address when any run of
+  the organization ends, with the run's id, status and result.
+
+For the three kinds that start a swarm, the form also picks the model
+key the runs use (the space's default when left empty). Tokens and
+secrets are stored encrypted and never shown again.
+
+## The organization pages
+
+An organization's admins see three more pages in the menu, under
+**Organization**. Other members and the personal space don't (a
+personal space has no members, policy or shared log); if they open the
+address anyway, the page says why.
+
+### Members and invitations
+
+The list shows each member's name, address and role, marks "you" and
+any system admin, and members who aren't active.
+
+- **Invite**: an email address and a role (viewer, editor or admin),
+  and a name if wanted. A person new to the system gets an account in
+  the organization and an invitation by mail. Where the server sends
+  no mail (invitations as links, see [the members guide](../deployment/members.md)),
+  the page shows the invitation link to send yourself; it works once.
+  Someone who already has an account in this organization just gets
+  access. Someone from another organization is refused.
+- **Role**: changed in place. A role change applies the next time that
+  person signs in, since a signed-in browser keeps the roles it signed
+  in with (chapter 6).
+- **Send invitation again**, and **Remove from the organization**,
+  which takes away access and keeps the account, unless "also delete
+  the account" is ticked (only for an account made in this
+  organization).
+- **Hand over admin**: makes another member an admin, and the admin
+  who hands over picks the role they keep (editor or viewer). The new
+  admin is made first and the old one steps down second, so the
+  organization always has an admin. The handing-over admin signs in
+  again for the new role to apply; the page offers that.
+
+An admin's own role doesn't change from the list, only by handing
+over, and the last admin can't be removed or made something else. A
+system admin's role is changed only by another system admin.
+
+This page goes through Zitadel with the member management service
+account. Where it isn't set up, the page says so and that, for now,
+invitations and roles are handled in Zitadel's console.
+
+### Tool policy
+
+Which tools the organization's agents may use (chapter 8):
+
+- **Which tools are allowed**: any tool, or only those in a list
+  (`*` matches anything, for example `slack_*`), plus tools that are
+  never allowed, which wins over the list. The page lists the tools
+  installed now, to copy names from.
+- **Capabilities no tool may have**, such as network access, writing
+  in another service or starting other programs. These are what a
+  tool's author declares; the server's sandbox enforces separately.
+- **Limits**: the longest call to a tool and its longest output. Empty
+  keeps the system's limit; these can only lower it.
+- **Where network tools may connect**: no extra limit, or only the
+  hosts in a list (`api.example.com`, `*.example.com`). An empty list
+  blocks them all.
+
+**Save** replaces the whole policy, and **Remove the policy** goes back
+to every tool allowed. A change applies to runs that start afterwards;
+a swarm that names a tool the policy refuses is refused when it is
+saved.
+
+### Audit log
+
+Every change in the organization, newest first: when, who (by name,
+for members), the action, whether it worked, and what it was about.
+Filters for the action (`member.*` for everything about members), the
+outcome, and a range of days stay in the address, so a filtered view
+can be shared with another admin. Opening an entry shows its details,
+the address and browser it came from, and its fingerprint.
+
+**Check the log is intact** walks the whole chain (each entry is
+signed together with the one before it) and shows the fingerprint of
+the last entry. Keep that fingerprint outside the system, for example
+in a ticket: later checks prove that nothing up to it was changed.
+Reading the log and checking it are themselves recorded.
 
 ## My account
 
@@ -178,6 +275,12 @@ data, in Hebrew unless marked:
 - [The swarm list, in English](../screenshots/13-swarms-en.png)
 - [My account, in English](../screenshots/14-account-en.png)
 - [Home on a phone, with the bottom bar](../screenshots/15-home-phone-he.png)
+- [Members and invitations, with the invite form open](../screenshots/16-members-he.png)
+- [Handing over the organization's admin role](../screenshots/17-handover-he.png)
+- [Tool policy](../screenshots/18-tool-policy-he.png)
+- [The audit log, with the chain check](../screenshots/19-audit-he.png)
+- [Adding an organization connection](../screenshots/20-org-connections-he.png)
+- [Members and invitations, in English](../screenshots/21-members-en.png)
 
 ## Deploying the interface
 
@@ -231,9 +334,17 @@ the API; see `web/README.md`.
   3. Create a small swarm, start a run with a saved key, and watch its
      steps arrive live; stop a second run while it is going.
   4. On **My account**, list the signed-in places.
+  5. As an org admin, invite someone, change their role, and find
+     both in the **Audit log**; check the log is intact.
+  6. Add an incoming webhook, call its address with a task, see the
+     run start, and remove the connection.
 
 `scripts/check_web.sh` runs these checks by script after an install,
 in CI (compose, Swarm, k3d) and on lab-station: the page and its
 security headers, a real sign-in through the installation's Zitadel,
-the API calls behind each page, and the account page. *Not yet done:
-a person going through the pages in a real browser.*
+the API calls behind each page, the account page, and, with the same
+user made an org admin, the organization pages: inviting, changing a
+role, the tool policy (put back as it was), adding and removing
+webhooks, the audit log and its chain, and handing over the admin
+role (after which, signed in again, the former admin is an editor).
+*Not yet done: a person going through the pages in a real browser.*

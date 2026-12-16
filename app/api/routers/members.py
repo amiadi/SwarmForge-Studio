@@ -9,9 +9,13 @@ space with no other members, so these calls answer 409 for them.
 A role change or removal reaches the member with their *next* token;
 a token they hold keeps its roles until it expires.
 
+Handing over: `POST /v1/members/{user_id}/handover` makes that member
+an admin and then gives the caller the role they chose (editor or
+viewer), so an org always has an admin while the role moves.
+
 Every change is written to the audit log: `member.invite`,
 `member.role_change`, `member.remove`, `member.invitation_resend`,
-including refusals.
+`member.handover`, including refusals.
 """
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -20,6 +24,8 @@ from app.api.auth import AuthContext, get_current_user, is_personal, require_rol
 from app.api.config import get_settings
 from app.api.ratelimit import limit_api_requests
 from app.api.schemas import (
+    MemberHandedOver,
+    MemberHandover,
     MemberInvitationSent,
     MemberInvite,
     MemberInvited,
@@ -263,3 +269,53 @@ async def resend_invitation(
         details={"invitation": "link" if link else "email"},
     )
     return MemberInvitationSent(user_id=user_id, invite_link=link)
+
+
+@router.post("/{user_id}/handover", response_model=MemberHandedOver)
+async def hand_over_admin(
+    user_id: str,
+    data: MemberHandover,
+    request: Request,
+    user: AuthContext = Depends(_org_admin),
+) -> MemberHandedOver:
+    """The new admin first, then the caller steps down: if the second
+    step fails, the org has two admins rather than none."""
+    client = _client(user)
+    details = {"your_role": data.your_role}
+    if user_id == user.user_id:
+        exc = MemberConflict("choose another member to hand the admin role to")
+        raise await _fail(request, user, "member.handover", exc, user_id, details)
+    try:
+        target = await client.get(user_id)
+        # The caller has to be a member here to step down: checked
+        # before anything changes.
+        await client.get(user.user_id)
+        if target.state == "inactive":
+            raise MemberConflict("this member is deactivated; activate them first")
+        new_admin, previous = await client.set_role(
+            user_id, "admin", by_system_admin=user.system_admin
+        )
+        you, _ = await client.set_role(
+            user.user_id, data.your_role, by_system_admin=user.system_admin
+        )
+    except (
+        MemberNotFound,
+        MemberProtected,
+        MemberConflict,
+        ZitadelError,
+        MembersNotConfigured,
+    ) as exc:
+        raise await _fail(request, user, "member.handover", exc, user_id, details) from exc
+    await audit_user_action(
+        request,
+        user,
+        "member.handover",
+        resource_type="member",
+        resource_id=user_id,
+        details={
+            "email": new_admin.email,
+            "their_previous_role": previous,
+            "your_role": data.your_role,
+        },
+    )
+    return MemberHandedOver(new_admin=_read(new_admin, user), you=_read(you, user))
