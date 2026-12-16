@@ -13,7 +13,7 @@ RUN npm ci --no-audit --no-fund
 COPY web ./
 RUN npm run build
 
-FROM python:3.12-slim AS base
+FROM python:3.15-slim AS base
 WORKDIR /app
 COPY pyproject.toml ./
 COPY app ./app
