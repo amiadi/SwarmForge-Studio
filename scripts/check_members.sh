@@ -182,7 +182,17 @@ members() {
         -H 'Content-Type: application/json' $opts "$@" "$api_url/v1/members$path"
 }
 
-code=$(members GET "")
+# Right after an upgrade the members Job restarts the API once more, and
+# for a few seconds the ingress can still send a request to the pod that is
+# shutting down; it answers with its own plain "Bad Gateway". The API's own
+# errors are JSON, so only that proxy answer is retried.
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    code=$(members GET "")
+    case "$code" in
+        502 | 503 | 504) jq -e . "$work/out" >/dev/null 2>&1 || { sleep 3; continue; } ;;
+    esac
+    break
+done
 if [ "$code" != 200 ]; then
     echo "GET /v1/members answered $code:"; cat "$work/out"; echo
     claims | jq '{claims: keys, roles: with_entries(select(.key | test("roles")))}' || true
