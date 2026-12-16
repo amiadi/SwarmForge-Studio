@@ -23,8 +23,7 @@ the same pull request that tests or fixes it.
 | The tool sandbox inside Docker's and Kubernetes' default security profiles, and on Linux older than 6.7 | chapter 8, [tool execution](../security/tool-execution.md) |
 | Publishing images and the Helm chart on a real version tag | chapter 3 |
 | Getting an API token on an installed system through a login app of your own | chapter 6 |
-| Signing in to the web interface through an installed system's Zitadel | chapter 11 |
-| The account page's calls to Zitadel's user APIs (password, two-step sign-in, signed-in places) | chapter 11 |
+| Using the web interface by hand in a real browser (the install check signs in and calls each page by script) | chapter 11 |
 
 ## Missing today
 

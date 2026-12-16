@@ -153,8 +153,10 @@ Google) has no password here and the page says so.
 These go through the API to Zitadel's user APIs, with the member
 management service account (see [the members guide](../deployment/members.md)).
 Where that account isn't set up, the page says so and links to
-Zitadel's console instead. *Untested on an installed system: the
-calls to Zitadel's user APIs were tested against a stand-in only.*
+Zitadel's console instead. These calls were tested on an installed
+system (k3d on lab-station, and in CI): changing the password, refusing
+a wrong current password, adding and removing an authenticator app, and
+signing out a place, while another user's place is refused.
 
 ## Deploying the interface
 
@@ -209,5 +211,8 @@ the API; see `web/README.md`.
      steps arrive live; stop a second run while it is going.
   4. On **My account**, list the signed-in places.
 
-*Untested on an installed system yet: signing in through a real
-installation's Zitadel, and the account page's calls to Zitadel.*
+`scripts/check_web.sh` runs these checks by script after an install,
+in CI (compose, Swarm, k3d) and on lab-station: the page and its
+security headers, a real sign-in through the installation's Zitadel,
+the API calls behind each page, and the account page. *Not yet done:
+a person going through the pages in a real browser.*
