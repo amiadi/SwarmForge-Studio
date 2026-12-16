@@ -478,10 +478,10 @@ def main(argv: list[str] | None = None) -> None:
     except Refused as exc:
         _log(f"Zitadel refused the token ({exc}). See docs/deployment/sso.md.")
         raise SystemExit(1) from exc
-    if args.json:
-        print(json.dumps(result))
-    else:
-        print(json.dumps(result, indent=2))
+    # The result (client ids, and a tool's secret when one was made) is
+    # this script's output for the installer, on stdout only.
+    out = json.dumps(result) if args.json else json.dumps(result, indent=2)
+    sys.stdout.write(out + "\n")
 
 
 if __name__ == "__main__":

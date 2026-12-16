@@ -281,6 +281,9 @@ class ZitadelAccount:
         return places
 
     async def sign_out_place(self, session_id: str) -> None:
-        if not any(place.id == session_id for place in await self.places()):
+        # The id sent to Zitadel is the one Zitadel listed for this
+        # account, never the caller's text.
+        place = next((p for p in await self.places() if p.id == session_id), None)
+        if place is None:
             raise AccountNotFound(f"no sign-in {session_id!r} on this account")
-        await self._call("DELETE", f"/v2/sessions/{session_id}", {})
+        await self._call("DELETE", f"/v2/sessions/{place.id}", {})

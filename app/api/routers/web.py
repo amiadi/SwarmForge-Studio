@@ -23,6 +23,7 @@ Zitadel's.
 from __future__ import annotations
 
 import mimetypes
+import os
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
@@ -116,14 +117,17 @@ async def web_files(path: str, request: Request) -> Response:
             status_code=404,
             detail="the web interface isn't built on this server (web/dist is missing)",
         )
-    root = dist.resolve()
+    root = os.path.realpath(dist)
     if path:
-        candidate = (dist / path).resolve()
-        if candidate.is_relative_to(root) and candidate.is_file():
+        # Only files inside the built interface, whatever the path says
+        # ("../", symlinks): normalized, then checked against the root.
+        candidate = os.path.normpath(os.path.realpath(os.path.join(root, path)))
+        if candidate.startswith(root + os.sep) and os.path.isfile(candidate):
             # Vite names every built asset by its content's hash, so it
             # never changes; everything else is checked each time.
-            immutable = candidate.parent == (root / "assets")
-            media_type = mimetypes.guess_type(candidate.name)[0] or "application/octet-stream"
+            immutable = os.path.dirname(candidate) == os.path.join(root, "assets")
+            name = os.path.basename(candidate)
+            media_type = mimetypes.guess_type(name)[0] or "application/octet-stream"
             return FileResponse(
                 candidate,
                 media_type=media_type,
@@ -135,5 +139,7 @@ async def web_files(path: str, request: Request) -> Response:
         if path.startswith("assets/"):
             raise HTTPException(status_code=404, detail="no such file")
     return FileResponse(
-        root / "index.html", media_type="text/html", headers=_headers(request, "no-cache")
+        os.path.join(root, "index.html"),
+        media_type="text/html",
+        headers=_headers(request, "no-cache"),
     )
