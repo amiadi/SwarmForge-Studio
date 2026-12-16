@@ -235,7 +235,8 @@ if [ -n "$fired_run" ]; then
     fi
     echo "Schedules: Temporal fired one and the worker started its run"
 else
-    jq -e --arg id "$minute" '.[] | select(.id == $id) | .last_error | length > 0' "$work/out" >/dev/null ||
+    # $work/out holds the paused schedule itself, from the PATCH above.
+    jq -e '.last_error | length > 0' "$work/out" >/dev/null ||
         fail "the schedule fired but shows neither a run nor why:" "$work/out"
     echo "Schedules: Temporal fired one and the worker recorded why it started no run (no model key)"
 fi
