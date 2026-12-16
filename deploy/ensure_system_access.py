@@ -24,6 +24,11 @@ deploy/seed_admin_org.py created):
   org gets it on the system project, and nobody else keeps it there.
   The main project is the one place to say who is a system admin.
 
+With `--web-url` (the API's public address) it also sets up the web
+interface's sign-in app, "SwarmForge Web", in the main project: a public
+client (PKCE, no secret), redirect `<url>/app/callback`. `--web-only`
+does only that, for an install without the tools' single sign-on.
+
 The applications' client secrets are printed only when an application
 is created, or with `--new-secret grafana|temporal` (which makes a new
 one; the old one stops working).
@@ -60,7 +65,14 @@ TOOLS = {
     # name: (application name, redirect path, post-logout path)
     "grafana": ("Grafana", "/login/generic_oauth", "/login"),
     "temporal": ("Temporal UI", "/oauth2/callback", "/"),
+    # The web interface (app/api/routers/web.py), at the API's address.
+    # Unlike the tools, it lives in the main project (its tokens carry the
+    # org roles every /v1 call checks), everyone with a role may sign in,
+    # and it's a public client: a browser app has no place to keep a
+    # secret, so it uses PKCE instead.
+    "web": ("SwarmForge Web", "/app/callback", "/app/"),
 }
+SECRET_TOOLS = ("grafana", "temporal")
 _ACTIVE = "USER_GRANT_STATE_ACTIVE"
 
 
@@ -232,6 +244,21 @@ def sync_system_project(
 def app_config(tool: str, url: str) -> dict:
     _, redirect, logout = TOOLS[tool]
     base = url.rstrip("/")
+    if tool == "web":
+        return {
+            "redirectUris": [base + redirect],
+            "postLogoutRedirectUris": [base + logout],
+            "responseTypes": ["OIDC_RESPONSE_TYPE_CODE"],
+            "grantTypes": ["OIDC_GRANT_TYPE_AUTHORIZATION_CODE"],
+            "appType": "OIDC_APP_TYPE_USER_AGENT",
+            "authMethodType": "OIDC_AUTH_METHOD_TYPE_NONE",
+            "version": "OIDC_VERSION_1_0",
+            "accessTokenType": "OIDC_TOKEN_TYPE_JWT",
+            "accessTokenRoleAssertion": True,
+            "idTokenRoleAssertion": True,
+            "idTokenUserinfoAssertion": True,
+            "devMode": base.startswith("http://"),
+        }
     return {
         "redirectUris": [base + redirect],
         "postLogoutRedirectUris": [base + logout],
@@ -308,11 +335,10 @@ def ensure_app(z: Zitadel, project_id: str, tool: str, url: str, new_secret: boo
             "POST", f"/management/v1/projects/{project_id}/apps/oidc", {"name": name, **wanted}
         )
         _log(f"Created application {name!r} ({body['appId']})")
-        return {
-            "client_id": body["clientId"],
-            "client_secret": body["clientSecret"],
-            "created": True,
-        }
+        created = {"client_id": body["clientId"], "created": True}
+        if body.get("clientSecret"):
+            created["client_secret"] = body["clientSecret"]
+        return created
     _, body = z.call("GET", f"/management/v1/projects/{project_id}/apps/{app_id}")
     current = (body.get("app") or {}).get("oidcConfig") or {}
     result = {"client_id": current["clientId"], "created": False}
@@ -331,7 +357,7 @@ def ensure_app(z: Zitadel, project_id: str, tool: str, url: str, new_secret: boo
         else:
             result["updated"] = True
             _log(f"Updated application {name!r}: {wanted['redirectUris'][0]}")
-    if new_secret:
+    if new_secret and tool in SECRET_TOOLS:
         _, secret = z.call(
             "POST",
             f"/management/v1/projects/{project_id}/apps/{app_id}/oidc_config/_generate_client_secret",
@@ -367,6 +393,14 @@ def run(args: argparse.Namespace, admin: str, members: str) -> dict:
         )
 
     z = Zitadel(admin, args.org_id)
+    if args.web_url:
+        app = ensure_app(z, args.main_project_id, "web", args.web_url, False)
+        created_app, updated_app = app.pop("created"), app.pop("updated", False)
+        result["changed"] |= created_app or updated_app
+        app["url"] = args.web_url.rstrip("/")
+        result["web"] = app
+    if args.web_only:
+        return result
     ensure_role(z, args.main_project_id)
     main_grants = project_grants(z, args.main_project_id)
     for user_id in args.grant or []:
@@ -408,9 +442,17 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--grafana-url", help="Grafana's public address")
     parser.add_argument("--temporal-url", help="the Temporal UI's public address")
     parser.add_argument(
+        "--web-url", help="the API's public address, for the web interface's sign-in app"
+    )
+    parser.add_argument(
+        "--web-only",
+        action="store_true",
+        help="only set up the web interface's sign-in app (needs --web-url)",
+    )
+    parser.add_argument(
         "--new-secret",
         action="append",
-        choices=sorted(TOOLS),
+        choices=sorted(SECRET_TOOLS),
         help="make a new client secret for that tool's application",
     )
     parser.add_argument(
@@ -421,6 +463,8 @@ def main(argv: list[str] | None = None) -> None:
     )
     parser.add_argument("--json", action="store_true", help="print the result as one JSON line")
     args = parser.parse_args(argv)
+    if args.web_only and not args.web_url:
+        parser.error("--web-only needs --web-url")
 
     if args.stdin:
         lines = sys.stdin.read().splitlines() + ["", ""]

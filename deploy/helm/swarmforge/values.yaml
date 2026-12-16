@@ -89,6 +89,11 @@ api:
   # someone a system administrator (deployment settings, Grafana, the
   # Temporal UI). Empty: unlimitedOrgId. ./install.sh sets it.
   platformOrgId: ""
+  # The client id of the web interface's sign-in app in Zitadel ("SwarmForge
+  # Web", a public PKCE app in the main project, redirect <api>/app/callback).
+  # Empty: the web interface at /app/ says its sign-in isn't set up.
+  # ./install.sh sets it.
+  webClientId: ""
   # How member invitations are handed out: "email" (Zitadel emails them;
   # needs its mail server, see `email` below) or "link" (the API returns
   # a link for the admin to pass on). Empty: "email" when email.configure

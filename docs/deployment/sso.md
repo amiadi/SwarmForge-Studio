@@ -119,6 +119,38 @@ Secret keys: `sso-grafana-client-secret`, `sso-temporal-client-secret`
 and `sso-temporal-cookie-secret` (32 random characters, for example
 `openssl rand -hex 16`).
 
+## The web interface
+
+The web interface for users and organizations (`<api>/app/`,
+[chapter 11 of the manual](../manual/11-web-interface.md)) signs in
+with its own application in the **main** project, not in SwarmForge
+System, because every user signs in to it, not only system
+administrators:
+
+- **SwarmForge Web**: a public client (no secret), Authorization Code
+  with PKCE, redirect `<api>/app/callback`, sign-out back to
+  `<api>/app/`, roles in the tokens.
+
+The same script creates it, with `--web-url <api address>`. The
+installer always passes it, so the interface gets its sign-in even when
+`system_tools.single_sign_on` is off; in that case it adds `--web-only`,
+which sets up this one application and nothing else. The client id goes
+to `state.json` (`sso.web`) and to the API as `SWARMFORGE_WEB_CLIENT_ID`.
+
+On an install made before the interface, run the installer once with
+an instance admin's token, as above. With Helm alone:
+
+```bash
+kubectl -n swarmforge exec -i deploy/api -- python -m deploy.ensure_system_access --stdin --json \
+  --org-id <platform org id> --main-project-id <main project id> \
+  --web-url https://api.example.com --web-only <<EOF2
+<instance admin token>
+
+EOF2
+```
+
+and put the client id it prints in `api.webClientId`.
+
 ## Checking it
 
 `scripts/check_sso.sh` signs in as a throwaway system administrator and

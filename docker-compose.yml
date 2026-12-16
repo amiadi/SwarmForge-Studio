@@ -255,6 +255,8 @@ services:
       # prints the value and grants its admin the role. Empty (and no
       # SWARMFORGE_UNLIMITED_ORG_ID): nobody is a system administrator.
       SWARMFORGE_PLATFORM_ORG_ID: ${SWARMFORGE_PLATFORM_ORG_ID:-}
+      # The web interface's sign-in app (/app/); empty: the login app's.
+      SWARMFORGE_WEB_CLIENT_ID: ${SWARMFORGE_WEB_CLIENT_ID:-}
       # The system admin API (/v1/admin/*, docs/deployment/admin-api.md)
       # changes Zitadel's sign-in, identity provider and mail settings as
       # the service account `swarmforge-admin-api`, whose token

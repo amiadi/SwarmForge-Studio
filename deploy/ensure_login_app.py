@@ -84,8 +84,19 @@ def find_app_id(pat: str, project_id: str, app_name: str) -> str | None:
     return apps[0]["id"] if apps else None
 
 
+# The web interface (app/api/routers/web.py) signs in with this same app on
+# the dev stack: SWARMFORGE_WEB_CLIENT_ID falls back to the login app's id.
+WEB_CALLBACK_PATH = "/app/callback"
+WEB_HOME_PATH = "/app/"
+
+
 def _redirect_uris(hosts: list[str]) -> list[str]:
-    return [f"http://{h}:8000{ADMIN_PAGE_PATH}" for h in hosts]
+    paths = (ADMIN_PAGE_PATH, WEB_CALLBACK_PATH)
+    return [f"http://{h}:8000{path}" for h in hosts for path in paths]
+
+
+def _post_logout_uris(hosts: list[str]) -> list[str]:
+    return [f"http://{h}:8000{path}" for h in hosts for path in (ADMIN_PAGE_PATH, WEB_HOME_PATH)]
 
 
 def create_app(pat: str, project_id: str, app_name: str, hosts: list[str]) -> str:
@@ -97,7 +108,7 @@ def create_app(pat: str, project_id: str, app_name: str, hosts: list[str]) -> st
         {
             "name": app_name,
             "redirectUris": uris,
-            "postLogoutRedirectUris": uris,
+            "postLogoutRedirectUris": _post_logout_uris(hosts),
             "responseTypes": ["OIDC_RESPONSE_TYPE_CODE"],
             "grantTypes": ["OIDC_GRANT_TYPE_AUTHORIZATION_CODE"],
             "appType": "OIDC_APP_TYPE_USER_AGENT",
@@ -135,7 +146,7 @@ def update_redirect_uris(pat: str, project_id: str, app_id: str, hosts: list[str
         f"/management/v1/projects/{project_id}/apps/{app_id}/oidc_config",
         {
             "redirectUris": uris,
-            "postLogoutRedirectUris": uris,
+            "postLogoutRedirectUris": _post_logout_uris(hosts),
             "responseTypes": ["OIDC_RESPONSE_TYPE_CODE"],
             "grantTypes": ["OIDC_GRANT_TYPE_AUTHORIZATION_CODE"],
             "appType": "OIDC_APP_TYPE_USER_AGENT",

@@ -320,8 +320,21 @@ Details and the known limits are in [docs/security](docs/security/README.md).
     no installer run); Grafana's health, alerts and alert recipients;
     Temporal's namespace and workflows. Its Zitadel and Grafana service
     accounts are set up by the installer and Helm, checked in CI.
-- Next: billing/metering, usage dashboards, developer docs portal,
-  onboarding flow, and the web interface itself.
+  - The web interface, first part (`web/`, served by the API at `/app/`,
+    `docs/manual/11-web-interface.md`): Zitadel sign-in with its own
+    public application (set up by the installer and Helm), personal and
+    organization spaces, swarms, runs with live steps and stopping,
+    model keys, personal connections, and the account security page;
+    Hebrew and English, light and dark, phone layout.
+- Next in stage 3: the org pages (members and invitations, handing
+  over org admin, tool policy, audit log); teams and permissions and
+  personal API keys; a real On-Prem install on the test host; an
+  organization's own identity system (Entra ID, ADFS, LDAP) set by its
+  admin; sign-up and onboarding (no payment).
+- Later: billing/metering, usage dashboards and quotas per team, a
+  notice when a run fails, exporting and deleting a user's or an org's
+  data, an accessibility (WCAG) check of the interface, developer docs
+  portal.
 
 ## Phase 8 — Personal connections to third-party services (first slice done)
 Added at Ami's request and built ahead of Phases 5–7: every user — in an
@@ -375,8 +388,8 @@ stays as it is; this is a separate, per-person layer.
     against the real services**: needs a real Slack app and Atlassian
     3LO app registered with the platform's redirect URI first.
 - Left for next slices:
-  - A UI ("Connect" buttons, connected-accounts page, inbox view) —
-    there's no frontend yet; today it's the API a frontend would call.
+  - Done since: the web interface's Connections page ("Connect"
+    buttons, connected accounts, updates); see Phase 7.
   - Scheduled background sync for pull-based services (a Temporal
     schedule per connection) instead of on-request `sync`; and acting on
     updates — letting a user say "when X happens in Slack, run swarm Y".

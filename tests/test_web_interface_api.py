@@ -560,6 +560,9 @@ async def test_web_redirects_and_config(api_client, built_web):
     config = (await api_client.get("/app/config.json")).json()
     assert config["authority"] == "https://auth.example.org"
     assert config["client_id"] == "web-client"
+    # A list, one scope each: the interface joins them for Zitadel.
+    assert isinstance(config["scopes"], list)
+    assert "openid" in config["scopes"]
     assert "urn:zitadel:iam:org:project:role:admin" in config["scopes"]
     assert config["error"] is None
 

@@ -230,6 +230,15 @@ async def test_connect_refuses_a_redirect_off_the_allowlist(api_client):
     assert resp.status_code == 400
 
 
+async def test_connect_may_come_back_to_the_web_interface_on_the_api(api_client):
+    # The API's own address (SWARMFORGE_PUBLIC_BASE_URL) needs no allowlist entry.
+    resp = await api_client.post(
+        "/v1/me/integrations/slack/connect",
+        json={"redirect_after": "https://api.example.com/app/connections"},
+    )
+    assert resp.status_code == 200
+
+
 async def test_connect_needs_a_signed_in_user(api_client):
     resp = await api_client.post("/v1/me/integrations/slack/connect", headers={"Authorization": ""})
     assert resp.status_code == 401

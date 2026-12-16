@@ -100,6 +100,9 @@ class FakeZitadel:
                 "secret": "secret-" + aid,
             }
             created = {"appId": aid, "clientId": aid + "@c", "clientSecret": "secret-" + aid}
+            if body.get("authMethodType") == "OIDC_AUTH_METHOD_TYPE_NONE":
+                # A public client (PKCE) gets no secret.
+                created.pop("clientSecret")
             return reply(data=created)
         if parts[4] == "apps" and len(parts) == 6:
             # Like Zitadel: zero-value enums and false booleans are left out.
@@ -250,3 +253,47 @@ def test_a_refused_token_exits_without_printing_it(zitadel, capsys):
         _run(capsys, *URLS, admin="wrong-token")
     out = capsys.readouterr()
     assert "wrong-token" not in out.out + out.err
+
+
+def test_web_url_sets_up_a_public_sign_in_app_in_the_main_project(zitadel, capsys):
+    result = _run(capsys, "--web-url", "https://api.example.com/", *URLS)
+
+    web = result["web"]
+    assert web == {"client_id": web["client_id"], "url": "https://api.example.com"}
+    app = zitadel.apps[web["client_id"].removesuffix("@c")]
+    assert app["project"] == MAIN and app["name"] == "SwarmForge Web"
+    config = app["config"]
+    assert config["redirectUris"] == ["https://api.example.com/app/callback"]
+    assert config["postLogoutRedirectUris"] == ["https://api.example.com/app/"]
+    assert config["appType"] == "OIDC_APP_TYPE_USER_AGENT"
+    assert config["authMethodType"] == "OIDC_AUTH_METHOD_TYPE_NONE"
+    assert config["accessTokenType"] == "OIDC_TOKEN_TYPE_JWT"
+    assert config["devMode"] is False
+
+    again = _run(capsys, "--web-url", "https://api.example.com", *URLS)
+    assert again["changed"] is False
+    assert again["web"]["client_id"] == web["client_id"]
+
+
+def test_web_only_sets_up_nothing_else(zitadel, capsys):
+    result = _run(capsys, "--web-only", "--web-url", "http://10.0.0.5:8000")
+
+    assert set(result) == {"changed", "web"}
+    assert result["changed"] is True
+    assert not [p for p in zitadel.projects.values() if p["name"] == "SwarmForge System"]
+    app = zitadel.apps[result["web"]["client_id"].removesuffix("@c")]
+    assert app["config"]["devMode"] is True
+    assert app["config"]["redirectUris"] == ["http://10.0.0.5:8000/app/callback"]
+
+
+def test_a_new_web_address_updates_its_redirect(zitadel, capsys):
+    first = _run(capsys, "--web-only", "--web-url", "https://old.example.com")
+    result = _run(capsys, "--web-only", "--web-url", "https://new.example.com")
+    assert result["changed"] is True
+    app = zitadel.apps[first["web"]["client_id"].removesuffix("@c")]
+    assert app["config"]["redirectUris"] == ["https://new.example.com/app/callback"]
+
+
+def test_web_only_needs_web_url(capsys):
+    with pytest.raises(SystemExit):
+        esa.main(["--web-only", "--org-id", ORG, "--main-project-id", MAIN])

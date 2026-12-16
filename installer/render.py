@@ -89,6 +89,8 @@ def compose_env(
         # The org whose system_admin role holders run the deployment
         # (app/api/auth.py): the one the seed created.
         "SWARMFORGE_PLATFORM_ORG_ID": sso.platform_org_id(state),
+        # The web interface's sign-in app (installer/sso.py).
+        "SWARMFORGE_WEB_CLIENT_ID": sso.web_client_id(answers, state),
         "SWARMFORGE_MEMBER_INVITES": mailserver.member_invites(state),
         # The system tools' Zitadel project: the admin API grants a new
         # system admin there too (installer/adminapi.py).
@@ -270,6 +272,7 @@ def helm_values(
         "api": {
             "unlimitedOrgId": (state.get("seed") or {}).get("org_id", ""),
             "platformOrgId": sso.platform_org_id(state),
+            "webClientId": sso.web_client_id(answers, state),
             "memberInvites": mailserver.member_invites(state),
         },
         "zitadel": {"seedPatExpires": state["seed_pat_expires"]},

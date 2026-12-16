@@ -51,6 +51,9 @@ def test_first_run_grants_the_seed_admin_and_asks_for_both_tools():
     assert args[args.index("--grafana-url") + 1] == "https://grafana.swarmforge.internal"
     assert args[args.index("--temporal-url") + 1] == "https://temporal.swarmforge.internal"
     assert args.count("--new-secret") == 2
+    # The web interface's sign-in app is set up in the same step.
+    assert args[args.index("--web-url") + 1] == "https://api.swarmforge.internal"
+    assert "--web-only" not in args
 
 
 def test_once_set_up_only_the_grants_are_kept_in_step():
@@ -147,3 +150,35 @@ def test_helm_values_wire_a_tool_once_its_sign_in_is_set_up():
     assert "sso-grafana-client-secret" not in render.kubernetes_secret(k3s, SECRETS, "ns")[
         "stringData"
     ]
+
+
+def test_the_web_interface_gets_its_sign_in_even_without_the_tools_sign_in(tmp_path):
+    a = answers(system_tools={"single_sign_on": False, "temporal_ui": False})
+    assert sso.wanted(a) == {}
+    assert sso.needs_setup(a, SECRETS, SEEDED)
+    args = sso.script_args(a, SECRETS, SEEDED, sync_only=False)
+    assert args[-3:] == ["--web-url", "https://api.swarmforge.internal", "--web-only"]
+    assert "--grant" not in args
+
+    state = dict(SEEDED)
+    result = {"changed": True, "web": {"client_id": "w@sf", "url": "https://api.swarmforge.internal"}}
+    assert sso.record(result, dict(SECRETS), state) is True
+    assert sso.web_client_id(a, state) == "w@sf"
+    assert not sso.needs_setup(a, SECRETS, state)
+    env = render.compose_env(a, SECRETS, state, tmp_path, IMAGES)
+    assert env["SWARMFORGE_WEB_CLIENT_ID"] == "w@sf"
+    assert not any("SSO" in k for k in env)
+
+    # A new API address needs the app's redirect moved.
+    moved = answers(
+        system_tools={"single_sign_on": False, "temporal_ui": False}, ports={"https": 8443}
+    )
+    assert sso.web_client_id(moved, state) == ""
+    assert sso.needs_setup(moved, SECRETS, state)
+
+
+def test_helm_values_carry_the_web_client_id():
+    k3s = answers(target="k3s")
+    assert render.helm_values(k3s, SEEDED, IMAGES, secrets=SECRETS)["api"]["webClientId"] == ""
+    values = render.helm_values(k3s, SSO_STATE, IMAGES, secrets=SSO_SECRETS)
+    assert values["api"]["webClientId"] == "w@sf"

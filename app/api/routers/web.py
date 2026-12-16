@@ -96,7 +96,7 @@ async def web_config(request: Request) -> JSONResponse:
         {
             "authority": authority(settings, request),
             "client_id": client_id,
-            "scopes": SCOPES,
+            "scopes": SCOPES.split(),
             # Says why sign-in can't start, for the interface to show.
             "error": None
             if client_id

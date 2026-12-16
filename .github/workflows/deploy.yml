@@ -6,7 +6,8 @@ name: Deploy
 # with the system's own DNS and CA, a health check over HTTPS, the
 # Zitadel seed, org member management (its Zitadel service account,
 # checked with a real list and invitation), one sign-in for Grafana and the
-# Temporal UI (system administrators only), the system admin API (its
+# Temporal UI (system administrators only), the web interface (a real
+# sign-in through its own Zitadel app, and its account page), the system admin API (its
 # Zitadel and Grafana service accounts, checked by reading each system and
 # granting and revoking a system admin), the monitoring stack (Grafana with Prometheus, Loki and
 # Tempo, checked for real metrics, logs and traces), and a second run to
@@ -28,6 +29,8 @@ on:
       - scripts/check_alerts.sh
       - scripts/check_members.sh
       - scripts/check_sso.sh
+      - scripts/check_web.sh
+      - web/**
       - scripts/alert_sink.py
       - scripts/grafana_dashboards.py
       - .github/workflows/deploy.yml
@@ -45,6 +48,8 @@ on:
       - scripts/check_alerts.sh
       - scripts/check_members.sh
       - scripts/check_sso.sh
+      - scripts/check_web.sh
+      - web/**
       - scripts/alert_sink.py
       - scripts/grafana_dashboards.py
       - .github/workflows/deploy.yml
@@ -65,7 +70,7 @@ jobs:
       - name: shellcheck
         run: |
           shellcheck install.sh deploy/compose/db-init.sh scripts/check_observability.sh scripts/check_alerts.sh \
-            scripts/smtp_setup.sh scripts/check_members.sh scripts/check_sso.sh \
+            scripts/smtp_setup.sh scripts/check_members.sh scripts/check_sso.sh scripts/check_web.sh \
             deploy/helm/swarmforge/files/db-init.sh \
             deploy/helm/swarmforge/files/temporal-schema.sh \
             deploy/helm/swarmforge/files/temporal-namespace.sh
@@ -226,6 +231,20 @@ jobs:
             --resolve api.swarmforge.internal:443:$HOST_IP \
             --resolve grafana.swarmforge.internal:443:$HOST_IP \
             --resolve temporal.swarmforge.internal:443:$HOST_IP
+      - name: the web interface signs in and its account page works
+        run: |
+          set -eu
+          jq -e '.sso.web.client_id' ~/.swarmforge/state.json
+          token=$(docker run --rm -v swarmforge_zitadel-bootstrap:/b:ro --entrypoint cat postgres:15.20 /b/admin.pat)
+          login=$(docker run --rm -v swarmforge_zitadel-bootstrap:/b:ro --entrypoint cat postgres:15.20 /b/login-client.pat)
+          echo "::add-mask::$token"
+          echo "::add-mask::$login"
+          ZITADEL_ADMIN_TOKEN=$token LOGIN_CLIENT_TOKEN=$login ORG_ID=$(jq -r .seed.org_id ~/.swarmforge/state.json) \
+            PROJECT_ID=$(jq -r .seed.project_id ~/.swarmforge/state.json) \
+            WEB_CLIENT_ID=$(jq -r .sso.web.client_id ~/.swarmforge/state.json) \
+            scripts/check_web.sh https://auth.swarmforge.internal https://api.swarmforge.internal \
+            --cacert ~/.swarmforge/certs/ca.crt --resolve auth.swarmforge.internal:443:$HOST_IP \
+            --resolve api.swarmforge.internal:443:$HOST_IP
       - name: monitoring works
         run: |
           # Health probes aren't recorded, so send a few real (unauthenticated,
@@ -360,6 +379,20 @@ jobs:
             --resolve api.swarmforge.internal:443:$HOST_IP \
             --resolve grafana.swarmforge.internal:443:$HOST_IP \
             --resolve temporal.swarmforge.internal:443:$HOST_IP
+      - name: the web interface signs in and its account page works
+        run: |
+          set -eu
+          jq -e '.sso.web.client_id' ~/.swarmforge/state.json
+          token=$(docker run --rm -v swarmforge_zitadel-bootstrap:/b:ro --entrypoint cat postgres:15.20 /b/admin.pat)
+          login=$(docker run --rm -v swarmforge_zitadel-bootstrap:/b:ro --entrypoint cat postgres:15.20 /b/login-client.pat)
+          echo "::add-mask::$token"
+          echo "::add-mask::$login"
+          ZITADEL_ADMIN_TOKEN=$token LOGIN_CLIENT_TOKEN=$login ORG_ID=$(jq -r .seed.org_id ~/.swarmforge/state.json) \
+            PROJECT_ID=$(jq -r .seed.project_id ~/.swarmforge/state.json) \
+            WEB_CLIENT_ID=$(jq -r .sso.web.client_id ~/.swarmforge/state.json) \
+            scripts/check_web.sh https://auth.swarmforge.internal https://api.swarmforge.internal \
+            --cacert ~/.swarmforge/certs/ca.crt --resolve auth.swarmforge.internal:443:$HOST_IP \
+            --resolve api.swarmforge.internal:443:$HOST_IP
       - name: monitoring works
         run: |
           # Health probes aren't recorded, so send a few real (unauthenticated,
@@ -451,6 +484,20 @@ jobs:
           ZITADEL_ADMIN_TOKEN=$token LOGIN_CLIENT_TOKEN=$login ORG_ID=$(jq -r .seed.org_id ~/.swarmforge/state.json) \
             PROJECT_ID=$(jq -r .seed.project_id ~/.swarmforge/state.json) \
             scripts/check_members.sh https://auth.swarmforge.internal:8443 https://api.swarmforge.internal:8443 \
+            --cacert ~/.swarmforge/certs/ca.crt --resolve auth.swarmforge.internal:8443:$HOST_IP \
+            --resolve api.swarmforge.internal:8443:$HOST_IP
+      - name: the web interface signs in and its account page works
+        run: |
+          set -eu
+          jq -e '.sso.web.client_id' ~/.swarmforge/state.json
+          token=$(kubectl -n swarmforge exec deploy/zitadel -c login -- cat /zitadel/bootstrap/admin.pat)
+          login=$(kubectl -n swarmforge exec deploy/zitadel -c login -- cat /zitadel/bootstrap/login-client.pat)
+          echo "::add-mask::$token"
+          echo "::add-mask::$login"
+          ZITADEL_ADMIN_TOKEN=$token LOGIN_CLIENT_TOKEN=$login ORG_ID=$(jq -r .seed.org_id ~/.swarmforge/state.json) \
+            PROJECT_ID=$(jq -r .seed.project_id ~/.swarmforge/state.json) \
+            WEB_CLIENT_ID=$(jq -r .sso.web.client_id ~/.swarmforge/state.json) \
+            scripts/check_web.sh https://auth.swarmforge.internal:8443 https://api.swarmforge.internal:8443 \
             --cacert ~/.swarmforge/certs/ca.crt --resolve auth.swarmforge.internal:8443:$HOST_IP \
             --resolve api.swarmforge.internal:8443:$HOST_IP
       - name: monitoring works
