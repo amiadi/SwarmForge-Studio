@@ -408,3 +408,50 @@ async def test_secrets_cli_covers_saved_model_credentials(sqlite_session_factory
     reports = await secrets_cli.scan(db.get_session_factory())
     report = next(r for r in reports if r.table == "model_credentials")
     assert (report.current, report.old_key, report.unreadable) == (1, 0, 0)
+
+
+async def test_check_adds_v1_to_an_address_saved_without_it(api_client, monkeypatch):
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        return httpx.Response(200, json={"data": [{"id": "llama3.2:latest"}]})
+
+    _fake_server(monkeypatch, handler)
+    body = {**VLLM, "name": "ollama", "api_base": "http://ollama:11434"}
+    created = (await api_client.post("/v1/model-credentials", json=body)).json()
+    resp = await api_client.post(f"/v1/model-credentials/{created['id']}/check")
+    assert resp.json()["models"] == ["llama3.2:latest"]
+    assert seen == ["http://ollama:11434/v1/models"]
+
+
+async def test_check_falls_back_to_ollamas_own_list(api_client, monkeypatch):
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.path)
+        if request.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [{"name": "qwen3:8b"}, {"x": 1}]})
+        return httpx.Response(404, text="404 page not found")
+
+    _fake_server(monkeypatch, handler)
+    body = {**VLLM, "name": "old ollama", "api_base": "http://ollama:11434/v1"}
+    created = (await api_client.post("/v1/model-credentials", json=body)).json()
+    resp = await api_client.post(f"/v1/model-credentials/{created['id']}/check")
+    assert resp.json() == {"ok": True, "models": ["qwen3:8b"], "error": None}
+    assert seen == ["/v1/models", "/api/tags"]
+
+
+async def test_editors_list_a_servers_models_but_cannot_check_it(
+    api_client, make_token, monkeypatch
+):
+    _fake_server(monkeypatch, lambda r: httpx.Response(200, json={"data": [{"id": "m"}]}))
+    created = (await api_client.post("/v1/model-credentials", json=VLLM)).json()
+    editor = _auth(make_token(roles=("editor",)))
+    listed = await api_client.get(f"/v1/model-credentials/{created['id']}/models", headers=editor)
+    assert listed.json() == {"ok": True, "models": ["m"], "error": None}
+    checked = await api_client.post(f"/v1/model-credentials/{created['id']}/check", headers=editor)
+    assert checked.status_code == 403
+    viewer = _auth(make_token(roles=("viewer",)))
+    resp = await api_client.get(f"/v1/model-credentials/{created['id']}/models", headers=viewer)
+    assert resp.status_code == 403

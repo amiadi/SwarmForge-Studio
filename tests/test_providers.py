@@ -69,7 +69,9 @@ def test_litellm_complete_local_credential_uses_caller_api_key_when_given(mock_c
     )
 
     _, call_kwargs = mock_completion.call_args
-    assert call_kwargs["api_base"] == "http://localhost:8000"
+    # An OpenAI-compatible server answers under /v1, added when the saved
+    # address is only the server.
+    assert call_kwargs["api_base"] == "http://localhost:8000/v1"
     assert call_kwargs["api_key"] == "sk-local"
 
 

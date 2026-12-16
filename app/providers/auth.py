@@ -36,7 +36,9 @@ class LocalCredential:
     `model` (passed to `LLMProvider.complete`, not stored here) should
     still carry a litellm provider prefix matching the server's API shape,
     e.g. `ollama/llama3.1` for Ollama's native API, or `openai/<model>` for
-    an OpenAI-compatible one like vLLM or LM Studio.
+    an OpenAI-compatible one like vLLM or LM Studio. A name without one is
+    sent as `openai/<model>`, and `api_base` may be saved with or without
+    `/v1`: see app/providers/local_models.py.
     """
 
     api_base: str

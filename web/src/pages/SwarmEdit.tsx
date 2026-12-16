@@ -9,6 +9,7 @@ import { useI18n } from "../lib/i18n";
 import { useSession } from "../lib/session";
 import type { Agent, Swarm, Tool } from "../lib/types";
 import { ErrorNote, Loading, PageHead } from "./common";
+import { ModelField, useLocalServers } from "./ModelField";
 
 const blankAgent = (n: number): Agent => ({
   name: `agent-${n}`,
@@ -89,6 +90,7 @@ export function SwarmEdit() {
     },
   });
   const tools = useQuery({ queryKey: ["tools"], queryFn: () => api<Tool[]>("/v1/tools") });
+  const servers = useLocalServers(!readOnly);
   const [draft, setDraft] = useState<Draft>({ name: "", description: "", max_steps: 50, agents: [blankAgent(1)] });
   const [conflict, setConflict] = useState(false);
 
@@ -223,8 +225,7 @@ export function SwarmEdit() {
                   </div>
                   <div className="field">
                     <label className="l" htmlFor={`ag-model-${i}`}>{t("model")}</label>
-                    <input id={`ag-model-${i}`} className="in ltr" required dir="ltr" value={agent.model} onChange={(e) => setAgent(i, { model: e.target.value })} />
-                    <p className="hint">{t("modelHint")}</p>
+                    <ModelField id={`ag-model-${i}`} value={agent.model} servers={servers} onChange={(model) => setAgent(i, { model })} />
                   </div>
                   <div className="field">
                     <label className="l" htmlFor={`ag-rounds-${i}`}>{t("toolRounds")}</label>

@@ -1,5 +1,6 @@
 import json
 
+from app.providers import local_models
 from app.providers.auth import ApiKeyCredential, Credential, LocalCredential
 from app.providers.base import LLMMessage, LLMProvider, LLMResponse, ToolCall
 
@@ -33,8 +34,13 @@ class LiteLLMProvider(LLMProvider):
 
         import litellm
 
+        call_model = model
         if isinstance(credential, LocalCredential):
-            kwargs.setdefault("api_base", credential.api_base)
+            # Fit the name and the address to each other: a bare name gets
+            # `openai/`, and `/v1` is added or dropped to match the API the
+            # name's prefix calls (app/providers/local_models.py).
+            call_model, api_base = local_models.route(model, credential.api_base)
+            kwargs.setdefault("api_base", api_base)
             api_key = credential.api_key or _NO_KEY_NEEDED
         else:
             if not credential.api_key:
@@ -42,7 +48,7 @@ class LiteLLMProvider(LLMProvider):
             api_key = credential.api_key
 
         response = litellm.completion(
-            model=model,
+            model=call_model,
             messages=[_to_litellm_message(m) for m in messages],
             api_key=api_key,
             **kwargs,

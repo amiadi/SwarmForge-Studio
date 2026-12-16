@@ -28,6 +28,7 @@ from app.api.schemas import (
     ModelCredentialUpdate,
 )
 from app.api.secrets import decrypt_secret, encrypt_secret
+from app.providers import local_models
 
 # How long POST /v1/model-credentials/{id}/check waits for a server.
 CHECK_TIMEOUT_SECONDS = 5.0
@@ -222,11 +223,15 @@ async def delete(session: AsyncSession, org_id: str, credential_id: str) -> Mode
 
 
 async def check(credential: ModelCredential) -> ModelCredentialCheck:
-    """For a `local` credential: asks the server for its model list
-    (`GET {api_base}/models`, the OpenAI-compatible endpoint vLLM, Ollama
-    and LM Studio all serve), with the saved key if there is one. A quick
-    way to see that the address and key are right before a run needs
-    them. Only the model ids come back, never the key.
+    """For a `local` credential: asks the server for its model list, with
+    the saved key if there is one. A quick way to see that the address and
+    key are right before a run needs them, and where the swarm editor gets
+    the names it offers. Only the model ids come back, never the key.
+
+    It asks the OpenAI-compatible `GET /v1/models` first, which vLLM,
+    Ollama, LM Studio and llama.cpp all serve (`/v1` is added to an
+    address saved without it). If that path isn't there (404), it asks
+    Ollama's own `GET /api/tags`.
     """
     if credential.kind != ModelCredentialKind.local or not credential.api_base:
         raise ValueError("only kind='local' credentials (a self-hosted server) can be checked")
@@ -236,7 +241,16 @@ async def check(credential: ModelCredential) -> ModelCredentialCheck:
         async with httpx.AsyncClient(
             timeout=CHECK_TIMEOUT_SECONDS, follow_redirects=False
         ) as client:
-            response = await client.get(f"{credential.api_base}/models", headers=headers)
+            response = await client.get(
+                f"{local_models.openai_base(credential.api_base)}/models", headers=headers
+            )
+            native = False
+            if response.status_code == 404:
+                fallback = await client.get(
+                    f"{local_models.native_base(credential.api_base)}/api/tags", headers=headers
+                )
+                if fallback.status_code == 200:
+                    response, native = fallback, True
     except httpx.HTTPError as exc:
         return ModelCredentialCheck(
             ok=False, error=f"could not reach the server: {type(exc).__name__}"
@@ -246,8 +260,12 @@ async def check(credential: ModelCredential) -> ModelCredentialCheck:
             ok=False, error=f"the server answered HTTP {response.status_code}"
         )
     try:
-        data = response.json().get("data", [])
-        models = [str(item["id"]) for item in data if isinstance(item, dict) and "id" in item]
+        body = response.json()
+        if native:
+            items, key = body.get("models", []), "name"
+        else:
+            items, key = body.get("data", []), "id"
+        models = [str(item[key]) for item in items if isinstance(item, dict) and key in item]
     except (ValueError, AttributeError):
         return ModelCredentialCheck(ok=False, error="the server's answer wasn't a model list")
     return ModelCredentialCheck(ok=True, models=models[:200])

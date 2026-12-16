@@ -247,7 +247,9 @@ class ModelCredentialCreate(BaseModel):
     - `kind="local"`: a self-hosted OpenAI-compatible server such as vLLM
       or Ollama (`api_base` required, `api_key` only if the server checks
       one). Agents then name models like `openai/<served model name>` (or
-      `hosted_vllm/<name>`, `ollama/<name>`).
+      `hosted_vllm/<name>`, `ollama/<name>`); a name with no prefix is
+      sent as `openai/<name>`, and `/v1` is added to or dropped from the
+      address to fit the prefix (app/providers/local_models.py).
 
     `provider` is a free label shown back in lists ("anthropic", "vllm").
     `is_default` makes this the credential runs use when they name none.

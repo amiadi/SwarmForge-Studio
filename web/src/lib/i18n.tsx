@@ -105,8 +105,23 @@ export const S = {
   agentName: ["שם הסוכן", "Agent name"],
   model: ["מודל", "Model"],
   modelHint: [
-    "כמו ‎ollama/llama3.1‎ או ‎anthropic/claude-…‎ (שם המודל אצל הספק)",
-    "Like ollama/llama3.1 or anthropic/claude-… (the provider's model name)",
+    "ספק/מודל, כמו ‎openai/llama3.2:latest‎ (שרת מקומי) או ‎anthropic/claude-…‎",
+    "provider/model, like openai/llama3.2:latest (a local server) or anthropic/claude-…",
+  ],
+  modelNeedsPrefix: [
+    "צריך לציין גם את הספק: ספק/מודל, כמו ‎openai/llama3.2:latest‎",
+    "Name the provider too: provider/model, like openai/llama3.2:latest",
+  ],
+  pickModel: ["בחירת מודל…", "Choose a model…"],
+  otherModel: ["מודל אחר (הקלדה)", "Another model (type it)"],
+  serverModelHint: [
+    "המודלים שהשרתים המקומיים ששמרת מציעים עכשיו. בהרצה, בחרו את המפתח של אותו שרת.",
+    "The models your saved local servers offer now. When you run, pick that server's key.",
+  ],
+  serverModelsLoading: ["טוען את רשימת המודלים מהשרתים המקומיים…", "Loading the local servers' models…"],
+  serverModelsFailed: [
+    "לא הצלחתי לקרוא את רשימת המודלים מ-{name}: {error}",
+    "Couldn't read the model list from {name}: {error}",
   ],
   prompt: ["הנחיות לסוכן", "Instructions for the agent"],
   tools: ["כלים", "Tools"],

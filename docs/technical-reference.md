@@ -234,11 +234,19 @@ user who belongs to no org keeps their own, under their personal scope.
 - `DELETE /v1/model-credentials/{id}` (`admin`). A run already using it
   fails at its next agent step with a clear, non-retried error.
 - `POST /v1/model-credentials/{id}/check` (`admin`, local only) — asks
-  the server for `GET {api_base}/models` with the saved key and returns
-  the model ids, to confirm the address and key work.
+  the server for `GET {api_base}/models` (with `/v1` added when the
+  address has no path) with the saved key, falls back to Ollama's
+  `GET /api/tags` on a 404, and returns the model ids, to confirm the
+  address and key work.
+- `GET /v1/model-credentials/{id}/models` (`editor`, local only) — the
+  same model list, for the swarm editor's model picker.
 
 Agents that use a local server name their model with a litellm prefix
-matching its API, e.g. `openai/<served model name>` for vLLM. In the
+matching its API, e.g. `openai/<served model name>` for vLLM or
+Ollama. `app/providers/local_models.route()` adds `openai/` to a name
+with no known prefix and fits the address to the prefix: `/v1` for
+OpenAI-compatible prefixes, the server root for `ollama/` and
+`ollama_chat/`. In the
 development stack a server on the same machine is reachable as
 `http://host.docker.internal:<port>/v1`.
 
