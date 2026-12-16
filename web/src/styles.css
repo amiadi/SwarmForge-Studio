@@ -95,6 +95,8 @@ a.card:hover { border-color: var(--acc); }
 .item .t { flex: 1 1 200px; }
 .item .t small, .muted { color: var(--mut); font-size: 13px; }
 .item .t small { display: block; }
+.item > .row .in { width: auto; }
+.panel + .row, .panel + .note, .note + .row { margin-top: 12px; }
 a.lk { color: var(--acc); font-weight: 600; text-decoration: none; }
 a.lk:hover { text-decoration: underline; }
 button.lk { background: none; border: 0; padding: 0; cursor: pointer; color: var(--acc); font-weight: 600; }

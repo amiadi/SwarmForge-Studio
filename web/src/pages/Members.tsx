@@ -232,10 +232,12 @@ function MemberRow({
         {member.is_you && <span className="badge mut">{t("you")}</span>}{" "}
         {member.system_admin && <span className="badge part">{t("systemAdmin")}</span>}{" "}
         {member.state !== "active" && <span className="badge need">{t("notActive")}</span>}
-        <small>
-          {member.email && member.email !== name && <span className="ltr">{member.email}</span>}
-          {member.is_you && <> {t("ownRoleHint")}</>}
-        </small>
+        {member.email && member.email !== name && (
+          <small>
+            <span className="ltr">{member.email}</span>
+          </small>
+        )}
+        {member.is_you && <small>{t("ownRoleHint")}</small>}
         {resend.isSuccess && <small role="status">{t("inviteResent")}</small>}
         <ErrorNote error={changeRole.error ?? resend.error} />
         {open === "remove" && <RemovePanel member={member} onDone={() => setOpen(null)} />}

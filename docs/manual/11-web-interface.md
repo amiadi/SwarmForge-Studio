@@ -275,6 +275,12 @@ data, in Hebrew unless marked:
 - [The swarm list, in English](../screenshots/13-swarms-en.png)
 - [My account, in English](../screenshots/14-account-en.png)
 - [Home on a phone, with the bottom bar](../screenshots/15-home-phone-he.png)
+- [Members and invitations, with the invite form open](../screenshots/16-members-he.png)
+- [Handing over the organization's admin role](../screenshots/17-handover-he.png)
+- [Tool policy](../screenshots/18-tool-policy-he.png)
+- [The audit log, with the chain check](../screenshots/19-audit-he.png)
+- [Adding an organization connection](../screenshots/20-org-connections-he.png)
+- [Members and invitations, in English](../screenshots/21-members-en.png)
 
 ## Deploying the interface
 
