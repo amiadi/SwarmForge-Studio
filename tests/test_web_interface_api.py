@@ -89,6 +89,20 @@ async def test_runs_list_is_newest_first_with_swarm_names_and_filters(cls, api_c
 
 
 @patch("app.api.service.Client")
+async def test_one_run_and_a_stopped_run_carry_the_swarm_name(cls, api_client):
+    # The run page's title is "Run of <swarm>": it reads a single run.
+    _temporal(cls)
+    swarm = (await api_client.post("/v1/swarms", json=_swarm("named"))).json()
+    run = await _start(api_client, swarm["id"])
+    resp = await api_client.get(f"/v1/runs/{run['id']}")
+    assert resp.status_code == 200
+    assert resp.json()["swarm_name"] == "named"
+    stopped = await api_client.post(f"/v1/runs/{run['id']}/cancel")
+    assert stopped.status_code == 200, stopped.text
+    assert stopped.json()["swarm_name"] == "named"
+
+
+@patch("app.api.service.Client")
 async def test_runs_list_mine_and_org_isolation(cls, api_client, make_token):
     _temporal(cls)
     swarm = (await api_client.post("/v1/swarms", json=_swarm())).json()
@@ -590,3 +604,14 @@ async def test_web_not_built_is_404(api_client, monkeypatch, tmp_path):
 def test_settings_reads_web_client_id(monkeypatch):
     monkeypatch.setenv("SWARMFORGE_WEB_CLIENT_ID", "abc")
     assert api_config.Settings().web_client_id == "abc"
+
+
+def test_browser_description_keeps_each_part_once():
+    from app.api.zitadel_account import tidy_agent
+
+    assert (
+        tidy_agent("Chrome Headless, 159.0.0.0, , , Blink, 159.0.0.0, , Linux, x86_64,")
+        == "Chrome Headless, 159.0.0.0, Blink, Linux, x86_64"
+    )
+    assert tidy_agent(" , ,") is None
+    assert tidy_agent(None) is None

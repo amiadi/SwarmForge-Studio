@@ -158,6 +158,27 @@ system (k3d on lab-station, and in CI): changing the password, refusing
 a wrong current password, adding and removing an authenticator app, and
 signing out a place, while another user's place is refused.
 
+## Screenshots
+
+Taken on an installation on lab-station with a sample user and sample
+data, in Hebrew unless marked:
+
+- [Signing in through the deployment's Zitadel](../screenshots/01-signin-he.png)
+- [Home: active runs, failures this week, swarms and model keys](../screenshots/02-home-he.png)
+- [Search (Ctrl+K): jump to a page, a swarm or a setting](../screenshots/03-palette-he.png)
+- [Switching between the personal space and organizations](../screenshots/04-spaces-he.png)
+- [The swarm list](../screenshots/05-swarms-he.png)
+- [Editing a swarm's agents, models and tools](../screenshots/06-swarm-edit-he.png)
+- [The run list](../screenshots/07-runs-he.png)
+- [One run, with its steps as they arrive](../screenshots/08-run-he.png)
+- [Model keys](../screenshots/09-keys-he.png)
+- [Connections: personal Slack and Confluence accounts, and the organization's connections](../screenshots/10-connections-he.png)
+- [My account: sign-in methods and signed-in places](../screenshots/11-account-he.png)
+- [Home, in English](../screenshots/12-home-en.png)
+- [The swarm list, in English](../screenshots/13-swarms-en.png)
+- [My account, in English](../screenshots/14-account-en.png)
+- [Home on a phone, with the bottom bar](../screenshots/15-home-phone-he.png)
+
 ## Deploying the interface
 
 ### ./install.sh

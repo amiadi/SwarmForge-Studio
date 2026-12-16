@@ -118,6 +118,17 @@ async def list_runs(
     ]
 
 
+async def _named(session: AsyncSession, org_id: str, run: object) -> RunRead:
+    """A run as the API shows it, with its swarm's name."""
+    read = RunRead.model_validate(run)
+    name = await session.scalar(
+        select(SwarmDefinition.name).where(
+            SwarmDefinition.org_id == org_id, SwarmDefinition.id == read.swarm_id
+        )
+    )
+    return read.model_copy(update={"swarm_name": name})
+
+
 @router.post("/{run_id}/cancel", response_model=RunRead)
 async def cancel_run(
     run_id: str,
@@ -142,7 +153,7 @@ async def cancel_run(
         resource_id=run.id,
         details={"swarm_id": run.swarm_id},
     )
-    return RunRead.model_validate(run)
+    return await _named(session, user.org_id, run)
 
 
 @router.get("/{run_id}", response_model=RunRead)
@@ -155,7 +166,7 @@ async def get_run(
         run = await service.get_run(session, user.org_id, run_id)
     except NotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    return RunRead.model_validate(run)
+    return await _named(session, user.org_id, run)
 
 
 # Most agent events one poll of the stream sends; the rest come on the
@@ -196,7 +207,11 @@ async def stream_run_events(
     resume_after = after if after is not None else _parse_event_id(last_event_id)
     return StreamingResponse(
         _run_events(
-            request, session_factory, user.org_id, RunRead.model_validate(run), resume_after
+            request,
+            session_factory,
+            user.org_id,
+            await _named(session, user.org_id, run),
+            resume_after,
         ),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
@@ -274,7 +289,9 @@ async def _run_events(
                 sent_any = True
                 yield chunk
             async with session_factory() as session:
-                current = RunRead.model_validate(await service.get_run(session, org_id, initial.id))
+                current = RunRead.model_validate(
+                    await service.get_run(session, org_id, initial.id)
+                ).model_copy(update={"swarm_name": initial.swarm_name})
             if _is_finished(current):
                 # The last agent's events are written before its turn
                 # returns, so they're all stored by now.

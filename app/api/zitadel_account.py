@@ -48,6 +48,19 @@ METHODS = {
 }
 
 
+def tidy_agent(description: object) -> str | None:
+    """Zitadel describes a browser as a comma list with empty and repeated
+    parts ("Chrome, 131.0, , , Blink, 131.0, , Linux"); keep each part once."""
+    if not isinstance(description, str):
+        return None
+    parts: list[str] = []
+    for part in description.split(","):
+        part = part.strip()
+        if part and part not in parts:
+            parts.append(part)
+    return ", ".join(parts) or None
+
+
 class AccountNotConfigured(RuntimeError):
     """No credential for Zitadel's user API is configured."""
 
@@ -274,7 +287,7 @@ class ZitadelAccount:
                     id=str(session.get("id", "")),
                     created_at=_time(session.get("creationDate")),
                     last_used_at=_time(session.get("changeDate")),
-                    user_agent=agent.get("description") or None,
+                    user_agent=tidy_agent(agent.get("description")),
                     ip=agent.get("ip") or None,
                 )
             )
