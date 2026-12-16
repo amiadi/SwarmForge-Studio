@@ -1,0 +1,98 @@
+# 7. Models and integrations
+
+**Status: Partial.** Saved model keys are tested end to end on a test
+install with Ollama; a real vLLM server, the real Slack and Atlassian
+services, and configuring personal connections on an installer-made
+system are not (see below).
+
+## Saved model keys
+
+An org saves its model keys once, encrypted, and runs use them without
+sending a key. A user without an org saves their own. Org `admin`s
+save, change and delete; every member can list them (never the key
+itself, only its last four characters).
+
+A cloud provider's key:
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"name": "OpenAI", "kind": "api_key", "provider": "openai", "api_key": "sk-..."}' \
+  $API/v1/model-credentials
+```
+
+A self-hosted, OpenAI-compatible server (vLLM, Ollama, LM Studio); the
+key is optional:
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"name": "GPU server", "kind": "local", "provider": "vllm",
+       "api_base": "http://vllm-host:8010/v1"}' \
+  $API/v1/model-credentials
+curl -X POST -H "Authorization: Bearer $TOKEN" $API/v1/model-credentials/<id>/check
+```
+
+`check` asks the server for its model list with the saved key, to
+confirm the address works from inside the installation. The first key
+saved becomes the default that runs use when they name none;
+`PATCH /v1/model-credentials/{id}` with `"is_default": true` changes
+it. Agents name their model in litellm form: `openai/<model>`,
+`anthropic/<model>`, or `openai/<served model name>` for a vLLM
+server, `ollama/<model>` for Ollama.
+
+Things to know:
+
+- The worker, not your browser, connects to the model server, so the
+  address must be reachable from the worker's container or pod.
+- Deleting a key that a running run uses makes that run fail at its
+  next agent step, with a clear error.
+- A run may still send a key with the request instead; that key is
+  never stored.
+- Neither the key nor anything else handed to Temporal is readable
+  there: a saved key travels as its id, and every payload is encrypted.
+
+Full details: [Saved model credentials](../technical-reference.md#saved-model-credentials).
+
+## Org connectors
+
+An org can connect GitHub, a Slack bot, inbound webhooks (to start runs
+from anything that can send an HTTP request) and outbound webhooks (a
+callback when a run finishes), with `POST /v1/connections` (`editor`
+or above; deleting needs `admin`). Secrets are stored encrypted. An
+inbound webhook's token is shown once, when it is created.
+
+Each kind, its fields and the webhook addresses to register on GitHub
+or Slack: [Integrations](../technical-reference.md#integrations-appconnectors-apptoolspluginspy-phase-4).
+
+## Personal connections (Slack and Confluence)
+
+Any user can connect their own Slack or Confluence account, and their
+runs then get tools that act as them in those services
+([Personal service connections](../technical-reference.md#personal-service-connections-appintegrations-phase-8)).
+For this, the platform needs its own registered Slack app and Atlassian
+OAuth app, and the API needs their settings:
+
+| Variable | What |
+| --- | --- |
+| `SWARMFORGE_PUBLIC_BASE_URL` | the API's public address; the redirect address to register is `{this}/v1/integrations/{provider}/callback` |
+| `SWARMFORGE_INTEGRATION_REDIRECT_ALLOWLIST` | the web pages the browser may return to afterwards |
+| `SWARMFORGE_SLACK_CLIENT_ID`, `SWARMFORGE_SLACK_CLIENT_SECRET`, `SWARMFORGE_SLACK_SIGNING_SECRET` | the Slack app |
+| `SWARMFORGE_ATLASSIAN_CLIENT_ID`, `SWARMFORGE_ATLASSIAN_CLIENT_SECRET` | the Atlassian app |
+
+**Not yet covered:** neither `./install.sh` nor the Helm chart sets
+these today, so on an installed system they have to be added to the
+API's and the worker's environment by hand. A provider without them
+shows `"configured": false` in `GET /v1/integrations/providers`.
+Connecting to the real Slack and Atlassian services hasn't been tested;
+the code is tested against simulated responses. Both are planned for
+stage 5 (chapter 5).
+
+## Tool plugins
+
+Agents can use tools from separately installed Python packages that
+declare a `swarmforge.tools` entry point; the worker loads them at
+start. Plugin tools run in a separate, sandboxed process (chapter 8).
+To add one to an installed system, build a worker image with the
+package installed and point the installer at it (`images.source:
+registry`). *Not described step by step yet.* See
+[Integrations](../technical-reference.md#integrations-appconnectors-apptoolspluginspy-phase-4)
+for how to write one.
