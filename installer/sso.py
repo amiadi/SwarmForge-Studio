@@ -16,6 +16,13 @@ what isn't secret (client ids, addresses, the system project's id).
 A tool is wired to the sign-in only once its application exists and its
 secret is at hand (`ready`); until then Grafana keeps its own login and
 the Temporal UI isn't deployed.
+
+The same step sets up the web interface's sign-in app ("SwarmForge
+Web", at the API's address /app/, docs/manual/11-web-interface.md) in
+the main project, whether or not the tools' single sign-on is on. It is
+a public client (PKCE), so it has no secret; state["sso"]["web"] keeps
+its client id, which reaches the API as SWARMFORGE_WEB_CLIENT_ID
+(`web_client_id`).
 """
 
 from __future__ import annotations
@@ -50,14 +57,34 @@ def wanted(answers: dict) -> dict[str, str]:
     return tools
 
 
+def web_url(answers: dict) -> str:
+    """The web interface lives at the API's address."""
+    return config.api_url(answers)
+
+
+def _web_missing(answers: dict, state: dict) -> bool:
+    have = _entry(state).get("web") or {}
+    return have.get("url") != web_url(answers) or not have.get("client_id")
+
+
+def web_client_id(answers: dict, state: dict) -> str:
+    """The web interface's client id, once its app is set up for the
+    API's current address."""
+    if _web_missing(answers, state):
+        return ""
+    return str(_entry(state)["web"]["client_id"])
+
+
 def _entry(state: dict) -> dict:
     return dict(state.get("sso") or {})
 
 
 def needs_setup(answers: dict, secrets: dict, state: dict) -> bool:
-    """Whether the admin step has work: a tool without its application or
-    secret, or at a new address."""
+    """Whether the admin step has work: a tool (or the web interface)
+    without its application or secret, or at a new address."""
     entry = _entry(state)
+    if _web_missing(answers, state):
+        return True
     if not entry.get("system_project_id"):
         return config.single_sign_on(answers)
     for tool, url in wanted(answers).items():
@@ -75,6 +102,9 @@ def script_args(answers: dict, secrets: dict, state: dict, *, sync_only: bool) -
     entry = _entry(state)
     if sync_only:
         return args + ["--sync-only", "--system-project-id", str(entry["system_project_id"])]
+    args += ["--web-url", web_url(answers)]
+    if not config.single_sign_on(answers):
+        return args + ["--web-only"]
     if not entry.get("system_project_id") and seed.get("user_id"):
         # First setup: the admin the seed created is the first system admin.
         args += ["--grant", str(seed["user_id"])]
@@ -116,6 +146,11 @@ def record(result: dict, secrets: dict, state: dict) -> bool:
         if app.get("client_secret"):
             secrets[SECRET_KEYS[tool]] = app["client_secret"]
         entry[tool] = {"client_id": app["client_id"], "url": app.get("url", "")}
+    if result.get("web"):
+        entry["web"] = {
+            "client_id": result["web"]["client_id"],
+            "url": result["web"].get("url", ""),
+        }
     if "system_admins" in result:
         entry["system_admins"] = list(result["system_admins"])
     entry["checked"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
@@ -125,7 +160,7 @@ def record(result: dict, secrets: dict, state: dict) -> bool:
 
 def _tool_view(state: dict, secrets: dict) -> dict:
     entry = _entry(state)
-    return {
+    view = {
         tool: [
             (entry.get(tool) or {}).get("client_id"),
             (entry.get(tool) or {}).get("url"),
@@ -133,6 +168,9 @@ def _tool_view(state: dict, secrets: dict) -> dict:
         ]
         for tool, key in SECRET_KEYS.items()
     }
+    web = entry.get("web") or {}
+    view["web"] = [web.get("client_id"), web.get("url")]
+    return view
 
 
 def ready(answers: dict, secrets: dict, state: dict) -> dict[str, dict]:

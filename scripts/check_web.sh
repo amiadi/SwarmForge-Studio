@@ -1,0 +1,249 @@
+#!/bin/sh
+# Checks the web interface for users and organizations on an install
+# (docs/manual/11-web-interface.md): the API serves it at /app/ with its
+# security headers, its sign-in application ("SwarmForge Web", made by
+# deploy/ensure_system_access.py --web-url) signs a user in with PKCE
+# and the scopes /app/config.json gives, and that user's token works for
+# the pages' calls, the account page included (password, two-step
+# sign-in with an authenticator app, signed-in places), against the
+# real Zitadel.
+#
+#   ZITADEL_ADMIN_TOKEN=... LOGIN_CLIENT_TOKEN=... ORG_ID=... PROJECT_ID=... \
+#     [WEB_CLIENT_ID=...] scripts/check_web.sh AUTH_URL API_URL [curl options...]
+#
+# ZITADEL_ADMIN_TOKEN is an instance admin's token, LOGIN_CLIENT_TOKEN the
+# login UI's own token, ORG_ID and PROJECT_ID the seed's (state.json:
+# seed). WEB_CLIENT_ID, when set, must be the client id the API hands
+# out (state.json: sso.web.client_id).
+#
+# It signs in the way the browser does: /app/ sends it to Zitadel, and
+# Zitadel's session API stands in for the login page. The throwaway user
+# is deleted at the end. Meant for CI and test installs: used by
+# .github/workflows/deploy.yml.
+set -eu
+# The curl options are split into words on purpose; never glob them ("*").
+set -f
+
+auth="$1"
+api_url="$2"
+shift 2
+: "${ZITADEL_ADMIN_TOKEN:?set ZITADEL_ADMIN_TOKEN to an instance admin token}"
+: "${LOGIN_CLIENT_TOKEN:?set LOGIN_CLIENT_TOKEN to the login UI token}"
+: "${ORG_ID:?set ORG_ID to the seeded org id}"
+: "${PROJECT_ID:?set PROJECT_ID to the seeded project id}"
+opts="$*"
+
+work=$(mktemp -d)
+chmod 700 "$work"
+admin_header="$work/admin"
+login_header="$work/login"
+printf 'Authorization: Bearer %s\n' "$ZITADEL_ADMIN_TOKEN" >"$admin_header"
+printf 'Authorization: Bearer %s\n' "$LOGIN_CLIENT_TOKEN" >"$login_header"
+user_id=""
+cleanup() {
+    if [ -n "$user_id" ]; then
+        # shellcheck disable=SC2086
+        curl -fsS -X DELETE -H "@$admin_header" -H "x-zitadel-orgid: $ORG_ID" $opts \
+            "$auth/management/v1/users/$user_id" >/dev/null || true
+    fi
+    rm -rf "$work"
+}
+trap cleanup EXIT
+
+fail() {
+    echo "$1"
+    if [ -n "${2:-}" ] && [ -f "$2" ]; then head -c 800 "$2"; echo; fi
+    exit 1
+}
+
+# -- the files and the configuration ----------------------------------------
+# shellcheck disable=SC2086
+code=$(curl -sS -o "$work/index" -D "$work/index.headers" -w '%{http_code}' $opts "$api_url/app/")
+[ "$code" = 200 ] || fail "GET /app/ answered $code" "$work/index"
+grep -q '<div id="root">' "$work/index" || fail "/app/ isn't the web interface" "$work/index"
+grep -qi "^content-security-policy:.*script-src 'self'" "$work/index.headers" ||
+    fail "/app/ has no Content-Security-Policy that limits scripts" "$work/index.headers"
+script=$(sed -n 's/.*<script[^>]* src="\([^"]*\)".*/\1/p' "$work/index" | head -n 1)
+[ -n "$script" ] || fail "/app/ loads no script" "$work/index"
+# shellcheck disable=SC2086
+code=$(curl -sS -o /dev/null -D "$work/script.headers" -w '%{http_code}' $opts "$api_url$script")
+[ "$code" = 200 ] || fail "GET $script answered $code"
+grep -qi '^cache-control:.*immutable' "$work/script.headers" ||
+    fail "$script isn't cached as immutable" "$work/script.headers"
+echo "Files: /app/ and its script are served, with the security headers"
+
+# shellcheck disable=SC2086
+curl -fsS $opts "$api_url/app/config.json" >"$work/config"
+client_id=$(jq -r '.client_id // ""' "$work/config")
+authority=$(jq -r '.authority // ""' "$work/config")
+if [ -z "$client_id" ] || [ "$(jq -r '.error // ""' "$work/config")" != "" ]; then
+    fail "/app/config.json has no sign-in application:" "$work/config"
+fi
+if [ -n "${WEB_CLIENT_ID:-}" ] && [ "$client_id" != "$WEB_CLIENT_ID" ]; then
+    fail "/app/config.json hands out client $client_id, the installer made $WEB_CLIENT_ID"
+fi
+[ "$authority" = "$auth" ] || fail "/app/config.json points to $authority, not $auth"
+scope=$(jq -r '.scopes | join(" ")' "$work/config")
+case " $scope " in
+    *" openid "*urn:zitadel:iam:org:project:role:editor*) ;;
+    *) fail "/app/config.json doesn't ask for openid and the roles: $scope" ;;
+esac
+echo "Configuration: client $client_id at $authority"
+
+# -- a throwaway user ----------------------------------------------------------
+zitadel() {
+    # shellcheck disable=SC2086
+    curl -fsS -X "$1" -H "@$admin_header" -H "x-zitadel-orgid: $ORG_ID" \
+        -H 'Content-Type: application/json' $opts -d "$3" "$auth$2"
+}
+stamp=$(date +%s)
+SWARMFORGE_CHECK_PASSWORD="Aa1!$(openssl rand -hex 16)"
+export SWARMFORGE_CHECK_PASSWORD
+jq -n --arg org "$ORG_ID" --arg name "ci-web-$stamp" '{
+    organization: {orgId: $org}, username: $name,
+    profile: {givenName: "Web", familyName: "Check"},
+    email: {email: ($name + "@example.com"), isVerified: true},
+    password: {password: env.SWARMFORGE_CHECK_PASSWORD, changeRequired: false}}' >"$work/user.json"
+user_id=$(zitadel POST /v2/users/human "@$work/user.json" | jq -r .userId)
+zitadel POST "/management/v1/users/$user_id/grants" \
+    "{\"projectId\": \"$PROJECT_ID\", \"roleKeys\": [\"editor\"]}" >/dev/null
+
+# shellcheck disable=SC2086
+login_uid=$(curl -fsS -H "@$login_header" $opts "$auth/auth/v1/users/me" | jq -r .user.id)
+
+# sign_in: the browser's way in, with the web interface's own client,
+# redirect and scopes, the user's current password standing in for the
+# login page. Writes the bearer header to $work/bearer.
+sign_in() {
+    verifier=$(openssl rand -hex 32)
+    challenge=$(printf '%s' "$verifier" | openssl dgst -sha256 -binary | openssl base64 -A | tr '+/' '-_' | tr -d '=')
+    redirect="$api_url/app/callback"
+    query="client_id=$client_id&redirect_uri=$(printf '%s' "$redirect" | jq -sRr @uri)"
+    query="$query&response_type=code&scope=$(printf '%s' "$scope" | jq -sRr @uri)"
+    query="$query&code_challenge=$challenge&code_challenge_method=S256&state=check"
+    # shellcheck disable=SC2086
+    location=$(curl -sS -o "$work/authorize" -w '%{redirect_url}' -H "x-zitadel-login-client: $login_uid" \
+        $opts "$auth/oauth/v2/authorize?$query")
+    request_id=$(printf '%s' "$location" | sed -n 's/.*[?&]authRequest=\([^&]*\).*/\1/p')
+    [ -n "$request_id" ] || fail "Zitadel didn't start a sign-in for the web interface (redirect: $location)" \
+        "$work/authorize"
+    jq -n --arg id "$user_id" '{checks: {user: {userId: $id},
+        password: {password: env.SWARMFORGE_CHECK_PASSWORD}}}' >"$work/session.json"
+    # shellcheck disable=SC2086
+    curl -fsS -X POST -H "@$login_header" -H 'Content-Type: application/json' $opts \
+        -d "@$work/session.json" "$auth/v2/sessions" >"$work/session"
+    jq '{session: {sessionId: .sessionId, sessionToken: .sessionToken}}' "$work/session" >"$work/finish.json"
+    # shellcheck disable=SC2086
+    code=$(curl -sS -o "$work/callback" -w '%{http_code}' -X POST -H "@$login_header" \
+        -H 'Content-Type: application/json' $opts -d "@$work/finish.json" \
+        "$auth/v2/oidc/auth_requests/$request_id")
+    [ "$code" = 200 ] || fail "Zitadel refused the sign-in ($code)" "$work/callback"
+    back=$(jq -r .callbackUrl "$work/callback")
+    case "$back" in
+        "$redirect?"*) ;;
+        *) fail "Zitadel sent the browser to $back, not back to /app/callback" ;;
+    esac
+    auth_code=$(printf '%s' "$back" | sed -n 's/.*[?&]code=\([^&]*\).*/\1/p')
+    # A public client: no secret, the PKCE verifier proves it's the same browser.
+    # shellcheck disable=SC2086
+    curl -fsS $opts --data-urlencode grant_type=authorization_code --data-urlencode "code=$auth_code" \
+        --data-urlencode "redirect_uri=$redirect" --data-urlencode "client_id=$client_id" \
+        --data-urlencode "code_verifier=$verifier" \
+        "$auth/oauth/v2/token" | jq -r '"Authorization: Bearer " + .access_token' >"$work/bearer"
+}
+
+# call METHOD PATH [BODY]: the API as the signed-in user; prints the
+# status, the body is in $work/out.
+call() {
+    printf '%s' "${3:-}" >"$work/body"
+    if [ -n "${3:-}" ]; then
+        # shellcheck disable=SC2086
+        curl -sS -o "$work/out" -w '%{http_code}' -X "$1" -H "@$work/bearer" \
+            -H 'Content-Type: application/json' $opts -d "@$work/body" "$api_url$2"
+    else
+        # shellcheck disable=SC2086
+        curl -sS -o "$work/out" -w '%{http_code}' -X "$1" -H "@$work/bearer" $opts "$api_url$2"
+    fi
+}
+expect() {
+    [ "$1" = "$2" ] || fail "$3 answered $1 (expected $2):" "$work/out"
+}
+
+# -- signing in and the work pages' calls --------------------------------------
+sign_in
+# A new role grant can take a moment to apply.
+tries=0
+while :; do
+    code=$(call GET /v1/me)
+    if [ "$code" = 200 ] && jq -e '.roles | index("editor")' "$work/out" >/dev/null; then break; fi
+    tries=$((tries + 1))
+    [ "$tries" -lt 8 ] || fail "GET /v1/me answered $code without the editor role:" "$work/out"
+    sleep 3
+    sign_in
+done
+[ "$(jq -r .user_id "$work/out")" = "$user_id" ] || fail "GET /v1/me shows another user:" "$work/out"
+echo "Sign-in: a user signed in through SwarmForge Web (PKCE, public client) and the API knows them"
+
+expect "$(call GET /v1/me/orgs)" 200 "GET /v1/me/orgs"
+jq -e --arg org "$ORG_ID" 'map(select(.id == $org)) | length == 1' "$work/out" >/dev/null ||
+    fail "the space switcher doesn't list the user's org:" "$work/out"
+for path in /v1/swarms /v1/runs /v1/tools /v1/model-credentials /v1/integrations/providers /v1/me/integrations; do
+    expect "$(call GET "$path")" 200 "GET $path"
+done
+echo "Pages: spaces, swarms, runs, tools, model keys and connections answer"
+
+# -- the account page, against the real Zitadel --------------------------------
+expect "$(call GET /v1/me/account)" 200 "GET /v1/me/account"
+jq -e '.has_password and (.login_name | length > 0)' "$work/out" >/dev/null ||
+    fail "the account summary is missing the login name or the password:" "$work/out"
+
+expect "$(call GET /v1/me/account/sessions)" 200 "GET /v1/me/account/sessions"
+jq -e 'length >= 1' "$work/out" >/dev/null || fail "no signed-in places listed after signing in:" "$work/out"
+place=$(jq -r '.[0].id' "$work/out")
+
+# A wrong current password is refused, the right one changes it, and
+# the new one signs in.
+new_password="Bb2!$(openssl rand -hex 16)"
+body=$(jq -n --arg new "$new_password" '{current_password: "Wrong-0-password!", new_password: $new}')
+expect "$(call POST /v1/me/account/password "$body")" 400 "a password change with the wrong password"
+body=$(jq -n --arg new "$new_password" '{current_password: env.SWARMFORGE_CHECK_PASSWORD, new_password: $new}')
+expect "$(call POST /v1/me/account/password "$body")" 204 "POST /v1/me/account/password"
+SWARMFORGE_CHECK_PASSWORD=$new_password
+sign_in
+expect "$(call GET /v1/me)" 200 "GET /v1/me after the new password"
+echo "Account: the password changed (the wrong current one was refused) and the new one signs in"
+
+# Two-step sign-in with an authenticator app: start, confirm with a code
+# worked out from the secret as an app would, then remove it.
+expect "$(call POST /v1/me/account/totp)" 200 "POST /v1/me/account/totp"
+case "$(jq -r .uri "$work/out")" in
+    otpauth://totp/*) ;;
+    *) fail "the authenticator app's QR code isn't an otpauth:// address:" "$work/out" ;;
+esac
+SWARMFORGE_TOTP_SECRET=$(jq -r .secret "$work/out")
+export SWARMFORGE_TOTP_SECRET
+totp=$(python3 -c '
+import base64, hashlib, hmac, os, struct, time
+secret = os.environ["SWARMFORGE_TOTP_SECRET"].upper()
+key = base64.b32decode(secret + "=" * (-len(secret) % 8))
+digest = hmac.new(key, struct.pack(">Q", int(time.time()) // 30), hashlib.sha1).digest()
+offset = digest[-1] & 15
+print("%06d" % ((struct.unpack(">I", digest[offset:offset + 4])[0] & 0x7FFFFFFF) % 1000000))
+')
+expect "$(call POST /v1/me/account/totp/verify "{\"code\": \"$totp\"}")" 204 "POST /v1/me/account/totp/verify"
+expect "$(call GET /v1/me/account)" 200 "GET /v1/me/account"
+jq -e '.methods | index("totp")' "$work/out" >/dev/null || fail "the authenticator app isn't listed:" "$work/out"
+body=$(jq -n '{password: "Wrong-0-password!"}')
+expect "$(call POST /v1/me/account/totp/remove "$body")" 400 "removing the app with the wrong password"
+body=$(jq -n '{password: env.SWARMFORGE_CHECK_PASSWORD}')
+expect "$(call POST /v1/me/account/totp/remove "$body")" 204 "POST /v1/me/account/totp/remove"
+expect "$(call GET /v1/me/account)" 200 "GET /v1/me/account"
+if jq -e '.methods | index("totp")' "$work/out" >/dev/null; then
+    fail "the authenticator app is still listed after removing it:" "$work/out"
+fi
+echo "Account: an authenticator app was added with a real code and removed with the password"
+
+expect "$(call DELETE "/v1/me/account/sessions/$place")" 204 "DELETE /v1/me/account/sessions/{id}"
+expect "$(call DELETE /v1/me/account/sessions/not-a-session)" 404 "signing out a place that isn't the user's"
+echo "Account: a signed-in place was signed out; one that isn't the user's was refused"
+echo "the web interface works"

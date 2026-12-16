@@ -69,9 +69,17 @@ def test_create_app_registers_a_public_pkce_client_with_role_assertion(mock_requ
     assert body["idTokenRoleAssertion"] is True
     assert body["redirectUris"] == [
         "http://localhost:8000/admin/deployment",
+        "http://localhost:8000/app/callback",
         "http://192.168.1.50:8000/admin/deployment",
+        "http://192.168.1.50:8000/app/callback",
     ]
-    assert body["postLogoutRedirectUris"] == body["redirectUris"]
+    # The web interface at /app/ signs in with this app on the dev stack.
+    assert body["postLogoutRedirectUris"] == [
+        "http://localhost:8000/admin/deployment",
+        "http://localhost:8000/app/",
+        "http://192.168.1.50:8000/admin/deployment",
+        "http://192.168.1.50:8000/app/",
+    ]
 
 
 @patch("httpx.request")
@@ -84,7 +92,11 @@ def test_update_redirect_uris_patches_the_existing_app(mock_request):
     assert method == "PUT"
     assert url.endswith("/management/v1/projects/project-1/apps/app-1/oidc_config")
     body = mock_request.call_args.kwargs["json"]
-    assert body["redirectUris"] == ["http://my.host:8000/admin/deployment"]
+    assert body["redirectUris"] == [
+        "http://my.host:8000/admin/deployment",
+        "http://my.host:8000/app/callback",
+    ]
+    assert body["postLogoutRedirectUris"][-1] == "http://my.host:8000/app/"
     assert body["accessTokenRoleAssertion"] is True
 
 

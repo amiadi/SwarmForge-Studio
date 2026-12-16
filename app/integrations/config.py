@@ -27,6 +27,8 @@ class IntegrationSettings(BaseSettings):
     # these origins is refused, so the callback can't be used as an open
     # redirect. JSON list in the environment, e.g.
     # SWARMFORGE_INTEGRATION_REDIRECT_ALLOWLIST='["https://app.example.com"]'.
+    # The API's own origin (public_base_url, where the web interface
+    # lives) is always allowed.
     integration_redirect_allowlist: list[str] = []
 
     oauth_state_ttl_seconds: int = 600

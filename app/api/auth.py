@@ -37,6 +37,15 @@ from app.api.config import get_settings
 
 _RESOURCE_OWNER_CLAIM = "urn:zitadel:iam:user:resourceowner:id"
 _PROJECT_ROLES_CLAIM = "urn:zitadel:iam:org:project:roles"
+_RESOURCE_OWNER_NAME_CLAIM = "urn:zitadel:iam:user:resourceowner:name"
+
+# Which space a request acts in, when the caller has more than one: an
+# org id the token holds a role in, or `personal` for the caller's own
+# personal space. Without it, a request acts in the org the user
+# belongs to, as before. The web interface sends it from its org
+# switcher.
+ORG_HEADER = "X-SwarmForge-Org"
+PERSONAL_SPACE = "personal"
 
 ROLE_RANK = {"viewer": 0, "editor": 1, "admin": 2}
 SYSTEM_ADMIN_ROLE = "system_admin"
@@ -80,12 +89,25 @@ def _jwks_client_for(jwks_url: str, host_header: str | None) -> jwt.PyJWKClient:
     return jwt.PyJWKClient(jwks_url, headers=headers)
 
 
-def decode_access_token(token: str) -> AuthContext:
-    """Verifies `token`'s signature against Zitadel's JWKS and pulls the
-    org/role claims out of it. Raises `jwt.InvalidTokenError` (or a
-    subclass) on anything wrong — expired, bad signature, wrong issuer,
-    missing claims.
-    """
+class OrgNotAvailable(Exception):
+    """The requested space isn't one the caller holds a role in."""
+
+
+@dataclass(frozen=True)
+class OrgChoice:
+    """One space the caller can act in (`GET /v1/me/orgs`)."""
+
+    id: str
+    name: str
+    roles: tuple[str, ...]
+    personal: bool = False
+    home: bool = False
+
+
+def verify_token_claims(token: str) -> dict:
+    """Checks `token`'s signature against Zitadel's JWKS and its
+    standard claims, and returns its claims. Raises
+    `jwt.InvalidTokenError` (or a subclass) on anything wrong."""
     settings = get_settings()
     jwks_client = _jwks_client_for(settings.jwks_url(), settings.jwks_host_header())
     signing_key = jwks_client.get_signing_key_from_jwt(token)
@@ -99,11 +121,82 @@ def decode_access_token(token: str) -> AuthContext:
         options={"verify_aud": settings.zitadel_audience is not None},
     )
 
-    user_id = claims.get("sub")
-    if not user_id:
+    if not claims.get("sub"):
         raise jwt.InvalidTokenError("token is missing the 'sub' claim")
+    return claims
 
+
+def _role_claim(claims: dict) -> dict:
+    role_claim = claims.get(_PROJECT_ROLES_CLAIM) or {}
+    return role_claim if isinstance(role_claim, dict) else {}
+
+
+def _ranked(roles: list[str]) -> tuple[str, ...]:
+    return tuple(sorted(set(roles), key=lambda r: -ROLE_RANK[r]))
+
+
+def org_choices(claims: dict) -> list[OrgChoice]:
+    """Every space the token's holder can act in: the org they belong
+    to (when they belong to one), each other org they hold an org role
+    in, and their personal space, last."""
+    home = claims.get(_RESOURCE_OWNER_CLAIM)
+    by_org: dict[str, dict] = {}
+    for role, orgs in _role_claim(claims).items():
+        if role not in ROLE_RANK or not isinstance(orgs, dict):
+            continue
+        for org_id, domain in orgs.items():
+            entry = by_org.setdefault(str(org_id), {"name": str(domain or org_id), "roles": []})
+            entry["roles"].append(role)
+    choices: list[OrgChoice] = []
+    if home:
+        entry = by_org.pop(str(home), {})
+        name = claims.get(_RESOURCE_OWNER_NAME_CLAIM) or entry.get("name") or str(home)
+        choices.append(
+            OrgChoice(
+                id=str(home), name=str(name), roles=_ranked(entry.get("roles", [])), home=True
+            )
+        )
+    for org_id, entry in sorted(by_org.items(), key=lambda item: item[1]["name"].lower()):
+        choices.append(OrgChoice(id=org_id, name=entry["name"], roles=_ranked(entry["roles"])))
+    choices.append(OrgChoice(id=PERSONAL_SPACE, name="", roles=(), personal=True, home=not home))
+    return choices
+
+
+def decode_access_token(token: str, requested_org: str | None = None) -> AuthContext:
+    """Verifies `token` (see `verify_token_claims`) and pulls the
+    org/role claims out of it. `requested_org` is the `X-SwarmForge-Org`
+    header: the space to act in, when not the user's own org. Raises
+    `jwt.InvalidTokenError` (or a subclass) on anything wrong with the
+    token — expired, bad signature, wrong issuer, missing claims — and
+    `OrgNotAvailable` for a space the caller holds no role in.
+    """
+    settings = get_settings()
+    claims = verify_token_claims(token)
+    user_id = str(claims["sub"])
     org_id = claims.get(_RESOURCE_OWNER_CLAIM)
+    role_claim = _role_claim(claims)
+    system_admin = _is_system_admin(role_claim, settings.system_admin_org_id())
+
+    if requested_org == PERSONAL_SPACE:
+        return AuthContext(
+            user_id=user_id,
+            org_id=personal_org_id(user_id),
+            roles=frozenset(),
+            system_admin=system_admin,
+        )
+    if requested_org and requested_org != org_id:
+        # Another org: only the roles granted in that very org count.
+        roles = frozenset(
+            role
+            for role, orgs in role_claim.items()
+            if role in ROLE_RANK and isinstance(orgs, dict) and requested_org in orgs
+        )
+        if not roles:
+            raise OrgNotAvailable(f"no role in organization {requested_org!r}")
+        return AuthContext(
+            user_id=user_id, org_id=requested_org, roles=roles, system_admin=system_admin
+        )
+
     if not org_id:
         # Phase 8: a user who isn't part of any org can still sign in and
         # use what needs no org role (their own service connections,
@@ -112,16 +205,8 @@ def decode_access_token(token: str) -> AuthContext:
         # endpoint still refuses them.
         return AuthContext(user_id=user_id, org_id=personal_org_id(user_id), roles=frozenset())
 
-    role_claim = claims.get(_PROJECT_ROLES_CLAIM) or {}
-    if not isinstance(role_claim, dict):
-        role_claim = {}
     roles = frozenset(role_claim.keys())
-    return AuthContext(
-        user_id=user_id,
-        org_id=org_id,
-        roles=roles,
-        system_admin=_is_system_admin(role_claim, settings.system_admin_org_id()),
-    )
+    return AuthContext(user_id=user_id, org_id=org_id, roles=roles, system_admin=system_admin)
 
 
 def _is_system_admin(role_claim: dict, platform_org_id: str | None) -> bool:
@@ -147,14 +232,18 @@ def warn_if_system_admin_unscoped() -> None:
 
 
 async def get_current_user(
+    request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
 ) -> AuthContext:
     if credentials is None:
         raise HTTPException(status_code=401, detail="missing bearer token")
+    requested_org = request.headers.get(ORG_HEADER, "").strip() or None
     try:
-        return decode_access_token(credentials.credentials)
+        return decode_access_token(credentials.credentials, requested_org)
     except jwt.InvalidTokenError as exc:
         raise HTTPException(status_code=401, detail=f"invalid token: {exc}") from exc
+    except OrgNotAvailable as exc:
+        raise HTTPException(status_code=403, detail=f"{exc}; pick one of GET /v1/me/orgs") from exc
 
 
 def require_role(minimum: str) -> Callable[..., Awaitable[AuthContext]]:

@@ -1,0 +1,173 @@
+// The interface's frame: who's signed in, which routes exist.
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
+import { BrowserRouter, Link, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { ApiError, setSignedOutHandler } from "./lib/api";
+import { finishSignIn, getTokens, loadConfig, signIn } from "./lib/auth";
+import type { WebConfig } from "./lib/auth";
+import { I18nProvider, useI18n } from "./lib/i18n";
+import { SessionProvider } from "./lib/session";
+import { Account } from "./pages/Account";
+import { Connections } from "./pages/Connections";
+import { Home } from "./pages/Home";
+import { ModelKeys } from "./pages/ModelKeys";
+import { RunNew } from "./pages/RunNew";
+import { RunView } from "./pages/RunView";
+import { Runs } from "./pages/Runs";
+import { SwarmEdit } from "./pages/SwarmEdit";
+import { Swarms } from "./pages/Swarms";
+import { Layout } from "./shell/Layout";
+
+const BASE = import.meta.env.BASE_URL; // "/app/"
+
+export function makeQueryClient(): QueryClient {
+  return new QueryClient({
+    defaultOptions: {
+      queries: {
+        // A 4xx won't change by asking again.
+        retry: (count, error) => !(error instanceof ApiError && error.status < 500) && count < 2,
+        refetchOnWindowFocus: false,
+        staleTime: 5_000,
+      },
+    },
+  });
+}
+
+/** A whole-page message: not set up, signing in, sign-in failed. */
+function Centered({ children }: { children: ReactNode }) {
+  return (
+    <main className="center">
+      <div className="panel">{children}</div>
+    </main>
+  );
+}
+
+function useConfig() {
+  return useQuery({ queryKey: ["config"], queryFn: () => loadConfig(), staleTime: Infinity, retry: 1 });
+}
+
+function NotSetUp() {
+  const { t } = useI18n();
+  return (
+    <Centered>
+      <p>{t("notSetUp")}</p>
+    </Centered>
+  );
+}
+
+function usable(config: WebConfig | undefined): config is WebConfig {
+  return Boolean(config && !config.error && config.client_id && config.authority);
+}
+
+/** /app/callback: Zitadel sends the browser back here with a code. */
+function Callback() {
+  const { t } = useI18n();
+  const config = useConfig();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [failed, setFailed] = useState<string | null>(null);
+  const started = useRef(false);
+  useEffect(() => {
+    if (!usable(config.data) || started.current) return;
+    started.current = true;
+    finishSignIn(config.data, location.search)
+      .then((returnTo) => navigate(returnTo.slice(BASE.length - 1) || "/", { replace: true }))
+      .catch((error: unknown) => setFailed(error instanceof Error ? error.message : String(error)));
+  }, [config.data, location.search, navigate]);
+  if (config.isError || (config.data && !usable(config.data))) return <NotSetUp />;
+  if (failed) {
+    return (
+      <Centered>
+        <h1>{t("signInFailed")}</h1>
+        <p className="muted ltr">{failed}</p>
+        <button className="btn pri" onClick={() => usable(config.data) && signIn(config.data, BASE)}>
+          {t("signInAgain")}
+        </button>
+      </Centered>
+    );
+  }
+  return (
+    <Centered>
+      <p role="status">{t("signingIn")}</p>
+    </Centered>
+  );
+}
+
+/** Everything else needs a signed-in user. */
+function SignedIn({ children }: { children: ReactNode }) {
+  const { t } = useI18n();
+  const config = useConfig();
+  const signedIn = Boolean(getTokens());
+  useEffect(() => {
+    if (!usable(config.data)) return;
+    const again = config.data;
+    setSignedOutHandler(() => void signIn(again));
+    if (!signedIn) void signIn(again);
+  }, [config.data, signedIn]);
+  if (config.isError || (config.data && !usable(config.data))) return <NotSetUp />;
+  if (!signedIn || !config.data) {
+    return (
+      <Centered>
+        <p role="status">{t("signingIn")}</p>
+      </Centered>
+    );
+  }
+  return <SessionProvider>{children}</SessionProvider>;
+}
+
+export function NotFound() {
+  const { t } = useI18n();
+  return (
+    <div className="wrap">
+      <div className="empty">
+        <h1>{t("notFound")}</h1>
+        <p>
+          <Link className="lk" to="/">
+            {t("navHome")}
+          </Link>
+        </p>
+      </div>
+    </div>
+  );
+}
+
+export function AppRoutes() {
+  return (
+    <Routes>
+      <Route path="/callback" element={<Callback />} />
+      <Route
+        element={
+          <SignedIn>
+            <Layout />
+          </SignedIn>
+        }
+      >
+        <Route index element={<Home />} />
+        <Route path="swarms" element={<Swarms />} />
+        <Route path="swarms/new" element={<SwarmEdit />} />
+        <Route path="swarms/:id" element={<SwarmEdit />} />
+        <Route path="runs" element={<Runs />} />
+        <Route path="runs/new" element={<RunNew />} />
+        <Route path="runs/:id" element={<RunView />} />
+        <Route path="keys" element={<ModelKeys />} />
+        <Route path="connections" element={<Connections />} />
+        <Route path="account" element={<Account />} />
+        <Route path="*" element={<NotFound />} />
+      </Route>
+    </Routes>
+  );
+}
+
+export function App() {
+  const [client] = useState(makeQueryClient);
+  return (
+    <QueryClientProvider client={client}>
+      <I18nProvider>
+        <BrowserRouter basename={BASE.replace(/\/$/, "")}>
+          <AppRoutes />
+        </BrowserRouter>
+      </I18nProvider>
+    </QueryClientProvider>
+  );
+}

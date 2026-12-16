@@ -69,6 +69,7 @@ SSO_STATE = {
         "system_project_id": "p-sys",
         "grafana": {"client_id": "g@sf", "url": "https://grafana.swarmforge.internal"},
         "temporal": {"client_id": "t@sf", "url": "https://temporal.swarmforge.internal"},
+        "web": {"client_id": "w@sf", "url": "https://api.swarmforge.internal"},
     },
 }
 

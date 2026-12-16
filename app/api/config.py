@@ -103,6 +103,17 @@ class Settings(BaseSettings):
     # test) means the button isn't shown; pasting a token still works.
     zitadel_login_client_id: str = ""
 
+    # The web interface (app/api/routers/web.py), served at /app. Its own
+    # sign-in app (a public client, Authorization Code + PKCE): what
+    # deploy/ensure_system_access.py --web-url creates, which the
+    # installer sets here. Empty: it uses `zitadel_login_client_id` (the
+    # dev stack's app, deploy/ensure_login_app.py).
+    web_client_id: str = ""
+    # Where the built interface is (`npm run build` in web/ writes
+    # web/dist; the api image has it at /app/web/dist). Missing: /app
+    # answers 404 saying so, and the API works as before.
+    web_dir: str = "web/dist"
+
     # Phase 4: connector credentials (a GitHub token, a Slack bot token,
     # ...) are different from an LLM run credential — nothing calls them
     # per-request on a caller's behalf; the platform holds them to act as

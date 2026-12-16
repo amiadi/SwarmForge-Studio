@@ -68,6 +68,9 @@ def _origin(url: str) -> tuple[str, str]:
 
 def check_redirect_allowed(redirect_after: str, settings: IntegrationSettings) -> None:
     allowed = {_origin(entry) for entry in settings.integration_redirect_allowlist}
+    # The API's own address is always allowed: the web interface lives
+    # there (/app/, app/api/routers/web.py).
+    allowed.add(_origin(settings.public_base_url))
     scheme, netloc = _origin(redirect_after)
     if scheme not in ("http", "https") or (scheme, netloc) not in allowed:
         raise RedirectNotAllowedError(

@@ -35,6 +35,18 @@ One AI model answering one prompt is useful. A *team* of specialised agents, whe
 - **Trigger and report** from GitHub (on pull request opened/reopened), Slack (slash command in, result posted back), inbound webhooks, and outbound callbacks when a run finishes.
 - **Connect personal accounts** (`/v1/me/integrations`): every user, in an organisation or not, can link their own Slack and Confluence accounts through the services' own sign-in pages. Agents in the runs they start get tools for those services, and a personal updates inbox collects Slack events and recent Confluence activity. See [Personal service connections](docs/technical-reference.md#personal-service-connections-appintegrations-phase-8).
 
+## What it looks like
+
+The web interface at `/app/` (stage 3 of the roadmap), in Hebrew and English, on a computer and a phone. These are screenshots of a real installation with sample data; the full set is in [the manual's web interface chapter](docs/manual/11-web-interface.md#screenshots).
+
+| Home | Editing a swarm |
+| --- | --- |
+| ![Home page in Hebrew](docs/screenshots/02-home-he.png) | ![Editing a swarm's agents](docs/screenshots/06-swarm-edit-he.png) |
+| **Home, in English** | **Account security** |
+| ![Home page in English](docs/screenshots/12-home-en.png) | ![Account page with sign-in methods and signed-in places](docs/screenshots/11-account-he.png) |
+
+<p align="center"><img src="docs/screenshots/15-home-phone-he.png" alt="Home page on a phone" width="260"></p>
+
 ## How it works
 
 ```mermaid

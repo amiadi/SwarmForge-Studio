@@ -20,12 +20,13 @@ import json
 import logging
 import uuid
 from datetime import datetime, timezone
-from typing import cast
+from typing import Any, cast
 
-from sqlalchemy import CursorResult, func, select, update
+from sqlalchemy import CursorResult, Select, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.client import Client, WorkflowExecutionStatus
+from temporalio.service import RPCError, RPCStatusCode
 
 from app.api import model_credentials
 from app.api.config import get_settings
@@ -77,6 +78,14 @@ class NotEntitledError(Exception):
 
 class SwarmNameTakenError(Exception):
     """Another swarm in the same org already has this name."""
+
+
+class RunStillActiveError(Exception):
+    """A swarm can't be deleted while one of its runs is still going."""
+
+
+class RunNotActiveError(Exception):
+    """Only a pending or running run can be stopped."""
 
 
 class SwarmVersionConflict(Exception):
@@ -337,6 +346,8 @@ async def start_run(
         status=RunStatus.pending,
         credential_id=stored.id if stored else None,
         swarm_version=swarm.version,
+        started_by=owner_user_id,
+        trigger=trigger,
         created_at=now,
         updated_at=now,
     )
@@ -393,6 +404,123 @@ async def count_runs_for_swarm(session: AsyncSession, org_id: str, swarm_id: str
         select(func.count()).select_from(Run).where(Run.swarm_id == swarm_id, Run.org_id == org_id)
     )
     return int(total or 0)
+
+
+ACTIVE_RUN_STATUSES = (RunStatus.pending, RunStatus.running)
+STOPPED_ERROR = "stopped before it finished"
+# How many still-running runs one page of the org-wide list asks Temporal
+# about, so a long list of old stuck runs can't make the page slow.
+_LIST_SYNC_LIMIT = 20
+
+
+def _runs_query(
+    org_id: str,
+    status: RunStatus | None = None,
+    swarm_id: str | None = None,
+    started_by: str | None = None,
+    search: str | None = None,
+) -> Select[Any]:
+    query = select(Run).where(Run.org_id == org_id)
+    if status is not None:
+        query = query.where(Run.status == status)
+    if swarm_id:
+        query = query.where(Run.swarm_id == swarm_id)
+    if started_by:
+        query = query.where(Run.started_by == started_by)
+    if search:
+        escaped = search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        query = query.where(Run.task.ilike(f"%{escaped}%", escape="\\"))
+    return query
+
+
+async def list_runs(
+    session: AsyncSession,
+    org_id: str,
+    *,
+    status: RunStatus | None = None,
+    swarm_id: str | None = None,
+    started_by: str | None = None,
+    search: str | None = None,
+    limit: int | None = None,
+    offset: int = 0,
+) -> list[Run]:
+    """Every run in `org_id`, newest first, for the web interface's runs
+    page. Runs on the page that still read as going are checked with
+    Temporal first, like `get_run`, so a finished run doesn't show as
+    running; a Temporal that doesn't answer leaves them as stored."""
+    result = await session.scalars(
+        _runs_query(org_id, status, swarm_id, started_by, search)
+        .order_by(Run.created_at.desc(), Run.id.desc())
+        .limit(limit)
+        .offset(offset)
+    )
+    runs = list(result.all())
+    active = [r for r in runs if r.status in ACTIVE_RUN_STATUSES and r.temporal_workflow_id]
+    for run in active[:_LIST_SYNC_LIMIT]:
+        try:
+            await _sync_run_from_temporal(session, run)
+        except Exception:  # noqa: BLE001 - the list still answers without Temporal
+            logger.warning("couldn't check run %s with Temporal", run.id, exc_info=True)
+            break
+    return runs
+
+
+async def count_runs(
+    session: AsyncSession,
+    org_id: str,
+    *,
+    status: RunStatus | None = None,
+    swarm_id: str | None = None,
+    started_by: str | None = None,
+    search: str | None = None,
+) -> int:
+    subquery = _runs_query(org_id, status, swarm_id, started_by, search).subquery()
+    total = await session.scalar(select(func.count()).select_from(subquery))
+    return int(total or 0)
+
+
+async def cancel_run(session: AsyncSession, org_id: str, run_id: str) -> Run:
+    """Stops a pending or running run: asks Temporal to cancel its
+    workflow (the agent turn under way may still finish, but no next
+    turn starts) and marks the run `cancelled` at once. A run that
+    already ended raises `RunNotActiveError`."""
+    run = await get_run(session, org_id, run_id)
+    if run.status not in ACTIVE_RUN_STATUSES:
+        raise RunNotActiveError(f"run {run_id!r} already ended ({run.status.value})")
+    if run.temporal_workflow_id:
+        client = await _temporal_client()
+        handle = client.get_workflow_handle(run.temporal_workflow_id)
+        try:
+            await handle.cancel()
+        except RPCError as exc:
+            # Already gone from Temporal (finished a moment ago, or
+            # deleted by retention): nothing left to stop there.
+            if exc.status != RPCStatusCode.NOT_FOUND:
+                raise
+    finished = await _finish_run(
+        session, run, status=RunStatus.cancelled, result=run.result, error=STOPPED_ERROR
+    )
+    if finished:
+        await _notify_outbound_webhooks(session, run)
+    return run
+
+
+async def delete_swarm(session: AsyncSession, org_id: str, swarm_id: str) -> None:
+    """Deletes a swarm with its run history (runs and their events). A
+    swarm with a run still going raises `RunStillActiveError`: stop the
+    run first."""
+    swarm = await get_swarm(session, org_id, swarm_id)
+    active = await session.scalar(
+        select(func.count())
+        .select_from(Run)
+        .where(Run.swarm_id == swarm.id, Run.status.in_(ACTIVE_RUN_STATUSES))
+    )
+    if active:
+        raise RunStillActiveError(
+            f"swarm {swarm_id!r} has {active} run(s) still going; stop them first"
+        )
+    await session.delete(swarm)
+    await session.commit()
 
 
 async def get_run(session: AsyncSession, org_id: str, run_id: str) -> Run:
@@ -453,10 +581,13 @@ async def _sync_run_from_temporal(session: AsyncSession, run: Run) -> None:
             result=workflow_result.result,
             error=workflow_result.error,
         )
+    elif description.status == WorkflowExecutionStatus.CANCELED:
+        finished = await _finish_run(
+            session, run, status=RunStatus.cancelled, result=run.result, error=STOPPED_ERROR
+        )
     elif description.status in (
         WorkflowExecutionStatus.FAILED,
         WorkflowExecutionStatus.TERMINATED,
-        WorkflowExecutionStatus.CANCELED,
         WorkflowExecutionStatus.TIMED_OUT,
     ):
         finished = await _finish_run(

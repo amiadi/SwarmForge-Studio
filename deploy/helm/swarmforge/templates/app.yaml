@@ -92,6 +92,8 @@ spec:
               value: {{ include "swarmforge.memberInvites" . | quote }}
             - name: SWARMFORGE_PLATFORM_ORG_ID
               value: {{ .Values.api.platformOrgId | quote }}
+            - name: SWARMFORGE_WEB_CLIENT_ID
+              value: {{ .Values.api.webClientId | quote }}
             {{- if .Values.observability.enabled }}
             - name: SWARMFORGE_GRAFANA_URL
               value: {{ include "swarmforge.publicURL" (dict "root" . "host" .Values.hosts.grafana) | quote }}

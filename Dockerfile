@@ -3,6 +3,16 @@
 # configured entirely through SWARMFORGE_*/TEMPORAL_ADDRESS env vars (see
 # app/api/config.py, app/durable/worker.py) — no baked-in secrets.
 
+# The web interface (web/, React + Vite): built here, and only its static
+# files go into the api image, which serves them at /app/
+# (app/api/routers/web.py). Node isn't in the final image.
+FROM node:22-slim AS web
+WORKDIR /web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY web ./
+RUN npm run build
+
 FROM python:3.12-slim AS base
 WORKDIR /app
 COPY pyproject.toml ./
@@ -29,6 +39,7 @@ RUN mkdir -p /var/lib/swarmforge/deployment-state \
 USER swarmforge
 
 FROM base AS api
+COPY --from=web /web/dist ./web/dist
 EXPOSE 8000
 CMD ["uvicorn", "app.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
 

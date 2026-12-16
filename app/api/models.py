@@ -44,6 +44,9 @@ class RunStatus(str, enum.Enum):
     running = "running"
     succeeded = "succeeded"
     failed = "failed"
+    # Stopped by a person (POST /v1/runs/{id}/cancel), or its workflow was
+    # cancelled in Temporal (migration 0009).
+    cancelled = "cancelled"
 
 
 class SwarmDefinition(Base):
@@ -68,6 +71,7 @@ class SwarmDefinition(Base):
 
 class Run(Base):
     __tablename__ = "runs"
+    __table_args__ = (Index("ix_runs_org_id_created_at", "org_id", "created_at"),)
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid_str)
     org_id: Mapped[str] = mapped_column(String(255), index=True)
@@ -85,6 +89,11 @@ class Run(Base):
     # keeps the agents it started with even if the swarm is edited while
     # it runs; the next run uses the edit.
     swarm_version: Mapped[int | None] = mapped_column(Integer, default=None)
+    # Who started it (migration 0009): a Zitadel user id, or None for a
+    # run started by an inbound webhook or before this column existed.
+    started_by: Mapped[str | None] = mapped_column(String(255), default=None)
+    # "api" (a person, in the web interface or with a token) or "webhook".
+    trigger: Mapped[str | None] = mapped_column(String(40), default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
@@ -214,3 +223,23 @@ class ModelCredential(Base):
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ToolCatalogEntry(Base):
+    """A tool some worker can run (migration 0009), so the web interface
+    can offer it when an agent is edited. Tools are registered in the
+    worker process only (app/tools/registry.py), never in the API, so
+    each worker writes the tools it has here when it starts
+    (`app.tools.catalog.publish`). Holds only what a tool says about
+    itself: no handler, no code. A row stays after a worker stops having
+    the tool; `seen_at` says when a worker last reported it.
+    """
+
+    __tablename__ = "tool_catalog"
+
+    name: Mapped[str] = mapped_column(String(200), primary_key=True)
+    description: Mapped[str] = mapped_column(Text, default="")
+    permissions: Mapped[list] = mapped_column(JSON, default=list)
+    # The JSON Schema of the tool's arguments, for showing what it takes.
+    parameters: Mapped[dict] = mapped_column(JSON, default=dict)
+    seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

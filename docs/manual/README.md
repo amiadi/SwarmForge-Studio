@@ -20,14 +20,17 @@ interface, with an extra admin area for the deployment itself (Zitadel,
 Temporal, Grafana and the rest), without moving between each tool's own
 console and login.
 
-Today the server side of that is built, and the interface isn't yet:
+Today the server side of that is built, and the interface is being
+built in parts:
 
-- Users and org admins work through the REST API (`/v1/*`).
+- Users and org admins work in the web interface at `<api>/app/`
+  (chapter 11) for swarms, runs, model keys, connections and their own
+  account, and through the REST API (`/v1/*`) for the rest.
 - System administrators work through the system admin API
   (`/v1/admin/*`), the small `/admin/deployment` page, and Grafana and
   the Temporal UI with one SwarmForge sign-in.
-- The web interface for users and orgs (stage 3) and the admin area in
-  that same interface (stage 4) are next. Their chapters exist below
+- The rest of the web interface for users and orgs (stage 3) and the
+  admin area in that same interface (stage 4) are next. Their chapters exist below
   and are marked **TBD**; each will be filled in when its stage is
   done, and the API steps in other chapters will then point to the
   screens.
@@ -83,7 +86,8 @@ it appears, and collected in [Appendix B](b-known-limits.md).
     (Ready, through the API): members and roles, swarms and runs, the
     system admin API.
 11. [The web interface: users and organizations](11-web-interface.md)
-    (**TBD**, stage 3).
+    (Partial, stage 3): signing in, spaces, swarms, runs, model keys,
+    connections, account security.
 12. [The web interface: the admin area](12-admin-area.md) (**TBD**,
     stage 4).
 

@@ -23,12 +23,13 @@ the same pull request that tests or fixes it.
 | The tool sandbox inside Docker's and Kubernetes' default security profiles, and on Linux older than 6.7 | chapter 8, [tool execution](../security/tool-execution.md) |
 | Publishing images and the Helm chart on a real version tag | chapter 3 |
 | Getting an API token on an installed system through a login app of your own | chapter 6 |
+| Using the web interface by hand in a real browser (the install check signs in and calls each page by script) | chapter 11 |
 
 ## Missing today
 
 | Item | Planned in |
 | --- | --- |
-| The web interface for users and organizations | stage 3, chapter 11 |
+| The web interface's organization pages (members, tool policy, audit log), teams, personal API keys, an organization's own identity system, sign-up | stage 3, chapter 11 |
 | The admin area in the same interface, replacing `/admin/deployment` | stage 4, chapter 12 |
 | A ready way to get an API token on an installed system | stage 3 |
 | Installer and Helm settings for personal connections (Slack and Atlassian apps) | chapter 7 |
@@ -39,6 +40,7 @@ the same pull request that tests or fixes it.
 | Retention jobs for runs and live run events | chapter 13 |
 | Creating organizations without Zitadel's console | chapter 10 |
 | Billing, usage dashboards, onboarding, a developer portal | Phase 7, chapter 16 |
+| Usage and quotas per team, a notice when a run fails, exporting and deleting a user's or an org's data, an accessibility (WCAG) check of the web interface | after stage 3, [ROADMAP.md](../../ROADMAP.md#phase-7--productization) |
 
 ## Design limits
 

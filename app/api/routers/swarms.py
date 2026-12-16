@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, R
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api import service
-from app.api.auth import AuthContext, require_role
+from app.api.auth import AuthContext, require_role_or_personal
 from app.api.db import get_session
 from app.api.model_credentials import ModelCredentialNotFoundError, NoDefaultCredentialError
 from app.api.models import SwarmDefinition
@@ -17,6 +17,7 @@ from app.api.schemas import (
 from app.api.service import (
     NotEntitledError,
     NotFoundError,
+    RunStillActiveError,
     SwarmNameTakenError,
     SwarmVersionConflict,
     ToolPolicyRefused,
@@ -38,7 +39,7 @@ async def create_swarm(
     data: SwarmDefinitionCreate,
     request: Request,
     session: AsyncSession = Depends(get_session),
-    user: AuthContext = Depends(require_role("editor")),
+    user: AuthContext = Depends(require_role_or_personal("editor")),
 ) -> SwarmDefinitionRead:
     tool_names = sorted({name for agent in data.agents for name in agent.tool_names})
     try:
@@ -156,7 +157,7 @@ async def replace_swarm(
     response: Response,
     if_match: str | None = Header(None, alias="If-Match"),
     session: AsyncSession = Depends(get_session),
-    user: AuthContext = Depends(require_role("editor")),
+    user: AuthContext = Depends(require_role_or_personal("editor")),
 ) -> SwarmDefinitionRead:
     """Replaces the whole definition. Runs already going keep the
     agents they started with; the next run uses the new ones."""
@@ -171,7 +172,7 @@ async def edit_swarm(
     response: Response,
     if_match: str | None = Header(None, alias="If-Match"),
     session: AsyncSession = Depends(get_session),
-    user: AuthContext = Depends(require_role("editor")),
+    user: AuthContext = Depends(require_role_or_personal("editor")),
 ) -> SwarmDefinitionRead:
     """Changes only the fields sent (`agents` is always the whole list)."""
     return await _update_swarm(swarm_id, data, if_match, request, response, session, user)
@@ -183,7 +184,7 @@ async def list_swarms(
     limit: int = Query(DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
     offset: int = Query(0, ge=0),
     session: AsyncSession = Depends(get_session),
-    user: AuthContext = Depends(require_role("viewer")),
+    user: AuthContext = Depends(require_role_or_personal("viewer")),
 ) -> list[SwarmDefinitionRead]:
     swarms = await service.list_swarms(session, user.org_id, limit=limit, offset=offset)
     response.headers[TOTAL_COUNT_HEADER] = str(await service.count_swarms(session, user.org_id))
@@ -195,7 +196,7 @@ async def get_swarm(
     swarm_id: str,
     response: Response,
     session: AsyncSession = Depends(get_session),
-    user: AuthContext = Depends(require_role("viewer")),
+    user: AuthContext = Depends(require_role_or_personal("viewer")),
 ) -> SwarmDefinitionRead:
     try:
         swarm = await service.get_swarm(session, user.org_id, swarm_id)
@@ -205,13 +206,41 @@ async def get_swarm(
     return SwarmDefinitionRead.model_validate(swarm)
 
 
+@router.delete("/{swarm_id}", status_code=204)
+async def delete_swarm(
+    swarm_id: str,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    user: AuthContext = Depends(require_role_or_personal("editor")),
+) -> Response:
+    """Deletes the swarm and its run history. Refused (409) while one of
+    its runs is still going."""
+    try:
+        swarm = await service.get_swarm(session, user.org_id, swarm_id)
+        name = swarm.name
+        await service.delete_swarm(session, user.org_id, swarm_id)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except RunStillActiveError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    await audit_user_action(
+        request,
+        user,
+        "swarm.delete",
+        resource_type="swarm",
+        resource_id=swarm_id,
+        details={"name": name},
+    )
+    return Response(status_code=204)
+
+
 @router.post("/{swarm_id}/runs", response_model=RunRead, status_code=201)
 async def start_run(
     swarm_id: str,
     data: RunCreate,
     request: Request,
     session: AsyncSession = Depends(get_session),
-    user: AuthContext = Depends(require_role("editor")),
+    user: AuthContext = Depends(require_role_or_personal("editor")),
 ) -> RunRead:
     try:
         swarm = await service.get_swarm(session, user.org_id, swarm_id)
@@ -261,7 +290,7 @@ async def list_runs(
     limit: int = Query(DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
     offset: int = Query(0, ge=0),
     session: AsyncSession = Depends(get_session),
-    user: AuthContext = Depends(require_role("viewer")),
+    user: AuthContext = Depends(require_role_or_personal("viewer")),
 ) -> list[RunRead]:
     try:
         await service.get_swarm(session, user.org_id, swarm_id)

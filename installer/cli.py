@@ -247,6 +247,11 @@ def summary(
 ) -> None:
     ui.heading("SwarmForge is running")
     ui.info(f"API:      {config.api_url(answers)}   (health: /healthz, /readyz, docs: /docs)")
+    if sso.web_client_id(answers, state or {}):
+        web = f"{config.api_url(answers)}/app/"
+        ui.info(f"Web:      {web}   (sign in with your SwarmForge account)")
+    else:
+        ui.info("Web:      the web interface's sign-in isn't set up yet (docs/deployment/sso.md)")
     ui.info(f"Sign-in:  {config.auth_url(answers)}/ui/console")
     tools = sso.ready(answers, workdir.load_secrets(), state or {})
     if config.observability_enabled(answers):
@@ -405,7 +410,7 @@ def run_install(args: argparse.Namespace) -> int:
         if apply_email(ui, target, answers, secrets, state, workdir):
             restart_for.append("the new invitation mode")
         if ensure_sso(ui, target, answers, secrets, state, workdir):
-            restart_for.append("the shared sign-in for Grafana and the Temporal UI")
+            restart_for.append("the shared sign-in settings")
         if ensure_admin_api(ui, target, answers, secrets, state, workdir):
             restart_for.append("the system admin API's tokens")
         if restart_for:
@@ -500,13 +505,21 @@ def ensure_members(
 
 def ensure_sso(ui: UI, target, answers: dict, secrets: dict, state: dict, workdir) -> bool:
     """Sets up (or keeps in step) the one sign-in for Grafana and the
-    Temporal UI (installer/sso.py). A failure here doesn't undo the
-    install: Grafana keeps its own login and the Temporal UI waits, and
-    the warning says how to finish. Returns True when the stack has to be
-    redeployed to use new sign-in settings."""
-    if not config.single_sign_on(answers) or not (state.get("seed") or {}).get("project_id"):
+    Temporal UI, and the web interface's sign-in app (installer/sso.py).
+    A failure here doesn't undo the install: Grafana keeps its own login,
+    the Temporal UI and the web interface wait, and the warning says how
+    to finish. Returns True when the stack has to be redeployed to use new
+    sign-in settings."""
+    if not (state.get("seed") or {}).get("project_id"):
         return False
-    ui.heading("One sign-in for Grafana and the Temporal UI")
+    tools_sso = config.single_sign_on(answers)
+    if not tools_sso and not sso.needs_setup(answers, secrets, state):
+        return False
+    ui.heading(
+        "One sign-in for the web interface, Grafana and the Temporal UI"
+        if tools_sso
+        else "Sign-in for the web interface"
+    )
     sso.ensure_cookie_secret(secrets)
     target.run.add_secrets([secrets[sso.COOKIE_SECRET_KEY]])
     workdir.save_secrets(secrets)
@@ -514,7 +527,8 @@ def ensure_sso(ui: UI, target, answers: dict, secrets: dict, state: dict, workdi
     setup = sso.needs_setup(answers, secrets, state)
     if setup and not admin:
         ui.warn(
-            "The shared sign-in for the system tools needs an instance admin's token for this "
+            "The sign-in for the web interface and the system tools needs an instance admin's "
+            "token for this "
             "step, and Zitadel's one-time token has expired. Run the installer again with "
             "ZITADEL_SEED_PAT set to an instance admin's token (docs/deployment/sso.md)."
         )
@@ -536,8 +550,9 @@ def ensure_sso(ui: UI, target, answers: dict, secrets: dict, state: dict, workdi
     except ValueError as exc:
         ui.warn(str(exc))
         ui.warn(
-            "Grafana keeps its own login and the Temporal UI isn't deployed until this step "
-            "works. Fix the cause and run the installer again (docs/deployment/sso.md)."
+            "The web interface can't sign in, Grafana keeps its own login and the Temporal UI "
+            "isn't deployed until this step works. Fix the cause and run the installer again "
+            "(docs/deployment/sso.md)."
         )
         return False
     target.run.add_secrets(
@@ -546,8 +561,11 @@ def ensure_sso(ui: UI, target, answers: dict, secrets: dict, state: dict, workdi
     changed = sso.record(outcome, secrets, state)
     workdir.save_secrets(secrets)
     workdir.save_state(state)
-    admins = len(outcome.get("system_admins") or [])
-    ui.ok(f"Grafana and the Temporal UI sign in through Zitadel ({admins} system admin(s)).")
+    if outcome.get("web"):
+        ui.ok(f"The web interface signs in through Zitadel ({sso.web_url(answers)}/app/).")
+    if tools_sso:
+        admins = len(outcome.get("system_admins") or [])
+        ui.ok(f"Grafana and the Temporal UI sign in through Zitadel ({admins} system admin(s)).")
     return changed
 
 
