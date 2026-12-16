@@ -151,3 +151,71 @@ export interface SignedInPlace {
   user_agent: string | null;
   ip: string | null;
 }
+
+export type MemberRole = "admin" | "editor" | "viewer";
+
+export interface Member {
+  user_id: string;
+  grant_id: string;
+  role: MemberRole;
+  roles: string[];
+  email: string | null;
+  username: string | null;
+  display_name: string | null;
+  state: string;
+  is_you: boolean;
+  system_admin: boolean;
+}
+
+export interface MemberInvited extends Member {
+  created: boolean;
+  invite_link: string | null;
+}
+
+export interface MemberHandedOver {
+  new_admin: Member;
+  you: Member;
+}
+
+export interface ToolPolicy {
+  org_id: string;
+  allowed_tools: string[] | null;
+  denied_tools: string[];
+  denied_permissions: string[];
+  max_timeout_seconds: number | null;
+  max_output_chars: number | null;
+  allowed_hosts: string[] | null;
+  updated_at: string | null;
+  updated_by: string | null;
+}
+
+export interface AuditEvent {
+  id: string;
+  org_id: string;
+  seq: number;
+  created_at: string;
+  actor_type: string;
+  actor_id: string | null;
+  action: string;
+  outcome: string;
+  resource_type: string | null;
+  resource_id: string | null;
+  ip_address: string | null;
+  user_agent: string | null;
+  details: Record<string, unknown>;
+  prev_hash: string;
+  hash: string;
+}
+
+export interface AuditChain {
+  ok: boolean;
+  events_checked: number;
+  head_seq: number | null;
+  head_hash: string | null;
+  first_invalid_seq: number | null;
+  reason: string | null;
+}
+
+export interface OrgConnectionCreated extends OrgConnection {
+  webhook_token?: string | null;
+}

@@ -40,12 +40,13 @@ login_header="$work/login"
 printf 'Authorization: Bearer %s\n' "$ZITADEL_ADMIN_TOKEN" >"$admin_header"
 printf 'Authorization: Bearer %s\n' "$LOGIN_CLIENT_TOKEN" >"$login_header"
 user_id=""
+invited=""
 cleanup() {
-    if [ -n "$user_id" ]; then
+    for id in $user_id $invited; do
         # shellcheck disable=SC2086
         curl -fsS -X DELETE -H "@$admin_header" -H "x-zitadel-orgid: $ORG_ID" $opts \
-            "$auth/management/v1/users/$user_id" >/dev/null || true
-    fi
+            "$auth/management/v1/users/$id" >/dev/null || true
+    done
     rm -rf "$work"
 }
 trap cleanup EXIT
@@ -105,8 +106,8 @@ jq -n --arg org "$ORG_ID" --arg name "ci-web-$stamp" '{
     email: {email: ($name + "@example.com"), isVerified: true},
     password: {password: env.SWARMFORGE_CHECK_PASSWORD, changeRequired: false}}' >"$work/user.json"
 user_id=$(zitadel POST /v2/users/human "@$work/user.json" | jq -r .userId)
-zitadel POST "/management/v1/users/$user_id/grants" \
-    "{\"projectId\": \"$PROJECT_ID\", \"roleKeys\": [\"editor\"]}" >/dev/null
+grant_id=$(zitadel POST "/management/v1/users/$user_id/grants" \
+    "{\"projectId\": \"$PROJECT_ID\", \"roleKeys\": [\"editor\"]}" | jq -r .userGrantId)
 
 # shellcheck disable=SC2086
 login_uid=$(curl -fsS -H "@$login_header" $opts "$auth/auth/v1/users/me" | jq -r .user.id)
@@ -169,18 +170,22 @@ expect() {
     [ "$1" = "$2" ] || fail "$3 answered $1 (expected $2):" "$work/out"
 }
 
+# sign_in_as ROLE: signs in until the token carries ROLE (a new role
+# grant can take a moment to apply).
+sign_in_as() {
+    tries=0
+    while :; do
+        sign_in
+        code=$(call GET /v1/me)
+        if [ "$code" = 200 ] && jq -e --arg r "$1" '.roles | index($r)' "$work/out" >/dev/null; then return; fi
+        tries=$((tries + 1))
+        [ "$tries" -lt 8 ] || fail "GET /v1/me answered $code without the $1 role:" "$work/out"
+        sleep 3
+    done
+}
+
 # -- signing in and the work pages' calls --------------------------------------
-sign_in
-# A new role grant can take a moment to apply.
-tries=0
-while :; do
-    code=$(call GET /v1/me)
-    if [ "$code" = 200 ] && jq -e '.roles | index("editor")' "$work/out" >/dev/null; then break; fi
-    tries=$((tries + 1))
-    [ "$tries" -lt 8 ] || fail "GET /v1/me answered $code without the editor role:" "$work/out"
-    sleep 3
-    sign_in
-done
+sign_in_as editor
 [ "$(jq -r .user_id "$work/out")" = "$user_id" ] || fail "GET /v1/me shows another user:" "$work/out"
 echo "Sign-in: a user signed in through SwarmForge Web (PKCE, public client) and the API knows them"
 
@@ -246,4 +251,69 @@ echo "Account: an authenticator app was added with a real code and removed with 
 expect "$(call DELETE "/v1/me/account/sessions/$place")" 204 "DELETE /v1/me/account/sessions/{id}"
 expect "$(call DELETE /v1/me/account/sessions/not-a-session)" 404 "signing out a place that isn't the user's"
 echo "Account: a signed-in place was signed out; one that isn't the user's was refused"
+
+# -- the organization pages, as an org admin -------------------------------------
+expect "$(call GET /v1/members)" 403 "GET /v1/members as an editor"
+zitadel PUT "/management/v1/users/$user_id/grants/$grant_id" '{"roleKeys": ["admin"]}' >/dev/null
+sign_in_as admin
+
+expect "$(call GET /v1/members)" 200 "GET /v1/members"
+jq -e --arg id "$user_id" 'map(select(.user_id == $id and .is_you and .role == "admin")) | length == 1' \
+    "$work/out" >/dev/null || fail "the members list doesn't show the signed-in admin:" "$work/out"
+body=$(jq -n --arg email "ci-web-$stamp-invitee@example.com" '{email: $email, role: "viewer"}')
+expect "$(call POST /v1/members/invitations "$body")" 201 "POST /v1/members/invitations"
+invited=$(jq -r .user_id "$work/out")
+expect "$(call PATCH "/v1/members/$invited" '{"role": "editor"}')" 200 "PATCH /v1/members/{id}"
+jq -e '.role == "editor"' "$work/out" >/dev/null || fail "the role didn't change:" "$work/out"
+echo "Members: listed, invited someone and changed their role"
+
+# The tool policy: whatever the org has now is put back at the end.
+expect "$(call GET /v1/security/tool-policy)" 200 "GET /v1/security/tool-policy"
+cp "$work/out" "$work/policy.before"
+body='{"denied_permissions": ["subprocess"], "max_output_chars": 5000, "allowed_hosts": ["api.example.com"]}'
+expect "$(call PUT /v1/security/tool-policy "$body")" 200 "PUT /v1/security/tool-policy"
+expect "$(call GET /v1/security/tool-policy)" 200 "GET /v1/security/tool-policy"
+jq -e '.denied_permissions == ["subprocess"] and .max_output_chars == 5000 and .updated_at != null' \
+    "$work/out" >/dev/null || fail "the tool policy wasn't saved:" "$work/out"
+expect "$(call PUT /v1/security/tool-policy '{"allowed_hosts": ["not a host"]}')" 422 \
+    "a tool policy with a bad host"
+if jq -e '.updated_at == null' "$work/policy.before" >/dev/null; then
+    expect "$(call DELETE /v1/security/tool-policy)" 204 "DELETE /v1/security/tool-policy"
+else
+    body=$(jq 'del(.org_id, .updated_at, .updated_by)' "$work/policy.before")
+    expect "$(call PUT /v1/security/tool-policy "$body")" 200 "putting the tool policy back"
+fi
+echo "Tool policy: saved, a bad host refused, and put back as it was"
+
+body='{"kind": "webhook_outbound", "name": "ci-web check", "config": {"callback_url": "https://example.com/hook"}}'
+expect "$(call POST /v1/connections "$body")" 201 "POST /v1/connections (outgoing webhook)"
+outbound=$(jq -r .id "$work/out")
+body='{"kind": "webhook_inbound", "name": "ci-web check in", "config": {"swarm_id": "none"}}'
+expect "$(call POST /v1/connections "$body")" 201 "POST /v1/connections (incoming webhook)"
+inbound=$(jq -r .id "$work/out")
+jq -e '.webhook_token | length > 20' "$work/out" >/dev/null || fail "no one-time webhook address:" "$work/out"
+expect "$(call GET /v1/connections)" 200 "GET /v1/connections"
+jq -e --arg a "$outbound" --arg b "$inbound" '[.[].id] | index($a) and index($b)' "$work/out" >/dev/null ||
+    fail "the new connections aren't listed:" "$work/out"
+if grep -q webhook_token "$work/out"; then fail "the list shows a webhook's secret:" "$work/out"; fi
+expect "$(call DELETE "/v1/connections/$outbound")" 204 "DELETE /v1/connections/{id}"
+expect "$(call DELETE "/v1/connections/$inbound")" 204 "DELETE /v1/connections/{id}"
+echo "Connections: an outgoing and an incoming webhook were added (its address shown once) and removed"
+
+expect "$(call GET "/v1/audit/events?action=member.*&actor_id=$user_id&limit=50")" 200 "GET /v1/audit/events"
+jq -e --arg id "$user_id" 'map(select(.actor_id == $id) | .action) | index("member.invite") and
+    index("member.role_change")' "$work/out" >/dev/null ||
+    fail "the audit log doesn't show this check's invite and role change:" "$work/out"
+expect "$(call GET /v1/audit/verify)" 200 "GET /v1/audit/verify"
+jq -e '.ok and .events_checked > 0' "$work/out" >/dev/null || fail "the audit chain doesn't check out:" "$work/out"
+echo "Audit log: this check's actions are there and the chain is intact"
+
+# Handing over last: the token still says admin until the next sign-in.
+expect "$(call POST "/v1/members/$invited/handover" '{"your_role": "editor"}')" 200 \
+    "POST /v1/members/{id}/handover"
+jq -e '.new_admin.role == "admin" and .you.role == "editor"' "$work/out" >/dev/null ||
+    fail "the handover didn't swap the roles:" "$work/out"
+sign_in_as editor
+expect "$(call GET /v1/members)" 403 "GET /v1/members after handing over"
+echo "Members: the admin role was handed over; signed in again, the former admin is an editor"
 echo "the web interface works"

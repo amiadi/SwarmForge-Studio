@@ -1,13 +1,15 @@
 // Connections: the user's own accounts in other services (Slack,
 // Confluence), connected through their sign-in (app/api/routers/
-// integrations.py), the updates they bring, and the org's connections.
+// integrations.py), the updates they bring, and the org's connections
+// (OrgConnections.tsx).
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import { api } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { useSession } from "../lib/session";
-import type { IntegrationUpdate, OrgConnection, Provider, UserConnection } from "../lib/types";
+import type { IntegrationUpdate, Provider, UserConnection } from "../lib/types";
 import { ErrorNote, Loading, PageHead } from "./common";
+import { OrgConnections } from "./OrgConnections";
 
 function ReturnFromConnect() {
   const { t } = useI18n();
@@ -143,34 +145,6 @@ function Updates() {
         </li>
       ))}
     </ul>
-  );
-}
-
-function OrgConnections() {
-  const { t } = useI18n();
-  const list = useQuery({ queryKey: ["org-connections"], queryFn: () => api<OrgConnection[]>("/v1/connections") });
-  return (
-    <section className="panel">
-      <h2>{t("orgConnections")}</h2>
-      <p className="muted">{t("orgConnectionsHint")}</p>
-      <ErrorNote error={list.error} />
-      {list.isLoading ? (
-        <Loading />
-      ) : list.data?.length ? (
-        <ul className="list">
-          {list.data.map((c) => (
-            <li className="item" key={c.id}>
-              <div className="t">
-                <strong>{c.name}</strong>
-                <small className="ltr">{c.kind}</small>
-              </div>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="empty">{t("noOrgConnections")}</p>
-      )}
-    </section>
   );
 }
 

@@ -24,12 +24,13 @@ the same pull request that tests or fixes it.
 | Publishing images and the Helm chart on a real version tag | chapter 3 |
 | Getting an API token on an installed system through a login app of your own | chapter 6 |
 | Using the web interface by hand in a real browser (the install check signs in and calls each page by script) | chapter 11 |
+| A role change, removal or admin handover reaches a person already signed in only when they sign in again (their token keeps its roles until it expires) | chapter 6, chapter 11 |
 
 ## Missing today
 
 | Item | Planned in |
 | --- | --- |
-| The web interface's organization pages (members, tool policy, audit log), teams, personal API keys, an organization's own identity system, sign-up | stage 3, chapter 11 |
+| The web interface's teams and permissions, personal API keys, an organization's own identity system, sign-up | stage 3, chapter 11 |
 | The admin area in the same interface, replacing `/admin/deployment` | stage 4, chapter 12 |
 | A ready way to get an API token on an installed system | stage 3 |
 | Installer and Helm settings for personal connections (Slack and Atlassian apps) | chapter 7 |

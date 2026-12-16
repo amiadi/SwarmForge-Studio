@@ -326,8 +326,14 @@ Details and the known limits are in [docs/security](docs/security/README.md).
     organization spaces, swarms, runs with live steps and stopping,
     model keys, personal connections, and the account security page;
     Hebrew and English, light and dark, phone layout.
-- Next in stage 3: the org pages (members and invitations, handing
-  over org admin, tool policy, audit log); teams and permissions and
+  - The web interface's organization pages: members and invitations
+    (invite by mail or link, change a role, send again, remove),
+    handing over the admin role (`POST /v1/members/{id}/handover`, the
+    new admin first so an org always has one), the tool policy, the
+    audit log with filters and its chain check, and adding and removing
+    the org's GitHub, Slack and webhook connections. Checked on
+    installs by `scripts/check_web.sh`.
+- Next in stage 3: teams and permissions and
   personal API keys; a real On-Prem install on the test host; an
   organization's own identity system (Entra ID, ADFS, LDAP) set by its
   admin; sign-up and onboarding (no payment).

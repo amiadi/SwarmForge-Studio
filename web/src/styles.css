@@ -97,6 +97,8 @@ a.card:hover { border-color: var(--acc); }
 .item .t small { display: block; }
 a.lk { color: var(--acc); font-weight: 600; text-decoration: none; }
 a.lk:hover { text-decoration: underline; }
+button.lk { background: none; border: 0; padding: 0; cursor: pointer; color: var(--acc); font-weight: 600; }
+button.lk:hover { text-decoration: underline; }
 label.l { display: block; font-weight: 600; font-size: 13px; margin-bottom: 5px; }
 .hint { color: var(--mut); font-size: 12px; margin-top: 4px; }
 .in { width: 100%; border: 1px solid var(--line); border-radius: var(--r); padding: 8px 10px; background: var(--bg); font-size: 16px; min-height: 40px; }
@@ -193,3 +195,9 @@ small.bad { color: var(--ndt); }
 .facts dd { margin: 0; }
 p.ok { color: var(--okt); font-weight: 600; }
 label.field > span { display: block; font-weight: 600; font-size: 13px; margin-bottom: 5px; }
+
+/* Values shown once (invite links, webhook addresses): wrap, select all. */
+.secret { word-break: break-all; user-select: all; background: var(--soft); border-radius: 8px; padding: 6px 9px; display: block; }
+.note p { margin: 0 0 6px; }
+textarea.in.pat { font-family: var(--mono); direction: ltr; text-align: left; }
+tr.open > td { background: var(--soft); }

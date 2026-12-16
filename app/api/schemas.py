@@ -443,6 +443,11 @@ class MemberRoleUpdate(BaseModel):
     role: MemberRole
 
 
+class MemberHandover(BaseModel):
+    # The role the admin handing over keeps for themselves.
+    your_role: Literal["editor", "viewer"] = "editor"
+
+
 class MemberRead(BaseModel):
     user_id: str
     grant_id: str
@@ -466,6 +471,11 @@ class MemberInvited(MemberRead):
     # link to pass on. Null when Zitadel emailed it, or for an existing
     # user, who just signs in.
     invite_link: str | None = None
+
+
+class MemberHandedOver(BaseModel):
+    new_admin: MemberRead
+    you: MemberRead
 
 
 class MemberInvitationSent(BaseModel):
