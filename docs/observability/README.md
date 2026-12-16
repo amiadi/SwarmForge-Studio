@@ -38,10 +38,13 @@ with the same certificate, which the installer makes cover this name too.
 - **DNS.** With the system's own DNS server, the record is created for
   you. With your own domain, create one more record for the Grafana host,
   pointing at the same address as the other two; the installer prints it.
-- **Sign-in.** User `admin`; the password is `grafana_admin_password` in
-  `~/.swarmforge/secrets.json` (on Kubernetes also the
-  `grafana-admin-password` key of the `swarmforge-secrets` Secret). Change
-  it in Grafana after the first sign-in if you like; the installer won't
+- **Sign-in.** System administrators sign in with their SwarmForge
+  account; nobody else gets in (see [the single sign-on guide](../deployment/sso.md)).
+  Grafana's local user `admin` stays, for scripts and as a way in when
+  sign-in is down (`/login?disableAutoLogin=true`); its password is
+  `grafana_admin_password` in `~/.swarmforge/secrets.json` (on Kubernetes
+  also the `grafana-admin-password` key of the `swarmforge-secrets`
+  Secret). Change it in Grafana if you like; the installer won't
   overwrite it later.
 - Sign-up, anonymous access, usage reporting, news feeds and plugin
   downloads are all off.
@@ -91,8 +94,10 @@ alerting:
 
 **Nothing is sent anywhere until you say where.** Open Grafana → Alerting →
 Contact points and set an address (email, Slack, a webhook, PagerDuty and
-more) on the default contact point. Until then, firing alerts show only in
-Grafana.
+more) on the default contact point, or set a Slack or webhook recipient
+through the system admin API (`PUT /v1/admin/monitoring/recipients`, see
+[the admin API guide](../deployment/admin-api.md)). Until then, firing
+alerts show only in Grafana.
 
 To see an alert actually reach a recipient before you rely on it, the repo
 has two small helpers (the CI install tests use them the same way):
@@ -160,7 +165,6 @@ for the tests that check these rules.
 
 ## Not covered yet
 
-- Grafana sign-in through Zitadel (SSO); for now it has its own admin user.
 - A highly available setup: each part runs as one replica with local
   storage, which suits a single node or a small cluster.
 - The development `docker-compose.yml` doesn't include the monitoring

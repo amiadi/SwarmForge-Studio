@@ -75,10 +75,13 @@ ZITADEL_SEED_PAT=<instance admin token> ./install.sh
 Until that run, Grafana keeps its own login and the Temporal UI isn't
 deployed.
 
-**Giving someone the role.** Grant them `system_admin` on the main
-project in the platform org (Zitadel's console, for now), then run
-`./install.sh` again, which copies it to the SwarmForge System project.
-Or grant `system_admin` on both projects yourself.
+**Giving someone the role.** Use the system admin API,
+`POST /v1/admin/system-admins` ([the admin API guide](admin-api.md#new-system-administrators)):
+it grants the role on both projects, so the person reaches Grafana and
+the Temporal UI at once. A grant made in Zitadel's console on the main
+project is copied to the SwarmForge System project within five minutes
+(`SWARMFORGE_SYSTEM_ADMIN_SYNC_SECONDS`), or at once with
+`POST /v1/admin/system-admins/sync`.
 
 ## Helm alone (Argo CD)
 
@@ -125,7 +128,7 @@ install (`.github/workflows/deploy.yml`).
 
 ## Known limits
 
-- A new `system_admin` grant reaches Grafana and the Temporal UI on the
-  next installer run (or with a grant on the SwarmForge System project).
+- A `system_admin` grant made in Zitadel's console, not through the
+  admin API, reaches Grafana and the Temporal UI within five minutes.
 - Grafana and oauth2-proxy keep a session for up to 8 hours; removing
   the role takes effect at the next sign-in.

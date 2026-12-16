@@ -1,0 +1,58 @@
+# Appendix B. Known limits and what hasn't been tested
+
+A list in one place, so nothing here is a surprise on a real
+deployment. Each item links to where it's explained. Remove an item in
+the same pull request that tests or fixes it.
+
+## Not tested yet
+
+| Item | Where |
+| --- | --- |
+| Let's Encrypt certificates on a real server | [Deploying](../deployment/README.md#how-its-tested), chapter 5 |
+| Your own certificate (`tls.mode: existing`) | [Deploying](../deployment/README.md#how-its-tested) |
+| An external Postgres server | [Deploying](../deployment/README.md#how-its-tested) |
+| k3s on a real host, and installing Docker or k3s from scratch | [Deploying](../deployment/README.md#how-its-tested) |
+| Upgrading an install made with an older version | chapter 13 |
+| Restoring from a backup | chapter 13 |
+| Rotating encryption keys on an installed system | chapter 8 |
+| Renewing the one-year service tokens after a real year | [Members](../deployment/members.md#limits) |
+| Alert delivery to real recipients (email, Slack) | chapter 9 |
+| A real vLLM server (Ollama was tested) | chapter 7 |
+| Personal connections against the real Slack and Atlassian services | chapter 7 |
+| Google and Microsoft sign-in against the real services | chapter 6 |
+| The tool sandbox inside Docker's and Kubernetes' default security profiles, and on Linux older than 6.7 | chapter 8, [tool execution](../security/tool-execution.md) |
+| Publishing images and the Helm chart on a real version tag | chapter 3 |
+| Getting an API token on an installed system through a login app of your own | chapter 6 |
+
+## Missing today
+
+| Item | Planned in |
+| --- | --- |
+| The web interface for users and organizations | stage 3, chapter 11 |
+| The admin area in the same interface, replacing `/admin/deployment` | stage 4, chapter 12 |
+| A ready way to get an API token on an installed system | stage 3 |
+| Installer and Helm settings for personal connections (Slack and Atlassian apps) | chapter 7 |
+| Installer and Helm settings for most API and worker tuning variables | chapter 8 |
+| Grafana's own mail server, needed for email alert recipients | chapter 9 |
+| Built-in backups | chapter 13 |
+| A job that keeps the audit chain's head outside the system | chapter 8 |
+| Retention jobs for runs and live run events | chapter 13 |
+| Creating organizations without Zitadel's console | chapter 10 |
+| Billing, usage dashboards, onboarding, a developer portal | Phase 7, chapter 16 |
+
+## Design limits
+
+- Monitoring runs one replica of each part with local storage; not
+  highly available ([monitoring](../observability/README.md#not-covered-yet)).
+- Swarm installs run on a single manager node
+  ([deploying](../deployment/README.md#limits-what-the-installer-cant-do-for-you)).
+- Rate limits are counted in each API process's memory, so several
+  replicas each count separately
+  ([technical reference](../technical-reference.md#api--saas-layer-appapi)).
+- Temporal's metadata (workflow ids, activity names, timings) isn't
+  encrypted, only its payloads
+  ([threat model](../security/overview.md#known-limits)).
+- The tool sandbox is not a virtual machine
+  ([threat model](../security/overview.md#known-limits)).
+- Removing someone's role reaches Grafana and the Temporal UI at their
+  next sign-in, up to 8 hours later ([single sign-on](../deployment/sso.md#known-limits)).
