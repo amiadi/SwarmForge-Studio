@@ -51,6 +51,7 @@ export interface Run {
   swarm_version?: number | null;
   started_by?: string | null;
   trigger?: string | null;
+  schedule_id?: string | null;
   swarm_name?: string | null;
   created_at: string;
   updated_at: string;
@@ -218,4 +219,37 @@ export interface AuditChain {
 
 export interface OrgConnectionCreated extends OrgConnection {
   webhook_token?: string | null;
+}
+
+export type ScheduleKind = "once" | "daily" | "weekly" | "monthly" | "cron";
+
+/** When a schedule fires; `days` are 0 (Sunday) to 6. */
+export interface ScheduleSpec {
+  kind: ScheduleKind;
+  time?: string;
+  date?: string;
+  days?: number[];
+  day?: number;
+  cron?: string;
+}
+
+export interface Schedule {
+  id: string;
+  org_id: string;
+  swarm_id: string;
+  name: string;
+  task: string;
+  spec: ScheduleSpec;
+  timezone: string;
+  credential_id: string | null;
+  enabled: boolean;
+  created_by: string | null;
+  last_run_id: string | null;
+  last_fired_at: string | null;
+  last_error: string | null;
+  last_run_status?: RunStatus | null;
+  next_runs: string[];
+  scheduler: "ok" | "missing" | "unreachable";
+  created_at: string;
+  updated_at: string;
 }

@@ -203,10 +203,121 @@ class RunRead(BaseModel):
     # None for runs from before these were recorded.
     started_by: str | None = None
     trigger: str | None = None
+    # The schedule that started it, for trigger "schedule".
+    schedule_id: str | None = None
     # Filled in only by the org-wide list (GET /v1/runs).
     swarm_name: str | None = None
     created_at: datetime
     updated_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+_TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+# Five fields (minute hour day-of-month month day-of-week), each digits,
+# names, ranges, lists, steps or `*`; Temporal checks the rest.
+_CRON_FIELD_RE = re.compile(r"^[0-9A-Za-z*/,\-?LW#]+$")
+
+
+class ScheduleSpecIn(BaseModel):
+    """When a schedule fires, read in its time zone. `days` are 0
+    (Sunday) to 6 (Saturday); `day` is a day of the month, and a month
+    without it (the 31st in April) is skipped."""
+
+    kind: Literal["once", "daily", "weekly", "monthly", "cron"]
+    time: str | None = None
+    date: str | None = None
+    days: list[int] | None = None
+    day: int | None = None
+    cron: str | None = None
+
+    @model_validator(mode="after")
+    def _fields_for_kind(self) -> "ScheduleSpecIn":
+        if self.kind == "cron":
+            fields = (self.cron or "").split()
+            if len(fields) != 5 or not all(_CRON_FIELD_RE.match(f) for f in fields):
+                raise ValueError(
+                    "cron needs five fields: minute hour day-of-month month day-of-week"
+                )
+            self.cron = " ".join(fields)
+            self.time = self.date = self.days = self.day = None
+            return self
+        if not self.time or not _TIME_RE.match(self.time):
+            raise ValueError("time must be HH:MM, 00:00 to 23:59")
+        if self.kind == "once":
+            if not self.date or not _DATE_RE.match(self.date):
+                raise ValueError("a one-time schedule needs date as YYYY-MM-DD")
+            try:
+                datetime.strptime(self.date, "%Y-%m-%d")
+            except ValueError as exc:
+                raise ValueError(f"no such date: {self.date}") from exc
+        else:
+            self.date = None
+        if self.kind == "weekly":
+            days = sorted(set(self.days or []))
+            if not days or any(d < 0 or d > 6 for d in days):
+                raise ValueError("a weekly schedule needs days, each 0 (Sunday) to 6 (Saturday)")
+            self.days = days
+        else:
+            self.days = None
+        if self.kind == "monthly":
+            if self.day is None or not 1 <= self.day <= 31:
+                raise ValueError("a monthly schedule needs day, 1 to 31")
+        else:
+            self.day = None
+        self.cron = None
+        return self
+
+
+class ScheduleCreate(BaseModel):
+    """`credential_id` names a saved model credential of this scope;
+    left out, each firing uses the scope's default one at that time."""
+
+    name: str = Field(min_length=1, max_length=200)
+    task: str = Field(min_length=1)
+    spec: ScheduleSpecIn
+    timezone: str = "UTC"
+    credential_id: str | None = None
+    enabled: bool = True
+
+
+class ScheduleUpdate(BaseModel):
+    """Only the fields sent change. `credential_id: null` switches to
+    the scope's default credential."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    task: str | None = Field(default=None, min_length=1)
+    spec: ScheduleSpecIn | None = None
+    timezone: str | None = None
+    credential_id: str | None = None
+    enabled: bool | None = None
+
+
+class ScheduleRead(BaseModel):
+    id: str
+    org_id: str
+    swarm_id: str
+    name: str
+    task: str
+    spec: dict[str, Any]
+    timezone: str
+    credential_id: str | None
+    enabled: bool
+    created_by: str | None
+    last_run_id: str | None
+    last_fired_at: datetime | None
+    last_error: str | None
+    created_at: datetime
+    updated_at: datetime
+    # From Temporal when it was reached: the next times it fires (none
+    # for a paused or finished one), and whether Temporal has it at all.
+    # "ok", "missing" (saving the schedule again recreates it) or
+    # "unreachable".
+    next_runs: list[datetime] = Field(default_factory=list)
+    scheduler: Literal["ok", "missing", "unreachable"] = "ok"
+    # Filled in when last_run_id is set and the run still exists.
+    last_run_status: RunStatus | None = None
 
     model_config = {"from_attributes": True}
 

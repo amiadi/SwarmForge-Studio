@@ -197,6 +197,54 @@ for path in /v1/swarms /v1/runs /v1/tools /v1/model-credentials /v1/integrations
 done
 echo "Pages: spaces, swarms, runs, tools, model keys and connections answer"
 
+# -- a swarm's schedules, through the real Temporal and worker -----------------
+# A schedule that fires every minute: Temporal fires it, the worker's
+# activity reads it and either starts a run or records why it couldn't
+# (with no saved model key here it records that), so either shows the
+# whole path works. Then it's paused, and deleting the swarm removes it.
+body=$(jq -n --arg name "ci-web-$stamp" \
+    '{name: $name, agents: [{name: "a", model: "ci/none", system_prompt: "Say hi."}]}')
+expect "$(call POST /v1/swarms "$body")" 201 "POST /v1/swarms"
+swarm=$(jq -r .id "$work/out")
+expect "$(call POST "/v1/swarms/$swarm/schedules" '{"name": "ci", "task": "say hi", "timezone": "Asia/Jerusalem", "spec": {"kind": "weekly", "days": [0, 4], "time": "08:30"}}')" \
+    201 "POST /v1/swarms/{id}/schedules"
+weekly=$(jq -r .id "$work/out")
+jq -e '.scheduler == "ok" and (.next_runs | length) > 0' "$work/out" >/dev/null ||
+    fail "Temporal doesn't show when the schedule runs next:" "$work/out"
+expect "$(call POST "/v1/swarms/$swarm/schedules" '{"name": "ci-every-minute", "task": "say hi", "spec": {"kind": "cron", "cron": "* * * * *"}}')" \
+    201 "POST /v1/swarms/{id}/schedules (every minute)"
+minute=$(jq -r .id "$work/out")
+tries=0
+while :; do
+    expect "$(call GET "/v1/swarms/$swarm/schedules")" 200 "GET /v1/swarms/{id}/schedules"
+    if jq -e --arg id "$minute" 'map(select(.id == $id and .last_fired_at != null)) | length == 1' \
+        "$work/out" >/dev/null; then break; fi
+    tries=$((tries + 1))
+    [ "$tries" -lt 30 ] || fail "the every-minute schedule didn't fire within two and a half minutes:" "$work/out"
+    sleep 5
+done
+fired_run=$(jq -r --arg id "$minute" '.[] | select(.id == $id) | .last_run_id // empty' "$work/out")
+expect "$(call PATCH "/v1/swarms/$swarm/schedules/$minute" '{"enabled": false}')" 200 "pausing a schedule"
+jq -e '.enabled == false and .next_runs == []' "$work/out" >/dev/null || fail "the schedule didn't pause:" "$work/out"
+if [ -n "$fired_run" ]; then
+    expect "$(call GET "/v1/runs/$fired_run")" 200 "GET /v1/runs/{id} (the scheduled run)"
+    jq -e --arg id "$minute" '.trigger == "schedule" and .schedule_id == $id' "$work/out" >/dev/null ||
+        fail "the scheduled run isn't marked as one:" "$work/out"
+    if jq -e '.status == "pending" or .status == "running"' "$work/out" >/dev/null; then
+        expect "$(call POST "/v1/runs/$fired_run/cancel")" 200 "stopping the scheduled run"
+    fi
+    echo "Schedules: Temporal fired one and the worker started its run"
+else
+    # $work/out holds the paused schedule itself, from the PATCH above.
+    jq -e '.last_error | length > 0' "$work/out" >/dev/null ||
+        fail "the schedule fired but shows neither a run nor why:" "$work/out"
+    echo "Schedules: Temporal fired one and the worker recorded why it started no run (no model key)"
+fi
+expect "$(call DELETE "/v1/swarms/$swarm/schedules/$weekly")" 204 "DELETE /v1/swarms/{id}/schedules/{id}"
+expect "$(call DELETE "/v1/swarms/$swarm")" 204 "DELETE /v1/swarms/{id}"
+expect "$(call GET "/v1/swarms/$swarm/schedules")" 404 "the deleted swarm's schedules"
+echo "Schedules: next times from Temporal, paused, and removed with the swarm"
+
 # -- the account page, against the real Zitadel --------------------------------
 expect "$(call GET /v1/me/account)" 200 "GET /v1/me/account"
 jq -e '.has_password and (.login_name | length > 0)' "$work/out" >/dev/null ||

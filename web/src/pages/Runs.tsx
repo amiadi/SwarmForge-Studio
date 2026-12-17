@@ -34,7 +34,10 @@ export function RunRows({ runs }: { runs: Run[] }) {
               </td>
               <td className="hide-s">{run.swarm_name ?? "—"}</td>
               <td>
-                <StatusBadge status={run.status} />
+                <span className="row">
+                  <StatusBadge status={run.status} />
+                  {run.trigger === "schedule" && <span className="badge mut">{t("scheduled")}</span>}
+                </span>
               </td>
               <td className="hide-s" title={dateTime(run.created_at)}>
                 {relative(run.created_at)}

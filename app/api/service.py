@@ -330,7 +330,13 @@ async def start_run(
     credential: CredentialIn | None,
     owner_user_id: str | None = None,
     trigger: str = "api",
+    schedule_id: str | None = None,
+    client: Client | None = None,
 ) -> Run:
+    """Creates the run's row and starts its workflow. `client` is a
+    Temporal client to start it with; the worker passes its own when a
+    schedule fires (app/durable/scheduled_activity.py), the API leaves
+    it out and connects."""
     credential, stored = await _resolve_run_credential(session, swarm.org_id, credential)
     # The policy as of now travels with the run (see RunAgentStepInput.
     # tool_policy); refuse up front if it already rules this swarm out.
@@ -348,6 +354,7 @@ async def start_run(
         swarm_version=swarm.version,
         started_by=owner_user_id,
         trigger=trigger,
+        schedule_id=schedule_id,
         created_at=now,
         updated_at=now,
     )
@@ -357,7 +364,8 @@ async def start_run(
     await session.commit()
     await session.refresh(run)
 
-    client = await _temporal_client()
+    if client is None:
+        client = await _temporal_client()
     workflow_id = f"swarmforge-run-{run.id}-{uuid.uuid4().hex[:8]}"
     await client.start_workflow(
         SwarmWorkflow.run,
@@ -519,6 +527,11 @@ async def delete_swarm(session: AsyncSession, org_id: str, swarm_id: str) -> Non
         raise RunStillActiveError(
             f"swarm {swarm_id!r} has {active} run(s) still going; stop them first"
         )
+    # Its schedules go with it (their rows by the cascade); imported here
+    # because app.api.schedules imports this module.
+    from app.api.schedules import delete_swarm_schedules
+
+    await delete_swarm_schedules(session, org_id, swarm.id)
     await session.delete(swarm)
     await session.commit()
 

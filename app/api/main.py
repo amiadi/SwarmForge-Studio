@@ -41,6 +41,7 @@ from app.api.routers import (
     members,
     model_credentials,
     runs,
+    schedules,
     security,
     swarms,
     tools,
@@ -91,6 +92,7 @@ if get_settings().security_headers:
     )
 app.include_router(swarms.router)
 app.include_router(runs.router)
+app.include_router(schedules.router)
 app.include_router(connections.router)
 app.include_router(model_credentials.router)
 app.include_router(members.router)

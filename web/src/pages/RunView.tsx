@@ -1,7 +1,7 @@
 // One run: its result, and what each agent did, live while it runs.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { api, ApiError, streamEvents } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import type { Key } from "../lib/i18n";
@@ -146,6 +146,12 @@ export function RunView() {
         sub={
           <>
             <StatusBadge status={r.status} /> <span title={dateTime(r.created_at)}>{relative(r.created_at)}</span>
+            {r.trigger === "schedule" && (
+              <>
+                {" "}
+                <Link className="badge mut" to={`/swarms/${r.swarm_id}`}>{t("scheduled")}</Link>
+              </>
+            )}
             {mineRun && <> · {t("startedBy")}: {t("you")}</>}
           </>
         }
