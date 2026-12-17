@@ -203,7 +203,11 @@ describe("a swarm's schedules", () => {
     const row = await screen.findByRole("listitem", { name: "morning report" });
     await userEvent.click(within(row).getByRole("button", { name: "Pause" }));
     await waitFor(() => expect(patched).toHaveBeenCalledWith({ enabled: false }));
-    await userEvent.click(within(row).getByRole("button", { name: "Run now" }));
+    // The buttons stay disabled until the pause has finished; a click before
+    // that does nothing (it failed this way on a slow CI runner).
+    const runNow = within(row).getByRole("button", { name: "Run now" });
+    await waitFor(() => expect(runNow).toBeEnabled());
+    await userEvent.click(runNow);
     expect(await screen.findByRole("heading", { name: /reports/ })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Scheduled" })).toHaveAttribute("href", "/swarms/s1");
   });

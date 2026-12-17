@@ -133,7 +133,10 @@ Gmail's sending limits and the Helm settings.
 
 ## Getting a token to call the API
 
-The web interface (chapter 11) will sign people in. Until then:
+For scripts and tools on an installed system, the simplest way is a
+personal API key from the web interface's **My account** page (see
+[Personal API keys](#personal-api-keys) below). A short-lived Zitadel
+token works too:
 
 - **Development stack**: `./scripts/get_admin_token.sh` (chapter 4).
 - **An installed system**: the installer doesn't register a login app,
@@ -146,3 +149,59 @@ Whatever the client, it must ask for each role by name in its scope
 (`urn:zitadel:iam:org:project:role:admin` and so on) and for
 `urn:zitadel:iam:user:resourceowner`; without them the token carries
 no roles and every call answers 403.
+
+## Personal API keys
+
+A script or tool that calls the API for a long time doesn't need a
+sign-in: a person makes a **personal API key** on their **My account**
+page (or with `POST /v1/api-keys`) and sends it as
+`Authorization: Bearer sfk_...`.
+
+- **Who it acts as**: the person who made it, in the one space it was
+  made in (an organization, or their personal space). The
+  `X-SwarmForge-Org` header can't move it to another space.
+- **Its role**: chosen when it's made, at most the person's own role
+  there (viewer, editor or admin; any of them in a personal space). It
+  is fixed from then on: a key never gains a role.
+- **Expiry**: 90 days by default, at most 365. Expired and revoked keys
+  get the same `401 invalid API key` as a wrong one.
+- **What a key can't do**, whatever its role: make, revoke or list
+  other people's keys; change members, roles or the org's admin
+  (`/v1/members` changes); anything under **My account** (password,
+  two-step sign-in, signed-in places); and anything for system admins
+  (a key is never a system admin). These answer 403.
+- **Limits**: 20 active keys per person. The key is shown once; the
+  server keeps only its SHA-256 and an 8-character prefix that names it
+  in lists and the audit log. "Last used" is updated at most once a
+  minute.
+- **Revoking**: the owner revokes their own keys; an org admin sees and
+  revokes every key in the org (on the **Members** page, or
+  `GET /v1/api-keys?all=true`). Lowering a member's role through
+  SwarmForge (the Members page or `/v1/members`, including handing the
+  admin role over) revokes their keys in that org above the new role,
+  and removing a member revokes all of theirs.
+- **Changes made in Zitadel itself**: before a key acts, the API asks
+  Zitadel about its owner. If the owner was deactivated or deleted, no
+  longer has a role in the key's organization, or now has a lower role
+  than the key, the key is revoked for good and the request gets 401.
+  A locked owner (too many wrong passwords) is refused, but the key is
+  kept, since a lock is temporary. Zitadel's answer is reused for 60
+  seconds (`SWARMFORGE_API_KEY_OWNER_CHECK_SECONDS`), so a change
+  stops a key within about a minute. When Zitadel can't be reached, an
+  answer from the last 10 minutes is used; with none, the request gets
+  `503` and can be tried again.
+- **Keys nobody uses**: every hour (`SWARMFORGE_API_KEY_SWEEP_MINUTES`,
+  0 turns it off) the API checks keys unused for 72 hours
+  (`SWARMFORGE_API_KEY_IDLE_HOURS`) the same way. Being idle alone
+  never revokes a key; only a change in Zitadel does.
+- These checks need the member management service account
+  (`SWARMFORGE_ZITADEL_API_TOKEN_PATH`, which `./install.sh` and the
+  Helm chart set up). Without it a key keeps its role until it is
+  revoked or expires, and the API logs a warning at start (appendix B).
+
+Every request made with a key is recorded in the audit log under its
+owner, with the key's id (`via_key`); making and revoking keys are
+`api_key.create` and `api_key.revoke`. A key revoked because of a
+change in Zitadel is recorded with actor `system` / `zitadel-check` and
+the reason.
+

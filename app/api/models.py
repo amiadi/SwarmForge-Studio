@@ -338,3 +338,31 @@ class ToolCatalogEntry(Base):
     # The JSON Schema of the tool's arguments, for showing what it takes.
     parameters: Mapped[dict] = mapped_column(JSON, default=dict)
     seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ApiKey(Base):
+    """A personal API key (migration 0012): a long-lived bearer token a
+    user makes for scripts, acting as them in one scope with at most the
+    role they held when they made it. See app/api/api_keys.py.
+
+    The key itself is never stored: only `prefix` (its short public id,
+    shown in the interface) and `key_hash`, the SHA-256 of the whole key.
+    """
+
+    __tablename__ = "api_keys"
+    __table_args__ = (
+        UniqueConstraint("prefix", name="uq_api_key_prefix"),
+        Index("ix_api_keys_org_user", "org_id", "user_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid_str)
+    org_id: Mapped[str] = mapped_column(String(255))
+    user_id: Mapped[str] = mapped_column(String(255))
+    name: Mapped[str] = mapped_column(String(100))
+    prefix: Mapped[str] = mapped_column(String(16))
+    key_hash: Mapped[str] = mapped_column(String(64))
+    role: Mapped[str] = mapped_column(String(16))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

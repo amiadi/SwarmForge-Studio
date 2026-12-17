@@ -16,12 +16,27 @@ viewer), so an org always has an admin while the role moves.
 Every change is written to the audit log: `member.invite`,
 `member.role_change`, `member.remove`, `member.invitation_resend`,
 `member.handover`, including refusals.
+
+Personal API keys (app/api/api_keys.py): a request made with a key can
+list members (if its role is admin) but can't change anything here
+(403). Lowering a member's role revokes their keys in this org above the
+new role; removing a member revokes all of their keys in this org; each
+is audited as `api_key.revoke` with the reason.
 """
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.auth import AuthContext, get_current_user, is_personal, require_role
+from app.api import api_keys
+from app.api.auth import (
+    AuthContext,
+    get_current_user,
+    is_personal,
+    reject_api_key,
+    require_role,
+)
 from app.api.config import get_settings
+from app.api.db import get_session
 from app.api.ratelimit import limit_api_requests
 from app.api.schemas import (
     MemberHandedOver,
@@ -66,6 +81,41 @@ async def _org_admin(
             detail="you belong to no organization, so there are no members to manage",
         )
     return await require_role("admin")(request, user)
+
+
+async def _org_admin_signed_in(
+    request: Request, user: AuthContext = Depends(_org_admin)
+) -> AuthContext:
+    """For every change here: an org admin who signed in, not an API key."""
+    await reject_api_key(request, user, "change members or roles")
+    return user
+
+
+async def _revoke_keys(
+    request: Request,
+    user: AuthContext,
+    session: AsyncSession,
+    member_id: str,
+    new_role: str | None,
+    reason: str,
+) -> None:
+    """Revokes `member_id`'s keys in this org above `new_role` (None: all
+    of them), after their role changed or they were removed."""
+    for row in await api_keys.revoke_above(session, user.org_id, member_id, new_role):
+        await audit_user_action(
+            request,
+            user,
+            "api_key.revoke",
+            resource_type="api_key",
+            resource_id=row.id,
+            details={
+                "name": row.name,
+                "prefix": row.prefix,
+                "owner": row.user_id,
+                "role": row.role,
+                "reason": reason,
+            },
+        )
 
 
 def members_client(org_id: str) -> ZitadelMembers:
@@ -152,7 +202,7 @@ async def list_members(user: AuthContext = Depends(_org_admin)) -> list[MemberRe
 async def invite_member(
     data: MemberInvite,
     request: Request,
-    user: AuthContext = Depends(_org_admin),
+    user: AuthContext = Depends(_org_admin_signed_in),
 ) -> MemberInvited:
     client = _client(user)
     details = {"email": data.email, "role": data.role}
@@ -184,7 +234,8 @@ async def change_member_role(
     user_id: str,
     data: MemberRoleUpdate,
     request: Request,
-    user: AuthContext = Depends(_org_admin),
+    session: AsyncSession = Depends(get_session),
+    user: AuthContext = Depends(_org_admin_signed_in),
 ) -> MemberRead:
     client = _client(user)
     try:
@@ -209,6 +260,9 @@ async def change_member_role(
         resource_id=user_id,
         details={"email": member.email, "from": previous, "to": data.role},
     )
+    await _revoke_keys(
+        request, user, session, user_id, data.role, f"role changed from {previous} to {data.role}"
+    )
     return _read(member, user)
 
 
@@ -221,7 +275,8 @@ async def remove_member(
         description="Also delete the person's Zitadel user (only a user of this org). "
         "Without it, only their access to SwarmForge is removed.",
     ),
-    user: AuthContext = Depends(_org_admin),
+    session: AsyncSession = Depends(get_session),
+    user: AuthContext = Depends(_org_admin_signed_in),
 ) -> None:
     client = _client(user)
     try:
@@ -246,13 +301,14 @@ async def remove_member(
         resource_id=user_id,
         details={"email": member.email, "role": member.role, "delete_user": delete_user},
     )
+    await _revoke_keys(request, user, session, user_id, None, "member removed")
 
 
 @router.post("/{user_id}/invitation", response_model=MemberInvitationSent)
 async def resend_invitation(
     user_id: str,
     request: Request,
-    user: AuthContext = Depends(_org_admin),
+    user: AuthContext = Depends(_org_admin_signed_in),
 ) -> MemberInvitationSent:
     client = _client(user)
     try:
@@ -276,7 +332,8 @@ async def hand_over_admin(
     user_id: str,
     data: MemberHandover,
     request: Request,
-    user: AuthContext = Depends(_org_admin),
+    session: AsyncSession = Depends(get_session),
+    user: AuthContext = Depends(_org_admin_signed_in),
 ) -> MemberHandedOver:
     """The new admin first, then the caller steps down: if the second
     step fails, the org has two admins rather than none."""
@@ -317,5 +374,13 @@ async def hand_over_admin(
             "their_previous_role": previous,
             "your_role": data.your_role,
         },
+    )
+    await _revoke_keys(
+        request,
+        user,
+        session,
+        user.user_id,
+        data.your_role,
+        f"handed the admin role over, now {data.your_role}",
     )
     return MemberHandedOver(new_admin=_read(new_admin, user), you=_read(you, user))

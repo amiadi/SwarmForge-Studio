@@ -288,6 +288,14 @@ This page goes through Zitadel with the member management service
 account. Where it isn't set up, the page says so and that, for now,
 invitations and roles are handled in Zitadel's console.
 
+Below the members, **All API keys in the organization** lists every
+member's personal API keys with their owner, and an admin can revoke
+any of them. Lowering a member's role here revokes their keys above the
+new role; removing a member revokes all of theirs. The same happens
+when the change is made in Zitadel's console instead: the key is
+revoked the next time it's used, or by the hourly check of unused keys
+(chapter 6).
+
 ### Tool policy
 
 Which tools the organization's agents may use (chapter 8):
@@ -337,9 +345,17 @@ The user menu's **My account** page is the person's own security:
   account now, each with a **Sign out**.
 - Passkeys and security keys are added in Zitadel's console, which the
   page links to.
+- **API keys**: the person's own keys in the current space (name,
+  prefix, role, expiry, last use) and a form to make one: a name, a
+  role no higher than their own, and how many days it lasts (90 by
+  default, up to 365). A new key is shown once, with **Copy** and a
+  note that it won't be shown again. **Revoke** asks first. What a key
+  can and can't do is in chapter 6.
 
 A user who signs in through another identity system (for example
-Google) has no password here and the page says so.
+Google) has no password here and the page says so. The API keys
+section is SwarmForge's own and shows even where the account settings
+above aren't set up.
 
 These go through the API to Zitadel's user APIs, with the member
 management service account (see [the members guide](../deployment/members.md)).

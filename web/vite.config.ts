@@ -28,5 +28,7 @@ export default defineConfig({
     globals: true,
     setupFiles: ["src/test-setup.ts"],
     include: ["src/**/*.test.{ts,tsx}"],
+    // Above asyncUtilTimeout (src/test-setup.ts), so a slow wait fails with its own message.
+    testTimeout: 15000,
   },
 });

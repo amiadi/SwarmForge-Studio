@@ -716,3 +716,43 @@ class MailAccountCheck(BaseModel):
 
     smtp: MailCheckSide
     imap: MailCheckSide | None = None
+
+
+# --- personal API keys (`/v1/api-keys`, app/api/api_keys.py) ----------------
+
+
+class ApiKeyCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    # At most the creator's own role in this scope; lower is fine.
+    role: MemberRole = "viewer"
+    expires_in_days: int = Field(default=90, ge=1, le=365)
+
+    @field_validator("name")
+    @classmethod
+    def _strip_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("name must not be blank")
+        return value
+
+
+class ApiKeyRead(BaseModel):
+    """Never carries the key: only its public `prefix`."""
+
+    id: str
+    org_id: str
+    user_id: str
+    name: str
+    prefix: str
+    role: str
+    expires_at: datetime
+    last_used_at: datetime | None
+    revoked_at: datetime | None
+    created_at: datetime
+    # Neither revoked nor past `expires_at`.
+    active: bool
+
+
+class ApiKeyCreated(ApiKeyRead):
+    # The whole key, shown this once; the server keeps only its hash.
+    key: str
