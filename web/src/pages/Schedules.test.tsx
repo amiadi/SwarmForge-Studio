@@ -208,8 +208,13 @@ describe("a swarm's schedules", () => {
     const runNow = within(row).getByRole("button", { name: "Run now" });
     await waitFor(() => expect(runNow).toBeEnabled());
     await userEvent.click(runNow);
-    expect(await screen.findByRole("heading", { name: /reports/ })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Scheduled" })).toHaveAttribute("href", "/swarms/s1");
+    // Wait for something only the run page has: the swarm page's own
+    // "reports" heading would match at once and then go away.
+    expect(await screen.findByRole("link", { name: "Scheduled" })).toHaveAttribute(
+      "href",
+      "/swarms/s1",
+    );
+    expect(screen.getByRole("heading", { name: /reports/ })).toBeInTheDocument();
   });
 
   it("shows a viewer the schedules without the buttons", async () => {

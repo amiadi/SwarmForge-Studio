@@ -120,6 +120,8 @@ jobs:
           # then the api reads the Job's Secret.
           grep -q 'SWARMFORGE_ZITADEL_API_TOKEN_PATH' /tmp/default.yaml
           grep -q 'key: zitadel-members-token' /tmp/default.yaml
+          # A replaced api pod keeps answering while the ingress drops it.
+          grep -q 'command: \["sleep", "10"\]' /tmp/default.yaml
           if grep -n 'members-setup' /tmp/default.yaml; then exit 1; fi
           helm template t "$chart" --set members.configure=true --set members.tokenRevision=pat1 > /tmp/members.yaml
           grep -q 'name: members-setup' /tmp/members.yaml

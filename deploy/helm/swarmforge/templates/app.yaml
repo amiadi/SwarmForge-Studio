@@ -125,6 +125,14 @@ spec:
             {{- include "swarmforge.telemetryEnv" . | nindent 12 }}
           ports:
             - containerPort: 8000
+          # An api pod being replaced (an upgrade, a new token) keeps
+          # answering for a few seconds before uvicorn stops, while the
+          # ingress drops it from its list; otherwise a request in that
+          # window gets 502 Bad Gateway.
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", "10"]
           # Importing the app can be slow on a busy node; the liveness
           # check only starts once the startup check has passed.
           startupProbe:

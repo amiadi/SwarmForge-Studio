@@ -57,7 +57,10 @@ The switcher at the top of the menu lists the user's spaces:
 The space chosen applies to every page and is remembered in the
 browser. Under the hood the interface sends it to the API in the
 `X-SwarmForge-Org` header (chapter 10); the API checks that the user
-belongs to that organization on every call.
+belongs to that organization on every call. In every space, only the
+role granted in that very organization counts: an admin of one
+organization is not an admin of another, even of their home
+organization, and even when no space is chosen.
 
 What a role allows:
 
