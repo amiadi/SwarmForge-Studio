@@ -279,6 +279,47 @@ class ModelCredential(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+class MailAccount(Base):
+    """The mailbox an org's (or personal user's) agents send and read mail
+    with: the `email_send`, `email_list` and `email_read` tools (migration
+    0011). One per scope: `org_id` is unique.
+
+    `encrypted_secret` is `{"password": ...}` as JSON, encrypted with the
+    key ring (app/api/secrets.py); the API never returns it, only
+    `secret_hint`. A run carries no part of it: the worker reads the row
+    inside the activity (app/tools/email.py).
+
+    `allowed_recipients` is the only place mail may go: exact addresses
+    and `@domain` entries, compared without case. An empty list means the
+    agents can't send at all. Reading (IMAP) is read-only: the folder is
+    opened read-only and messages are fetched without marking them read.
+    """
+
+    __tablename__ = "mail_accounts"
+    __table_args__ = (UniqueConstraint("org_id", name="uq_mail_account_org"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid_str)
+    org_id: Mapped[str] = mapped_column(String(255))
+    from_address: Mapped[str] = mapped_column(String(320))
+    display_name: Mapped[str | None] = mapped_column(String(200), default=None)
+    username: Mapped[str] = mapped_column(String(320))
+    encrypted_secret: Mapped[str | None] = mapped_column(Text, default=None)
+    secret_hint: Mapped[str | None] = mapped_column(String(16), default=None)
+    smtp_host: Mapped[str] = mapped_column(String(255))
+    smtp_port: Mapped[int] = mapped_column(Integer)
+    smtp_security: Mapped[str] = mapped_column(String(16))
+    send_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    allowed_recipients: Mapped[list[str]] = mapped_column(JSON, default=list)
+    imap_host: Mapped[str | None] = mapped_column(String(255), default=None)
+    imap_port: Mapped[int] = mapped_column(Integer, default=993)
+    imap_security: Mapped[str] = mapped_column(String(16), default="tls")
+    imap_folder: Mapped[str] = mapped_column(String(200), default="INBOX")
+    read_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_by: Mapped[str | None] = mapped_column(String(255), default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class ToolCatalogEntry(Base):
     """A tool some worker can run (migration 0009), so the web interface
     can offer it when an agent is edited. Tools are registered in the

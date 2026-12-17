@@ -155,7 +155,13 @@ async def run_agent_step(input: RunAgentStepInput) -> str:
                 if input.tool_policy is not None
                 else None
             )
-            tools = await resolve_agent_tools(input.tool_names, input.owner_user_id)
+            tools = await resolve_agent_tools(
+                input.tool_names,
+                input.owner_user_id,
+                org_id=tool_tenant(input.org_id, input.owner_user_id),
+                run_id=input.run_id,
+                agent=input.agent_name,
+            )
             agent = AgentSpec(
                 name=input.agent_name,
                 model=input.model,

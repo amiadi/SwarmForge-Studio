@@ -348,6 +348,24 @@ expect "$(call DELETE "/v1/connections/$outbound")" 204 "DELETE /v1/connections/
 expect "$(call DELETE "/v1/connections/$inbound")" 204 "DELETE /v1/connections/{id}"
 echo "Connections: an outgoing and an incoming webhook were added (its address shown once) and removed"
 
+# The mailbox for the email tools: only when the org has none, so a real
+# one is never touched. A server that can't be reached shows as an error.
+code=$(call GET /v1/mail-account)
+if [ "$code" = 404 ]; then
+    body='{"from_address": "ci-web@example.com", "password": "ci-not-a-password", "smtp_host": "127.0.0.1", "smtp_port": 9, "smtp_security": "none", "allowed_recipients": ["@example.com"]}'
+    expect "$(call PUT /v1/mail-account "$body")" 200 "PUT /v1/mail-account"
+    if grep -q ci-not-a-password "$work/out"; then fail "the mailbox shows its password:" "$work/out"; fi
+    expect "$(call POST /v1/mail-account/check)" 200 "POST /v1/mail-account/check"
+    jq -e '.smtp.ok == false and (.smtp.error | length) > 0 and .imap == null' "$work/out" >/dev/null ||
+        fail "checking an unreachable mail server didn't report an error:" "$work/out"
+    expect "$(call DELETE /v1/mail-account)" 204 "DELETE /v1/mail-account"
+    expect "$(call GET /v1/mail-account)" 404 "GET /v1/mail-account after deleting it"
+    echo "Mail: a mailbox was saved (password not shown), its check reported the unreachable server, and it was deleted"
+else
+    expect "$code" 200 "GET /v1/mail-account"
+    echo "Mail: the org already has a mailbox, left as it is"
+fi
+
 expect "$(call GET "/v1/audit/events?action=member.*&actor_id=$user_id&limit=50")" 200 "GET /v1/audit/events"
 jq -e --arg id "$user_id" 'map(select(.actor_id == $id) | .action) | index("member.invite") and
     index("member.role_change")' "$work/out" >/dev/null ||

@@ -13,6 +13,7 @@ import { Audit } from "./pages/Audit";
 import { Connections } from "./pages/Connections";
 import { Home } from "./pages/Home";
 import { Members } from "./pages/Members";
+import { Mail } from "./pages/Mail";
 import { ModelKeys } from "./pages/ModelKeys";
 import { RunNew } from "./pages/RunNew";
 import { RunView } from "./pages/RunView";
@@ -173,6 +174,7 @@ export function AppRoutes() {
         <Route path="runs/:id" element={<RunView />} />
         <Route path="keys" element={<ModelKeys />} />
         <Route path="connections" element={<Connections />} />
+        <Route path="mail" element={<Mail />} />
         <Route path="account" element={<Account />} />
         <Route path="members" element={<OrgAdmin><Members /></OrgAdmin>} />
         <Route path="policy" element={<OrgAdmin><ToolPolicy /></OrgAdmin>} />

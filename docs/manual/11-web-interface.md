@@ -229,6 +229,22 @@ For the three kinds that start a swarm, the form also picks the model
 key the runs use (the space's default when left empty). Tokens and
 secrets are stored encrypted and never shown again.
 
+## Mail
+
+**Mail** holds the mailbox the space's agents send and read mail with
+(chapter 7, Email tools). An admin fills in the from address, the
+password (or app password), the SMTP server and, to let agents read
+mail, the IMAP server and folder, and lists the **allowed recipients**,
+one address or `@domain.com` per line. Agents can't send to anyone
+else. Two switches turn sending and reading on and off.
+
+**Check connection** signs in to both servers without sending
+anything and shows, for each, whether it works or what went wrong.
+**Delete** removes the mailbox. The password is never shown again
+after saving: the page shows only a hint, and saving without typing a
+new password keeps the old one. Members who aren't admins see the
+settings without being able to change them.
+
 ## The organization pages
 
 An organization's admins see three more pages in the menu, under

@@ -99,6 +99,57 @@ Connecting to the real Slack and Atlassian services hasn't been tested;
 the code is tested against simulated responses. Both are planned for
 stage 5 (chapter 5).
 
+## Email tools
+
+Agents can send and read mail through one mailbox that the space saves
+once. An admin sets it up on the **Mail** page of the web interface
+(chapter 11) or with `PUT /v1/mail-account`; every member can see it.
+There is one mailbox per organization, and one per personal space.
+
+The mailbox holds:
+
+- the from address, a sender name, the user name (the from address
+  when left empty) and the password. For Gmail and Office 365 this is
+  usually an app password. The password is stored encrypted, with the
+  same key ring as model keys, and only a short hint is ever shown.
+- the SMTP server, its port and its encryption: `starttls` (port 587,
+  the default), `tls` (port 465) or `none`.
+- **Allowed recipients**: exact addresses, or `@domain.com` for a whole
+  domain, matched without regard to case. An email goes out only when
+  every recipient in `to` and `cc` is on the list. If even one isn't,
+  nothing is sent. An empty list means the mailbox can't send at all.
+- whether agents may send, and whether they may read.
+- for reading: the IMAP server, its port, its encryption (`tls` on port
+  993 by default) and the folder (`INBOX` by default).
+
+**Check connection** (`POST /v1/mail-account/check`) signs in to both
+servers without sending anything and opens the folder read-only, and
+says which side works.
+
+An agent gets the tools by naming them in its `tool_names`; the swarm
+editor lists them with the other tools:
+
+| Tool | What it does | Permissions |
+| --- | --- | --- |
+| `email_send` | Sends one plain-text email to allowed recipients: at most 20 recipients, a body of at most 100,000 characters. | `network`, `credentials`, `external_write` |
+| `email_list` | Lists the newest messages in the folder: sender, subject, date and an id. Up to 20 (10 by default), optionally only unread ones or only the last few days. | `network`, `credentials` |
+| `email_read` | Reads one message by its id: its headers and text (HTML is turned into text), cut at about 20,000 characters, and the names of its attachments. | `network`, `credentials` |
+
+Reading never changes the mailbox. The folder is opened read-only and
+messages are fetched without marking them as read. There are no tools
+that delete, move or flag mail. The org's tool policy (chapter 8)
+applies to the three tools like any other: denying `external_write`,
+for example, leaves agents able to read but not send.
+
+Every send attempt is written to the audit log as `email.send`: who
+the run was, which agent, the recipients, the subject and the body's
+length, but never the body. A refused send is logged as `denied` with
+the reason, and a server error as `failure`.
+
+A run whose agent asks for an email tool fails at once, without
+retrying, when the space has no mailbox saved. When sending or reading
+is turned off, the tool answers the agent with a refusal instead.
+
 ## Tool plugins
 
 Agents can use tools from separately installed Python packages that
