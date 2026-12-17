@@ -67,6 +67,12 @@ export const S = {
   retry: ["לנסות שוב", "Try again"],
   readOnly: ["יש לך הרשאת צפייה בלבד במרחב הזה.", "You can only view in this space."],
   notFound: ["העמוד לא נמצא", "Page not found"],
+  pageFailed: ["משהו בעמוד הזה נכשל", "Something on this page failed"],
+  pageFailedHint: [
+    "שאר הממשק עובד. אפשר לטעון את העמוד מחדש או לעבור לעמוד אחר.",
+    "The rest of the interface still works. Reload the page or go to another one.",
+  ],
+  reloadPage: ["לטעון מחדש", "Reload"],
   noAccess: ["אין לך גישה למרחב הזה.", "You have no access to this space."],
   name: ["שם", "Name"],
   description: ["תיאור", "Description"],
@@ -105,8 +111,23 @@ export const S = {
   agentName: ["שם הסוכן", "Agent name"],
   model: ["מודל", "Model"],
   modelHint: [
-    "כמו ‎ollama/llama3.1‎ או ‎anthropic/claude-…‎ (שם המודל אצל הספק)",
-    "Like ollama/llama3.1 or anthropic/claude-… (the provider's model name)",
+    "ספק/מודל, כמו ‎openai/llama3.2:latest‎ (שרת מקומי) או ‎anthropic/claude-…‎",
+    "provider/model, like openai/llama3.2:latest (a local server) or anthropic/claude-…",
+  ],
+  modelNeedsPrefix: [
+    "צריך לציין גם את הספק: ספק/מודל, כמו ‎openai/llama3.2:latest‎",
+    "Name the provider too: provider/model, like openai/llama3.2:latest",
+  ],
+  pickModel: ["בחירת מודל…", "Choose a model…"],
+  otherModel: ["מודל אחר (הקלדה)", "Another model (type it)"],
+  serverModelHint: [
+    "המודלים שהשרתים המקומיים ששמרת מציעים עכשיו. בהרצה, בחרו את המפתח של אותו שרת.",
+    "The models your saved local servers offer now. When you run, pick that server's key.",
+  ],
+  serverModelsLoading: ["טוען את רשימת המודלים מהשרתים המקומיים…", "Loading the local servers' models…"],
+  serverModelsFailed: [
+    "לא הצלחתי לקרוא את רשימת המודלים מ-{name}: {error}",
+    "Couldn't read the model list from {name}: {error}",
   ],
   prompt: ["הנחיות לסוכן", "Instructions for the agent"],
   tools: ["כלים", "Tools"],
@@ -147,7 +168,7 @@ export const S = {
   shownOf: ["{shown} מתוך {total}", "{shown} of {total}"],
   st_pending: ["ממתינה", "Waiting"],
   st_running: ["רצה", "Running"],
-  st_completed: ["הסתיימה", "Done"],
+  st_succeeded: ["הסתיימה", "Done"],
   st_failed: ["נכשלה", "Failed"],
   st_cancelled: ["נעצרה", "Stopped"],
   // Run view

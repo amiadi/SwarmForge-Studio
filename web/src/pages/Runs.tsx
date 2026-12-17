@@ -9,7 +9,7 @@ import type { Run, RunStatus, Swarm } from "../lib/types";
 import { ErrorNote, Loading, PageHead, StatusBadge } from "./common";
 
 const PAGE = 50;
-const STATUSES: RunStatus[] = ["running", "pending", "completed", "failed", "cancelled"];
+const STATUSES: RunStatus[] = ["running", "pending", "succeeded", "failed", "cancelled"];
 
 export function RunRows({ runs }: { runs: Run[] }) {
   const { t, relative, dateTime } = useI18n();

@@ -74,10 +74,21 @@ line saying why. The API refuses them anyway.
 **Swarms** lists the space's swarms. **New swarm** opens the form:
 
 - a name and a description;
-- the agents, in order: each has a name, a model (for example
-  `openai/gpt-4o-mini` or `ollama/llama3.2`), instructions, the tools it
-  may use and how many tool rounds it may take;
+- the agents, in order: each has a name, a model, instructions, the
+  tools it may use and how many tool rounds it may take;
 - the most steps a run may take.
+
+When the space has a saved local server (Ollama, vLLM, under **Model
+keys**), the model field is a list of the models that server offers
+right now, grouped by server. Picking one saves it as
+`openai/<model>`, which reaches the server through its
+OpenAI-compatible API; when you run the swarm, pick that server's key.
+**Another model (type it)** takes any model in litellm form,
+`provider/model`, for example `anthropic/claude-sonnet-4-5` or
+`ollama/llama3.2`; a name with no provider is refused, because the run
+would not know where to send it. With no local server saved, the field
+is a plain text box with the same rule. Editors can read the model
+list; only admins can add or change keys.
 
 The tool picker shows every tool the space can use. A tool the
 organization's tool policy blocks is shown crossed out with the
@@ -106,6 +117,15 @@ the page reconnects and carries on from the last event it saw. A
 finished run shows the same steps from its history. **Stop run** stops a
 run that is still going, after asking.
 
+The result sits at the top of the page, with a **Copy** button. It and
+the model's answers are shown formatted: headings, lists, bold, code
+blocks, quotes, tables and links (only `http`/`https`, opened in a new
+tab), from the Markdown the model wrote; nothing in them runs as HTML.
+Each paragraph, list or table is set right to left when most of its
+letters are Hebrew or Arabic and left to right otherwise, so a Hebrew
+answer reads from the right and an English one from the left on the
+same page. Tool arguments and results stay as plain left-to-right text.
+
 ## Model keys
 
 **Model keys** holds the space's saved model credentials (chapter 7):
@@ -114,7 +134,9 @@ run that is still going, after asking.
 - a self-hosted server (Ollama, vLLM) by its address.
 
 **Check** asks the provider for its models, so a wrong key or address
-shows up before a run uses it. One key can be the space's default.
+shows up before a run uses it. A local server's address works with or
+without `/v1` at the end (`http://ollama:11434` and
+`http://ollama:11434/v1` both work). One key can be the space's default.
 Secrets are never shown again after saving: the list shows only a hint
 of the last characters. Only admins (and everyone in their personal
 space) can add, change or delete keys.

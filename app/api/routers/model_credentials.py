@@ -6,8 +6,10 @@ org, and runs can use it without sending a key: name it with
 get the org's default. See app/api/model_credentials.py.
 
 Reading the list is open to every member (it never contains a key);
-saving, changing, deleting and checking a credential needs `admin`. A
-user who belongs to no org manages their own personal scope's.
+saving, changing, deleting and checking a credential needs `admin`;
+listing a self-hosted server's models (`GET .../models`, for the swarm
+editor) needs `editor`. A user who belongs to no org manages their own
+personal scope's.
 """
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -153,6 +155,26 @@ async def check_model_credential(
 ) -> ModelCredentialCheck:
     """Asks a saved self-hosted server (`kind="local"`) for its model
     list, to confirm the address and key work."""
+    try:
+        credential = await model_credentials.get(session, user.org_id, credential_id)
+        return await model_credentials.check(credential)
+    except ModelCredentialNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except SecretsNotConfiguredError as exc:
+        raise HTTPException(status_code=503, detail=_NO_KEY_RING) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/{credential_id}/models", response_model=ModelCredentialCheck)
+async def list_server_models(
+    credential_id: str,
+    session: AsyncSession = Depends(get_session),
+    user: AuthContext = Depends(require_role_or_personal("editor")),
+) -> ModelCredentialCheck:
+    """The models a saved self-hosted server (`kind="local"`) offers, for
+    whoever builds swarms to pick from. The same answer as `check`, which
+    stays admin-only as part of managing the credential."""
     try:
         credential = await model_credentials.get(session, user.org_id, credential_id)
         return await model_credentials.check(credential)

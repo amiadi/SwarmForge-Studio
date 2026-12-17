@@ -5,9 +5,11 @@ import { useParams } from "react-router-dom";
 import { api, ApiError, streamEvents } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import type { Key } from "../lib/i18n";
+import { RichText, textDir } from "../lib/richtext";
 import { useSession } from "../lib/session";
 import type { Run, RunEvent } from "../lib/types";
 import { ErrorNote, isActive, Loading, PageHead, StatusBadge } from "./common";
+import { CopyButton } from "./CopyButton";
 
 function str(value: unknown): string {
   if (value === null || value === undefined) return "";
@@ -31,21 +33,23 @@ export function eventTitle(event: RunEvent, t: (k: Key, v?: Record<string, strin
   }
 }
 
-function eventBody(event: RunEvent): string {
+/** What an event shows under its title: a model's words as formatted
+ * text, a tool's input and output as they are. */
+export function eventBody(event: RunEvent): { text: string; rich: boolean } {
   const d = event.data;
   switch (event.type) {
     case "model_response":
-      return str(d.content);
+      return { text: str(d.content), rich: typeof d.content === "string" };
     case "tool_call":
-      return str(d.arguments);
+      return { text: str(d.arguments), rich: false };
     case "tool_result":
-      return str(d.result);
+      return { text: str(d.result), rich: false };
     case "agent_finished":
-      return str(d.output);
+      return { text: str(d.output), rich: typeof d.output === "string" };
     case "agent_failed":
-      return str(d.error);
+      return { text: str(d.error), rich: false };
     default:
-      return "";
+      return { text: "", rich: false };
   }
 }
 
@@ -116,7 +120,8 @@ function useRunStream(runId: string, initial: Run | undefined) {
 
 export function RunView() {
   const { id = "" } = useParams();
-  const { t, dateTime, relative } = useI18n();
+  const { t, dateTime, relative, lang } = useI18n();
+  const uiDir = lang === "he" ? "rtl" : "ltr";
   const session = useSession();
   const client = useQueryClient();
   const run = useQuery({ queryKey: ["run", id], queryFn: () => api<Run>(`/v1/runs/${id}`) });
@@ -156,6 +161,15 @@ export function RunView() {
         )}
       </PageHead>
       <ErrorNote error={stop.error} />
+      {r.result && (
+        <section className="panel result" aria-labelledby="run-result">
+          <div className="row">
+            <h2 className="grow" id="run-result">{t("result")}</h2>
+            <CopyButton text={r.result} />
+          </div>
+          <RichText text={r.result} fallback={uiDir} />
+        </section>
+      )}
       <div className="cols">
         <section className="panel">
           <div className="row">
@@ -172,7 +186,14 @@ export function RunView() {
                   <div>
                     <strong>{eventTitle(event, t)}</strong>
                     {event.attempt > 1 && <small> · {t("attempt", { n: event.attempt })}</small>}
-                    {body && <pre>{body}</pre>}
+                    {body.text &&
+                      (body.rich ? (
+                        <div className="evbody">
+                          <RichText text={body.text} fallback={uiDir} />
+                        </div>
+                      ) : (
+                        <pre>{body.text}</pre>
+                      ))}
                   </div>
                   <small title={dateTime(event.created_at)}>
                     {typeof event.data.duration_ms === "number" ? `${Math.round(event.data.duration_ms)} ms` : ""}
@@ -185,14 +206,8 @@ export function RunView() {
         <aside className="stack">
           <section className="panel">
             <h2>{t("task")}</h2>
-            <p className="prose">{r.task}</p>
+            <p className="prose" dir={textDir(r.task, uiDir)}>{r.task}</p>
           </section>
-          {r.result && (
-            <section className="panel">
-              <h2>{t("result")}</h2>
-              <p className="prose">{r.result}</p>
-            </section>
-          )}
           {r.error && (
             <section className="panel">
               <h2>{t("errorLabel")}</h2>

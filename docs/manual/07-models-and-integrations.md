@@ -36,8 +36,21 @@ confirm the address works from inside the installation. The first key
 saved becomes the default that runs use when they name none;
 `PATCH /v1/model-credentials/{id}` with `"is_default": true` changes
 it. Agents name their model in litellm form: `openai/<model>`,
-`anthropic/<model>`, or `openai/<served model name>` for a vLLM
-server, `ollama/<model>` for Ollama.
+`anthropic/<model>`, or `openai/<served model name>` for a vLLM or
+Ollama server (`ollama/<model>` also works for Ollama).
+
+With a local server key:
+
+- A model name with no provider (`llama3.2:latest`) is sent as
+  `openai/llama3.2:latest`, the server's OpenAI-compatible API.
+- The address may end in `/v1` or not. `openai/` and the other
+  OpenAI-compatible prefixes get `/v1` added when the address has no
+  path; `ollama/` and `ollama_chat/` use the server root, so a
+  trailing `/v1` is dropped for them.
+- `check` asks `{address}/v1/models` and, when that is not found,
+  Ollama's own `/api/tags`.
+- `GET /v1/model-credentials/{id}/models` returns the same model list
+  to editors, for the model picker in the swarm editor.
 
 Things to know:
 
