@@ -120,8 +120,18 @@ class FakeZitadel:
             self.send_code_bodies.append(body["sendCode"])
             return httpx.Response(200, json={})
         if path.startswith("/v2/users/") and method == "GET":
-            user = self.users[path.split("/")[3]]
-            return httpx.Response(200, json={"user": {"details": {"resourceOwner": user["org"]}}})
+            user = self.users.get(path.split("/")[3])
+            if user is None:
+                return httpx.Response(404, json={"message": "user not found"})
+            return httpx.Response(
+                200,
+                json={
+                    "user": {
+                        "details": {"resourceOwner": user["org"]},
+                        "state": user.get("state", "USER_STATE_ACTIVE"),
+                    }
+                },
+            )
         if path.startswith("/v2/users/") and method == "DELETE":
             user_id = path.split("/")[3]
             if self.users[user_id]["org"] != org and org is not None:

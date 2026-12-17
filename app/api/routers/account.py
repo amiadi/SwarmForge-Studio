@@ -14,7 +14,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
-from app.api.auth import AuthContext, get_current_user
+from app.api.auth import AuthContext, get_current_user, require_signed_in_user
 from app.api.config import get_settings
 from app.api.ratelimit import limit_api_requests
 from app.api.zitadel_account import (
@@ -27,7 +27,11 @@ from app.api.zitadel_account import (
 from app.security.audit import OUTCOME_DENIED, audit_user_action
 
 router = APIRouter(
-    prefix="/v1/me/account", tags=["account"], dependencies=[Depends(limit_api_requests)]
+    prefix="/v1/me/account",
+    tags=["account"],
+    # The account's own sign-in (password, two-step, sessions) is for the
+    # person, not for a personal API key (app/api/api_keys.py).
+    dependencies=[Depends(limit_api_requests), Depends(require_signed_in_user())],
 )
 
 

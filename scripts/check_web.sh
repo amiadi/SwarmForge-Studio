@@ -315,6 +315,39 @@ expect "$(call PATCH "/v1/members/$invited" '{"role": "editor"}')" 200 "PATCH /v
 jq -e '.role == "editor"' "$work/out" >/dev/null || fail "the role didn't change:" "$work/out"
 echo "Members: listed, invited someone and changed their role"
 
+# Personal API keys: one made by the signed-in session acts as its owner
+# with its own role, can't make keys itself, and stops working once
+# revoked. An admin key is kept for the handover at the end.
+# call_key KEY_FILE METHOD PATH [BODY]: like `call`, with an API key.
+call_key() {
+    printf 'Authorization: Bearer %s\n' "$(cat "$1")" >"$work/key_header"
+    printf '%s' "${4:-}" >"$work/body"
+    # shellcheck disable=SC2086
+    curl -sS -o "$work/out" -w '%{http_code}' -X "$2" -H "@$work/key_header" \
+        -H 'Content-Type: application/json' $opts ${4:+-d "@$work/body"} "$api_url$3"
+}
+expect "$(call POST /v1/api-keys '{"name": "ci-web viewer key", "role": "viewer", "expires_in_days": 1}')" 201 \
+    "POST /v1/api-keys"
+jq -r .key "$work/out" >"$work/viewer_key"
+viewer_key_id=$(jq -r .id "$work/out")
+grep -q '^sfk_' "$work/viewer_key" || fail "the new API key isn't shown once:" "$work/out"
+expect "$(call GET /v1/api-keys)" 200 "GET /v1/api-keys"
+if grep -q "$(cat "$work/viewer_key")" "$work/out"; then fail "the key list shows a key:" "$work/out"; fi
+expect "$(call_key "$work/viewer_key" GET /v1/me)" 200 "GET /v1/me with an API key"
+jq -e --arg id "$user_id" '.user_id == $id and .roles == ["viewer"] and .system_admin == false' \
+    "$work/out" >/dev/null || fail "the API key doesn't act as its owner with its role:" "$work/out"
+expect "$(call_key "$work/viewer_key" POST /v1/api-keys '{"name": "from a key"}')" 403 \
+    "POST /v1/api-keys with an API key"
+expect "$(call_key "$work/viewer_key" GET /v1/members)" 403 "GET /v1/members with a viewer key"
+expect "$(call DELETE "/v1/api-keys/$viewer_key_id")" 204 "DELETE /v1/api-keys/{id}"
+expect "$(call_key "$work/viewer_key" GET /v1/me)" 401 "GET /v1/me with a revoked API key"
+expect "$(call POST /v1/api-keys '{"name": "ci-web admin key", "role": "admin", "expires_in_days": 1}')" 201 \
+    "POST /v1/api-keys (admin)"
+jq -r .key "$work/out" >"$work/admin_key"
+expect "$(call_key "$work/admin_key" PATCH "/v1/members/$invited" '{"role": "viewer"}')" 403 \
+    "PATCH /v1/members/{id} with an API key"
+echo "API keys: a key acted as its owner with its role, couldn't make keys or change members, and stopped working once revoked"
+
 # The tool policy: whatever the org has now is put back at the end.
 expect "$(call GET /v1/security/tool-policy)" 200 "GET /v1/security/tool-policy"
 cp "$work/out" "$work/policy.before"
@@ -381,5 +414,6 @@ jq -e '.new_admin.role == "admin" and .you.role == "editor"' "$work/out" >/dev/n
     fail "the handover didn't swap the roles:" "$work/out"
 sign_in_as editor
 expect "$(call GET /v1/members)" 403 "GET /v1/members after handing over"
-echo "Members: the admin role was handed over; signed in again, the former admin is an editor"
+expect "$(call_key "$work/admin_key" GET /v1/me)" 401 "the former admin's admin API key after handing over"
+echo "Members: the admin role was handed over; signed in again, the former admin is an editor, and their admin API key was revoked"
 echo "the web interface works"

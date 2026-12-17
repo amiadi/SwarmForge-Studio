@@ -206,6 +206,10 @@ async def audit_user_action(
     merged = dict(details or {})
     if getattr(user, "roles", None) is not None:
         merged.setdefault("roles", sorted(user.roles))
+    if getattr(user, "api_key_id", None):
+        # The request came with a personal API key (its id), not a
+        # sign-in. Named so redaction (app/security/redaction.py) keeps it.
+        merged.setdefault("via_key", user.api_key_id)
     return await record_event(
         org_id=user.org_id,
         action=action,

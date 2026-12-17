@@ -11,6 +11,7 @@ import { useI18n } from "../lib/i18n";
 import type { Key } from "../lib/i18n";
 import { useSession } from "../lib/session";
 import type { Member, MemberHandedOver, MemberInvited, MemberRole } from "../lib/types";
+import { OrgApiKeys } from "./ApiKeys";
 import { CopyButton } from "./CopyButton";
 import { ErrorNote, Loading, PageHead } from "./common";
 
@@ -338,6 +339,7 @@ export function Members() {
           )}
         </section>
       )}
+      <OrgApiKeys />
     </div>
   );
 }

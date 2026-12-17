@@ -32,9 +32,8 @@ the same pull request that tests or fixes it.
 
 | Item | Planned in |
 | --- | --- |
-| The web interface's teams and permissions, personal API keys, an organization's own identity system, sign-up | stage 3, chapter 11 |
+| The web interface's teams and permissions, an organization's own identity system, sign-up | stage 3, chapter 11 |
 | The admin area in the same interface, replacing `/admin/deployment` | stage 4, chapter 12 |
-| A ready way to get an API token on an installed system | stage 3 |
 | Installer and Helm settings for personal connections (Slack and Atlassian apps) | chapter 7 |
 | Installer and Helm settings for most API and worker tuning variables | chapter 8 |
 | Grafana's own mail server, needed for email alert recipients | chapter 9 |
@@ -50,6 +49,19 @@ the same pull request that tests or fixes it.
 - A swarm has at most 50 schedules. A schedule fires as the person who
   made it, a firing more than 15 minutes late is skipped, and so is a
   firing while the schedule's last run is still going (chapter 11).
+- A personal API key's role is fixed when it's made. A change made
+  directly in Zitadel's console (a lower role, a deactivated or deleted
+  user) stops the key on its next use, or within about a minute when
+  Zitadel's answer was kept (`SWARMFORGE_API_KEY_OWNER_CHECK_SECONDS`);
+  an unused key is caught by the hourly check once it has been idle for
+  72 hours. Without the member management service account
+  (`SWARMFORGE_ZITADEL_API_TOKEN_PATH`) nothing can be checked and a
+  key keeps its role until it is revoked or expires; the API logs a
+  warning at start. When Zitadel can't be reached and no answer from
+  the last 10 minutes is kept, a request with a key gets 503. A key has no narrower
+  permissions than its role (no per-swarm or per-endpoint scopes), acts
+  in one space only, and can't list the spaces with `GET /v1/me/orgs`
+  (chapter 6).
 - The email tools use one mailbox per organization or personal space,
   sign in with a password or app password only (no OAuth2 or XOAUTH2),
   and send plain text without attachments (chapter 7).

@@ -69,6 +69,11 @@ class AuthContext:
     # Holds `system_admin`, granted in the platform org (see the module
     # docstring). Not part of `roles`' ranking.
     system_admin: bool = False
+    # Set when the request came with a personal API key (its id) rather
+    # than a Zitadel token: app/api/api_keys.py. Such a caller holds only
+    # the key's role, is never a system admin, and can't manage keys,
+    # members or the account's sign-in (`reject_api_key`).
+    api_key_id: str | None = None
 
     def has_role_at_least(self, minimum: str) -> bool:
         required = ROLE_RANK[minimum]
@@ -238,12 +243,87 @@ async def get_current_user(
     if credentials is None:
         raise HTTPException(status_code=401, detail="missing bearer token")
     requested_org = request.headers.get(ORG_HEADER, "").strip() or None
+    if credentials.credentials.startswith(API_KEY_PREFIX):
+        return await _api_key_context(credentials.credentials, requested_org)
     try:
         return decode_access_token(credentials.credentials, requested_org)
     except jwt.InvalidTokenError as exc:
         raise HTTPException(status_code=401, detail=f"invalid token: {exc}") from exc
     except OrgNotAvailable as exc:
         raise HTTPException(status_code=403, detail=f"{exc}; pick one of GET /v1/me/orgs") from exc
+
+
+API_KEY_PREFIX = "sfk_"
+_BAD_API_KEY = "invalid API key"
+
+
+async def _api_key_context(key: str, requested_org: str | None) -> AuthContext:
+    """The caller a personal API key stands for (app/api/api_keys.py).
+    Unknown, wrong, revoked and expired keys all get the same 401."""
+    from app.api import api_key_owners, api_keys
+    from app.api.db import get_session_factory
+
+    async with get_session_factory()() as session:
+        row = await api_keys.authenticate(session, key)
+        if row is None:
+            raise HTTPException(status_code=401, detail=_BAD_API_KEY)
+        try:
+            # Still allowed, per Zitadel? Revokes the key when not.
+            allowed = await api_keys.owner_allows(session, row)
+        except api_key_owners.OwnerCheckUnavailable as exc:
+            raise HTTPException(
+                status_code=503, detail="can't check this API key's owner right now; try again"
+            ) from exc
+    if not allowed:
+        raise HTTPException(status_code=401, detail=_BAD_API_KEY)
+    personal = row.org_id == personal_org_id(row.user_id)
+    if requested_org is not None and not (
+        requested_org == row.org_id or (personal and requested_org == PERSONAL_SPACE)
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="an API key acts only in the space it was made in; "
+            f"leave out the {ORG_HEADER} header",
+        )
+    return AuthContext(
+        user_id=row.user_id,
+        org_id=row.org_id,
+        roles=frozenset({row.role}),
+        system_admin=False,
+        api_key_id=row.id,
+    )
+
+
+async def reject_api_key(request: Request, user: AuthContext, what: str) -> None:
+    """403 (and an `authz.denied` audit event) when `user` came with an
+    API key: for what only a signed-in person may do."""
+    if user.api_key_id is None:
+        return
+    from app.security.audit import OUTCOME_DENIED, audit_user_action
+
+    await audit_user_action(
+        request,
+        user,
+        "authz.denied",
+        outcome=OUTCOME_DENIED,
+        details={"method": request.method, "path": request.url.path, "required": "sign-in"},
+    )
+    raise HTTPException(
+        status_code=403, detail=f"an API key can't {what}; sign in to SwarmForge to do it"
+    )
+
+
+def require_signed_in_user() -> Callable[..., Awaitable[AuthContext]]:
+    """A FastAPI dependency: any caller with a Zitadel token, not an API
+    key."""
+
+    async def _check(
+        request: Request, user: AuthContext = Depends(get_current_user)
+    ) -> AuthContext:
+        await reject_api_key(request, user, "do this")
+        return user
+
+    return _check
 
 
 def require_role(minimum: str) -> Callable[..., Awaitable[AuthContext]]:
@@ -282,7 +362,7 @@ def require_system_admin() -> Callable[..., Awaitable[AuthContext]]:
     async def _check(
         request: Request, user: AuthContext = Depends(get_current_user)
     ) -> AuthContext:
-        if not user.system_admin:
+        if not user.system_admin or user.api_key_id is not None:
             from app.security.audit import OUTCOME_DENIED, audit_user_action
 
             await audit_user_action(
@@ -320,7 +400,8 @@ def require_role_or_personal(minimum: str) -> Callable[..., Awaitable[AuthContex
     async def _check(
         request: Request, user: AuthContext = Depends(get_current_user)
     ) -> AuthContext:
-        if is_personal(user):
+        # A key in a personal space still holds only its own role.
+        if is_personal(user) and user.api_key_id is None:
             return user
         return await role_check(request, user)
 

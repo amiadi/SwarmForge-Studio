@@ -288,3 +288,23 @@ export interface Schedule {
   created_at: string;
   updated_at: string;
 }
+
+// Personal API keys (`/v1/api-keys`, app/api/api_keys.py). The key
+// itself comes back only once, in `ApiKeyCreated.key`.
+export interface ApiKey {
+  id: string;
+  org_id: string;
+  user_id: string;
+  name: string;
+  prefix: string;
+  role: MemberRole;
+  expires_at: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
+  created_at: string;
+  active: boolean;
+}
+
+export interface ApiKeyCreated extends ApiKey {
+  key: string;
+}

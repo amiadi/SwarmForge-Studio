@@ -9,6 +9,11 @@ Zitadel Personal Access Token) is mounted into the API as a file, and
 the API reads it on every call. Without a token, `/v1/members` answers
 501 and members are managed in Zitadel's console.
 
+The same account lets the API check a personal API key's owner in
+Zitadel before the key acts, so a role lowered or a user deactivated in
+Zitadel's console stops their keys too (manual chapter 6). Without it,
+keys keep the role they were made with.
+
 `deploy/ensure_members_account.py` creates the account and its token. It
 is safe to run again: it finds the account it made before, keeps a token
 that is still valid, and renews it 30 days before it expires.
