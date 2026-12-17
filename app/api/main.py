@@ -36,6 +36,7 @@ from app.api.ratelimit import limit_api_requests
 from app.api.routers import (
     account,
     admin,
+    api_keys,
     connections,
     deployment,
     mail,
@@ -96,6 +97,7 @@ app.include_router(runs.router)
 app.include_router(schedules.router)
 app.include_router(connections.router)
 app.include_router(model_credentials.router)
+app.include_router(api_keys.router)
 app.include_router(mail.router)
 app.include_router(members.router)
 app.include_router(webhooks.router)

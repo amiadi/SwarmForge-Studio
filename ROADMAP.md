@@ -346,7 +346,14 @@ Details and the known limits are in [docs/security](docs/security/README.md).
     web interface's Mail page): sending only to an allowed list of
     addresses and domains, reading read-only, every send in the audit
     log. Tested against simulated mail servers.
-- Next in stage 3: teams and permissions and personal API keys; a real
+  - Personal API keys (`/v1/api-keys`, the Account page): a key acts as
+    its owner in one space with a role no higher than theirs, expires
+    (90 days by default, at most 365), is shown once and stored only as
+    a hash, and can't manage keys, members, the account's sign-in or
+    the system. Org admins see and revoke every key in the org; lowering
+    a member's role or removing them revokes their keys above it.
+    Checked on installs by `scripts/check_web.sh`.
+- Next in stage 3: teams and per-swarm permissions; a real
   On-Prem install on the test host; an
   organization's own identity system (Entra ID, ADFS, LDAP) set by its
   admin; sign-up and onboarding (no payment).

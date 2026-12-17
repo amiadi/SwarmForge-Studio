@@ -22,7 +22,7 @@ One AI model answering one prompt is useful. A *team* of specialised agents, whe
 
 ## What you can do with it today
 
-- **Work in a web interface** at `/app`, in Hebrew or English: personal space and organisations, swarms, runs, model keys, connections, members and invitations, tool policy and the audit log. See [chapter 11 of the manual](docs/manual/11-web-interface.md).
+- **Work in a web interface** at `/app`, in Hebrew or English: personal space and organisations, swarms, runs, model keys, connections, personal API keys, members and invitations, tool policy and the audit log. See [chapter 11 of the manual](docs/manual/11-web-interface.md).
 - **Define a swarm** of any number of agents, each with its own model, instructions and tools. With a saved Ollama or vLLM server, an agent's model is picked from the list of models that server offers right now.
 - **Run agents in order, or let them decide.** By default each agent sees the task plus everything earlier agents produced and hands off to the next. An agent can also *route*: jump to any other agent or loop back (for example, "send it back to the writer until the reviewer approves"), with a step limit so a loop can never run forever.
 - **Let agents use tools.** An agent can call functions you provide, see the results and keep going, up to a set number of rounds. This works with API-key, self-hosted and ChatGPT-subscription models alike.
@@ -33,8 +33,9 @@ One AI model answering one prompt is useful. A *team* of specialised agents, whe
 - **Let agents send and read email.** An organisation saves one mailbox (SMTP and IMAP, password encrypted); agents get `email_send`, `email_list` and `email_read`. Mail goes only to an allowed list of addresses and domains, reading never changes the mailbox, and every send is in the audit log.
 - **Edit swarms safely.** Change a swarm while others work on it: versions stop two people from overwriting each other, and each run records the version it ran.
 - **Manage members.** Org admins invite people, change roles and remove members through the API, with emailed invitations once a mail server is set up.
+- **Call the API from scripts with personal API keys.** Anyone can make a key on their account page: it acts as them in one space with a role no higher than theirs, expires (90 days by default), is shown once and stored only as a hash. A key can't manage keys, members or the system, and org admins can see and revoke every key in the org.
 - **Run the deployment.** System administrators use `/v1/admin/*` for Zitadel's sign-in settings and identity providers, the mail server, Grafana's alerts and their recipients, and Temporal's namespace and workflows.
-- **Use it over HTTP** through a versioned REST API (`/v1/swarms`, `/v1/swarms/{id}/schedules`, `/v1/runs`, `/v1/model-credentials`, `/v1/mail-account`, `/v1/members`, `/v1/connections`, `/v1/admin/...`) secured with OIDC tokens. Every endpoint and field is in the interactive reference at `/docs` on the API.
+- **Use it over HTTP** through a versioned REST API (`/v1/swarms`, `/v1/swarms/{id}/schedules`, `/v1/runs`, `/v1/model-credentials`, `/v1/mail-account`, `/v1/members`, `/v1/api-keys`, `/v1/connections`, `/v1/admin/...`) secured with OIDC tokens or personal API keys. Every endpoint and field is in the interactive reference at `/docs` on the API.
 - **Trigger and report** from GitHub (on pull request opened/reopened), Slack (slash command in, result posted back), inbound webhooks, and outbound callbacks when a run finishes.
 - **Connect personal accounts** (`/v1/me/integrations`): every user, in an organisation or not, can link their own Slack and Confluence accounts through the services' own sign-in pages. Agents in the runs they start get tools for those services, and a personal updates inbox collects Slack events and recent Confluence activity. See [Personal service connections](docs/technical-reference.md#personal-service-connections-appintegrations-phase-8).
 
@@ -170,7 +171,7 @@ Start with [the operations manual](docs/manual/README.md): planning, installing,
 | 7. Productization | One web interface for users, organisations and system administrators; billing and metering, usage dashboards, developer docs portal, onboarding | 🚧 In progress: system administrator role, one sign-in for Grafana and the Temporal UI, and the system admin API are done; the web interface is next |
 | 8. Personal connections | "Connect to Slack / Confluence" for every user, their tools in their runs, an updates inbox | 🚧 First slice done |
 
-Since Phase 6, saved and encrypted model keys (vLLM and Ollama included), encryption of everything handed to Temporal, live run events, swarm editing, member management, emailed invitations, the web interface for users and organisations, picking local models from a list and scheduled runs have also landed.
+Since Phase 6, saved and encrypted model keys (vLLM and Ollama included), encryption of everything handed to Temporal, live run events, swarm editing, member management, emailed invitations, the web interface for users and organisations, picking local models from a list, scheduled runs, email tools and personal API keys have also landed.
 
 The full plan, with the reasoning and trade-offs behind each decision, is in [ROADMAP.md](ROADMAP.md).
 

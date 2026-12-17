@@ -27,7 +27,8 @@ passed through the same redaction as logs.
 | `webhook.run_start` | A webhook starts a run, or fails to |
 | `webhook.signature_invalid` | A GitHub or Slack request fails its signature check |
 | `tool_policy.update`, `tool_policy.delete` | An admin changes the org's tool policy (before and after are recorded) |
-| `authz.denied` | A signed-in user calls an endpoint their role doesn't allow |
+| `api_key.create`, `api_key.revoke` | A person makes a personal API key (name, role, prefix, expiry; never the key), or a key is revoked: by its owner, by an org admin, or by the system's own rule when a member's role is lowered or they are removed (with the reason) |
+| `authz.denied` | A signed-in user, or a personal API key, calls an endpoint its role doesn't allow, or something a key may never do |
 | `audit.read`, `audit.verify` | Someone reads or verifies the audit log |
 | `secrets.rotate` | Stored secrets are re-encrypted (platform chain) |
 

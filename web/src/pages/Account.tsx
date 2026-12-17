@@ -1,5 +1,6 @@
 // The signed-in person's own account security: password, an
-// authenticator app (TOTP) and the places they're signed in. The API
+// authenticator app (TOTP), the places they're signed in, and their
+// personal API keys (./ApiKeys.tsx). The API
 // passes these to Zitadel's user APIs (app/api/routers/account.py);
 // when it isn't set up for that (501) the page points to Zitadel's
 // own console instead.
@@ -12,6 +13,7 @@ import { loadConfig } from "../lib/auth";
 import { useI18n } from "../lib/i18n";
 import type { Key } from "../lib/i18n";
 import type { Account as AccountInfo, SignedInPlace } from "../lib/types";
+import { ApiKeysSection } from "./ApiKeys";
 import { ErrorNote, Loading, PageHead } from "./common";
 
 const OTHER_METHODS = ["passkey", "identity_provider", "security_key", "sms_code", "email_code"] as const;
@@ -315,6 +317,9 @@ export function Account() {
           </section>
         </>
       )}
+      {/* Keys live in SwarmForge, not Zitadel: shown even when the
+          account settings above aren't set up. */}
+      {!account.isLoading && <ApiKeysSection />}
     </div>
   );
 }

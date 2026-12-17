@@ -32,9 +32,8 @@ the same pull request that tests or fixes it.
 
 | Item | Planned in |
 | --- | --- |
-| The web interface's teams and permissions, personal API keys, an organization's own identity system, sign-up | stage 3, chapter 11 |
+| The web interface's teams and permissions, an organization's own identity system, sign-up | stage 3, chapter 11 |
 | The admin area in the same interface, replacing `/admin/deployment` | stage 4, chapter 12 |
-| A ready way to get an API token on an installed system | stage 3 |
 | Installer and Helm settings for personal connections (Slack and Atlassian apps) | chapter 7 |
 | Installer and Helm settings for most API and worker tuning variables | chapter 8 |
 | Grafana's own mail server, needed for email alert recipients | chapter 9 |
@@ -50,6 +49,14 @@ the same pull request that tests or fixes it.
 - A swarm has at most 50 schedules. A schedule fires as the person who
   made it, a firing more than 15 minutes late is skipped, and so is a
   firing while the schedule's last run is still going (chapter 11).
+- A personal API key's role is fixed when it's made and is lowered only
+  when the member's role changes through SwarmForge's own member routes
+  (the Members page or `/v1/members`, including handing over). A role
+  changed directly in Zitadel's console isn't seen: the key keeps its
+  role until it is revoked or expires. A key has no narrower
+  permissions than its role (no per-swarm or per-endpoint scopes), acts
+  in one space only, and can't list the spaces with `GET /v1/me/orgs`
+  (chapter 6).
 - The email tools use one mailbox per organization or personal space,
   sign in with a password or app password only (no OAuth2 or XOAUTH2),
   and send plain text without attachments (chapter 7).
