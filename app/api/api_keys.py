@@ -28,7 +28,7 @@ keeps its role until it is revoked or expires (docs/manual/b-known-limits.md).
 import hashlib
 import hmac
 import secrets as pysecrets
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -60,12 +60,12 @@ class ApiKeyNotFoundError(Exception):
 
 
 def now() -> datetime:
-    return datetime.now(UTC)
+    return datetime.now(timezone.utc)
 
 
 def _aware(moment: datetime) -> datetime:
     # SQLite hands back naive datetimes; Postgres aware ones.
-    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
+    return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
 
 
 def hash_key(key: str) -> str:
