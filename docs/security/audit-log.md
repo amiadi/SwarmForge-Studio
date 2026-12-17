@@ -17,7 +17,9 @@ passed through the same redaction as logs.
 | `swarm.create` | A swarm is created, or refused by the org's tool policy |
 | `swarm.update` | A swarm is edited (which fields changed, version before and after, agents added and removed, tool names; never prompts), or an edit is refused by the org's tool policy |
 | `member.invite`, `member.role_change`, `member.remove`, `member.invitation_resend` | An org admin invites, re-roles or removes a member, or resends an invitation (email, role before and after; never a token or an invitation code), or the change is refused |
-| `run.start` | A run is started, or refused (records the credential kind, never the credential) |
+| `run.start` | A run is started, or refused (records the credential kind, never the credential); also **Run now** on a schedule |
+| `schedule.create`, `schedule.update`, `schedule.delete` | Someone adds, changes, pauses, resumes or deletes a swarm's schedule (name, task, timing, time zone, model key id, on or paused) |
+| `schedule.fire` | A schedule fires. Written by the system (actor `schedule:<id>`): `success` with the run it started, or `failure` / `denied` with why it started none (no saved model key, the last run still going, the tool policy) |
 | `connection.create`, `connection.delete` | An org connector is added or removed |
 | `integration.connect_start`, `integration.connect`, `integration.disconnect` | A user starts, completes or removes a personal connection |
 | `webhook.run_start` | A webhook starts a run, or fails to |

@@ -4,7 +4,7 @@
 
 One AI model answering one prompt is useful. A *team* of specialised agents, where one plans, one researches, one writes and one reviews, handing work to each other until the job is done, is far more capable. SwarmForge Studio is an open-source platform for building and running these multi-agent teams ("swarms") the way real software should run: durably, securely, for many organisations at once, and without locking you into a single AI vendor.
 
-> **Status:** early and moving fast. The engine, the REST API, sign-in and organisations, integrations, security controls, an installer for Docker, Docker Swarm, k3s and Kubernetes, built-in monitoring, and an API for running the deployment itself are built and tested. **There is no web interface yet**: it's the next step. The goal is one web interface where a user or an organisation sets up everything, and where system administrators also run the whole deployment (sign-in, workflows, monitoring) without switching between tools. This is a great moment to get involved and help shape what comes next.
+> **Status:** early and moving fast. The engine, the REST API, sign-in and organisations, integrations, security controls, an installer for Docker, Docker Swarm, k3s and Kubernetes, built-in monitoring, an API for running the deployment itself, and a **web interface for users and organisations** (swarms, runs, schedules, model keys, connections, members, tool policy, audit log) are built and tested. The goal is one web interface where a user or an organisation sets up everything, and where system administrators also run the whole deployment (sign-in, workflows, monitoring) without switching between tools; the admin area inside it is next. This is a great moment to get involved and help shape what comes next.
 
 ---
 
@@ -14,7 +14,7 @@ One AI model answering one prompt is useful. A *team* of specialised agents, whe
 - **Runs survive crashes.** Swarm runs can execute on [Temporal](https://temporal.io), so if a worker crashes or restarts mid-run, the run picks up where it left off instead of starting over.
 - **Self-hosted by design.** Temporal, Postgres and the identity provider ([Zitadel](https://zitadel.com)) all run on your own machines. One command, `./install.sh`, deploys the whole stack on Docker, Docker Swarm, k3s or Kubernetes, behind HTTPS, with monitoring.
 - **Built for teams and organisations.** Every swarm and run belongs to an organisation, organisations can't see each other's data, and users get `admin`, `editor` or `viewer` roles. Org admins invite and manage their own members, and invitations can go out by email.
-- **One place to run the deployment.** System administrators manage sign-in methods, email, alerts, workflows and who else is a system administrator through one API, and open Grafana and the Temporal UI with the same SwarmForge sign-in. The web interface for all of this is next.
+- **One place to run the deployment.** System administrators manage sign-in methods, email, alerts, workflows and who else is a system administrator through one API, and open Grafana and the Temporal UI with the same SwarmForge sign-in. Putting this into the web interface's admin area is next.
 - **Connected to where work happens.** A swarm can start from a GitHub pull request, a Slack slash command or any webhook, and report results back.
 - **Each person brings their own tools.** Any user can click "Connect to Slack" or "Connect to Confluence" and their swarms can then read, search and post there as them, with updates from those services collected in their own inbox.
 - **Extensible.** Give agents tools they can call, and ship new tools as ordinary pip packages, with no changes to the core.
@@ -22,16 +22,18 @@ One AI model answering one prompt is useful. A *team* of specialised agents, whe
 
 ## What you can do with it today
 
-- **Define a swarm** of any number of agents, each with its own model, instructions and tools.
+- **Work in a web interface** at `/app`, in Hebrew or English: personal space and organisations, swarms, runs, model keys, connections, members and invitations, tool policy and the audit log. See [chapter 11 of the manual](docs/manual/11-web-interface.md).
+- **Define a swarm** of any number of agents, each with its own model, instructions and tools. With a saved Ollama or vLLM server, an agent's model is picked from the list of models that server offers right now.
 - **Run agents in order, or let them decide.** By default each agent sees the task plus everything earlier agents produced and hands off to the next. An agent can also *route*: jump to any other agent or loop back (for example, "send it back to the writer until the reviewer approves"), with a step limit so a loop can never run forever.
 - **Let agents use tools.** An agent can call functions you provide, see the results and keep going, up to a set number of rounds. This works with API-key, self-hosted and ChatGPT-subscription models alike.
 - **Run it two ways:** in-process with LangGraph for quick experiments, or durably on Temporal for production. Routing logic you write once works unchanged on both.
 - **Save model keys once.** An organisation saves its API keys, or the address of its own vLLM or Ollama server, encrypted; runs then need no key at all.
-- **Watch runs live.** Follow every agent step, model reply and tool call of a run as it happens (Server-Sent Events), or read the whole timeline afterwards.
+- **Watch runs live.** Follow every agent step, model reply and tool call of a run as it happens (Server-Sent Events), or read the whole timeline afterwards. Results and model answers are shown formatted, each paragraph right to left or left to right by its own language.
+- **Run swarms on a schedule.** Once, every day, on chosen days of the week, every month, or by a cron expression, in any time zone, with pause, resume and "run now". Temporal keeps the timing, and a firing is skipped while the previous run is still going.
 - **Edit swarms safely.** Change a swarm while others work on it: versions stop two people from overwriting each other, and each run records the version it ran.
 - **Manage members.** Org admins invite people, change roles and remove members through the API, with emailed invitations once a mail server is set up.
 - **Run the deployment.** System administrators use `/v1/admin/*` for Zitadel's sign-in settings and identity providers, the mail server, Grafana's alerts and their recipients, and Temporal's namespace and workflows.
-- **Use it over HTTP** through a versioned REST API (`/v1/swarms`, `/v1/runs`, `/v1/model-credentials`, `/v1/members`, `/v1/connections`, `/v1/admin/...`) secured with OIDC tokens. Every endpoint and field is in the interactive reference at `/docs` on the API.
+- **Use it over HTTP** through a versioned REST API (`/v1/swarms`, `/v1/swarms/{id}/schedules`, `/v1/runs`, `/v1/model-credentials`, `/v1/members`, `/v1/connections`, `/v1/admin/...`) secured with OIDC tokens. Every endpoint and field is in the interactive reference at `/docs` on the API.
 - **Trigger and report** from GitHub (on pull request opened/reopened), Slack (slash command in, result posted back), inbound webhooks, and outbound callbacks when a run finishes.
 - **Connect personal accounts** (`/v1/me/integrations`): every user, in an organisation or not, can link their own Slack and Confluence accounts through the services' own sign-in pages. Agents in the runs they start get tools for those services, and a personal updates inbox collects Slack events and recent Confluence activity. See [Personal service connections](docs/technical-reference.md#personal-service-connections-appintegrations-phase-8).
 
@@ -167,13 +169,13 @@ Start with [the operations manual](docs/manual/README.md): planning, installing,
 | 7. Productization | One web interface for users, organisations and system administrators; billing and metering, usage dashboards, developer docs portal, onboarding | 🚧 In progress: system administrator role, one sign-in for Grafana and the Temporal UI, and the system admin API are done; the web interface is next |
 | 8. Personal connections | "Connect to Slack / Confluence" for every user, their tools in their runs, an updates inbox | 🚧 First slice done |
 
-Since Phase 6, saved and encrypted model keys (vLLM and Ollama included), encryption of everything handed to Temporal, live run events, swarm editing, member management and emailed invitations have also landed.
+Since Phase 6, saved and encrypted model keys (vLLM and Ollama included), encryption of everything handed to Temporal, live run events, swarm editing, member management, emailed invitations, the web interface for users and organisations, picking local models from a list and scheduled runs have also landed.
 
 The full plan, with the reasoning and trade-offs behind each decision, is in [ROADMAP.md](ROADMAP.md).
 
 ## Get involved
 
-SwarmForge is at the stage where a single contributor can shape a whole part of the platform. The web interface, more connectors, more tools, better docs: most of the road ahead is still open.
+SwarmForge is at the stage where a single contributor can shape a whole part of the platform. The web interface's admin area, more connectors, more tools, better docs: most of the road ahead is still open.
 
 Ways to help:
 

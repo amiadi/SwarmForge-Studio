@@ -59,6 +59,11 @@ logs today.
 | A run fails at once, without retrying | A tool the policy refuses, a service the user hasn't connected (or whose connection expired), or a saved model key that was deleted. The run's error says which |
 | A run needs a key but none was sent | The org has no saved model key. Save one (chapter 7), or send one with the run |
 | A local model check fails | The worker can't reach the model server's address. Test from inside the stack with `POST /v1/model-credentials/{id}/check` |
+| The model field shows no list, or an empty one | The space has no saved local server key, or the API can't reach the server's address right now. **Model keys** > **Check** shows which; a model can still be typed in as `provider/model` |
+| A run fails with "LLM Provider NOT provided" | The agent's model has no provider in front of it (`llama3.2` instead of `ollama/llama3.2` or `openai/llama3.2`). Pick the model from the list, or type it with its provider |
+| A schedule never fires | It's paused, a **Once** time already passed, or Temporal or the worker is down (a firing more than 15 minutes late is skipped). The swarm's page shows the next run, or that Temporal can't be reached |
+| A schedule fires but starts no run | The reason is under the schedule and in the audit log (`schedule.fire`): usually no saved model key, a tool the policy now blocks, or the last run still going |
+| A schedule is marked as missing in Temporal | Temporal's data was reset or restored apart from the database. Press **Recreate** (chapter 13) |
 | Plugin tools refuse to run | The kernel sandbox can't be enforced in `strict` mode. Run `python -m app.security.sandbox_check` in the worker (chapter 8) |
 
 ## Email and alerts

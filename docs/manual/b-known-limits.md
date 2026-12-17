@@ -24,12 +24,14 @@ the same pull request that tests or fixes it.
 | Publishing images and the Helm chart on a real version tag | chapter 3 |
 | Getting an API token on an installed system through a login app of your own | chapter 6 |
 | Using the web interface by hand in a real browser (the install check signs in and calls each page by script) | chapter 11 |
+| Schedules across a daylight saving time change, and over days of uptime (CI and the test install checked minutes) | chapter 11 |
 | A role change, removal or admin handover reaches a person already signed in only when they sign in again (their token keeps its roles until it expires) | chapter 6, chapter 11 |
 
 ## Missing today
 
 | Item | Planned in |
 | --- | --- |
+| Email tools for agents (sending mail, reading a mailbox) | stage 3, chapter 11 |
 | The web interface's teams and permissions, personal API keys, an organization's own identity system, sign-up | stage 3, chapter 11 |
 | The admin area in the same interface, replacing `/admin/deployment` | stage 4, chapter 12 |
 | A ready way to get an API token on an installed system | stage 3 |
@@ -45,6 +47,9 @@ the same pull request that tests or fixes it.
 
 ## Design limits
 
+- A swarm has at most 50 schedules. A schedule fires as the person who
+  made it, a firing more than 15 minutes late is skipped, and so is a
+  firing while the schedule's last run is still going (chapter 11).
 - Monitoring runs one replica of each part with local storage; not
   highly available ([monitoring](../observability/README.md#not-covered-yet)).
 - Swarm installs run on a single manager node
