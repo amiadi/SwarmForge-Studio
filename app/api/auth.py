@@ -131,6 +131,15 @@ def _role_claim(claims: dict) -> dict:
     return role_claim if isinstance(role_claim, dict) else {}
 
 
+def _roles_in(role_claim: dict, org_id: str) -> frozenset[str]:
+    """The org roles (admin, editor, viewer) granted in `org_id` itself."""
+    return frozenset(
+        role
+        for role, orgs in role_claim.items()
+        if role in ROLE_RANK and isinstance(orgs, dict) and org_id in orgs
+    )
+
+
 def _ranked(roles: list[str]) -> tuple[str, ...]:
     return tuple(sorted(set(roles), key=lambda r: -ROLE_RANK[r]))
 
@@ -186,11 +195,7 @@ def decode_access_token(token: str, requested_org: str | None = None) -> AuthCon
         )
     if requested_org and requested_org != org_id:
         # Another org: only the roles granted in that very org count.
-        roles = frozenset(
-            role
-            for role, orgs in role_claim.items()
-            if role in ROLE_RANK and isinstance(orgs, dict) and requested_org in orgs
-        )
+        roles = _roles_in(role_claim, requested_org)
         if not roles:
             raise OrgNotAvailable(f"no role in organization {requested_org!r}")
         return AuthContext(
@@ -205,7 +210,10 @@ def decode_access_token(token: str, requested_org: str | None = None) -> AuthCon
         # endpoint still refuses them.
         return AuthContext(user_id=user_id, org_id=personal_org_id(user_id), roles=frozenset())
 
-    roles = frozenset(role_claim.keys())
+    # The home org: likewise only the roles granted in that very org. The
+    # claim lists every org's grants, so taking all its keys would let an
+    # admin of another org act as admin here.
+    roles = _roles_in(role_claim, str(org_id))
     return AuthContext(user_id=user_id, org_id=org_id, roles=roles, system_admin=system_admin)
 
 

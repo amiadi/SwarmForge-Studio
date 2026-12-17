@@ -140,3 +140,48 @@ def test_decode_access_token_tampered_signature_raises(rsa_private_key):
 def test_has_role_at_least(roles, minimum, expected):
     context = auth.AuthContext(user_id="u", org_id="o", roles=roles)
     assert context.has_role_at_least(minimum) is expected
+
+
+def test_home_org_takes_only_the_roles_granted_in_the_home_org(rsa_private_key):
+    # Admin in another org, viewer at home, no X-SwarmForge-Org header:
+    # the request acts in the home org, so only the home org's grant counts.
+    token = _sign(
+        rsa_private_key,
+        _base_claims(
+            **{
+                _PROJECT_ROLES_CLAIM: {
+                    "viewer": {"org-abc": "Acme"},
+                    "admin": {"org-other": "Other"},
+                }
+            }
+        ),
+    )
+
+    context = auth.decode_access_token(token)
+
+    assert context.org_id == "org-abc"
+    assert context.roles == frozenset({"viewer"})
+    assert not context.has_role_at_least("editor")
+
+
+def test_home_org_with_roles_only_in_other_orgs_has_no_role_at_home(rsa_private_key):
+    token = _sign(
+        rsa_private_key,
+        _base_claims(**{_PROJECT_ROLES_CLAIM: {"admin": {"org-other": "Other"}}}),
+    )
+
+    context = auth.decode_access_token(token)
+
+    assert context.org_id == "org-abc"
+    assert context.roles == frozenset()
+
+
+def test_home_org_ignores_a_roles_claim_entry_that_names_no_org(rsa_private_key):
+    # Zitadel always maps a role to {org id: org domain}; anything else
+    # proves nothing about the home org, so it grants nothing.
+    token = _sign(
+        rsa_private_key,
+        _base_claims(**{_PROJECT_ROLES_CLAIM: {"admin": True, "editor": ["org-abc"]}}),
+    )
+
+    assert auth.decode_access_token(token).roles == frozenset()
