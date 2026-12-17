@@ -31,6 +31,7 @@ logs today.
 | --- | --- |
 | The browser warns about the certificate | With the system's own CA, the machine doesn't trust `ca.crt` yet (chapter 3) |
 | The hostnames don't resolve | With your domain, the DNS records are missing; with the system's DNS, the conditional forwarder (or `/etc/hosts`) is missing |
+| After installing on k3s, the host can't resolve any name | An install from before this fix put the system's DNS on a LoadBalancer Service, and k3s's ServiceLB took the host's port 53. Re-run `./install.sh` (it switches the Service to ClusterIP), or right away: `kubectl -n swarmforge patch svc swarmforge-dns -p '{"spec":{"type":"ClusterIP"}}'` |
 | Let's Encrypt fails | The hostnames must resolve publicly to the host, and ports 80 and 443 must be reachable from the internet |
 | "Instance not found" from Zitadel (development stack) | The stack wasn't started with that address; re-run `dev_stack_up.sh` with it (chapter 4) |
 

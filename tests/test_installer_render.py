@@ -230,6 +230,12 @@ def test_kubernetes_secret_has_every_key_the_chart_reads():
     assert used <= set(secret["stringData"])
 
 
+def test_the_chart_defaults_to_a_cluster_ip_dns_service():
+    text = (CHART / "values.yaml").read_text()
+    section = text[text.index("\ndns:") : text.index("\napi:")]
+    assert re.search(r"^    type: ClusterIP$", section, re.M)
+
+
 def test_helm_values_match_the_chart_defaults_shape():
     import_values = render.helm_values(answers(target="k3s"), STATE, IMAGES)
     defaults_text = (CHART / "values.yaml").read_text()
@@ -237,7 +243,42 @@ def test_helm_values_match_the_chart_defaults_shape():
         assert re.search(rf"^{top}:", defaults_text, re.M), f"{top} isn't a key in values.yaml"
     assert import_values["dns"]["enabled"] is True
     assert import_values["dns"]["targetIP"] == "192.168.50.10"
+    # Only on the cluster's own address: a LoadBalancer on k3s takes the
+    # node's port 53 and with it the host's own DNS lookups.
+    assert import_values["dns"]["service"] == {"type": "ClusterIP", "port": 53}
+    # Not for computers on the network unless asked.
+    assert import_values["dns"]["lan"]["enabled"] is False
     assert import_values["api"]["unlimitedOrgId"] == "123"
+
+
+def test_dns_for_the_network_on_kubernetes_is_never_port_53():
+    a = answers(target="k3s")
+    a["dns"].update({"lan": True, "port": None})
+    assert config.dns_port(a) == config.K8S_DNS_LAN_PORT != 53
+    assert config.validate(a) == []
+    values = render.helm_values(a, STATE, IMAGES)
+    assert values["dns"]["lan"] == {"enabled": True, "port": config.K8S_DNS_LAN_PORT}
+    assert values["dns"]["service"] == {"type": "ClusterIP", "port": 53}
+    a["dns"]["port"] = 53
+    assert any("dns.port can't be 53" in e for e in config.validate(a))
+    # Cluster IP only: port 53 there is the cluster's own address, fine.
+    a["dns"]["lan"] = False
+    assert config.validate(a) == []
+    assert render.helm_values(a, STATE, IMAGES)["dns"]["lan"]["enabled"] is False
+
+
+def test_dns_on_docker_still_defaults_to_port_53(tmp_path):
+    a = answers()
+    a["dns"]["port"] = None
+    assert config.dns_port(a) == 53
+    assert config.dns_on_lan(a) is True
+    env = render.compose_env(a, SECRETS, STATE, tmp_path, IMAGES)
+    assert env["SWARMFORGE_DNS_PORT"] == "53"
+
+
+def test_the_chart_refuses_a_network_dns_port_of_53():
+    text = (CHART / "templates" / "dns.yaml").read_text()
+    assert "dns.lan.port can't be 53" in text
 
 
 # -- state -------------------------------------------------------------------

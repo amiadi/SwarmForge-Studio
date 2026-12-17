@@ -100,4 +100,33 @@ spec:
       port: {{ .Values.dns.service.port }}
       targetPort: 5353
       protocol: TCP
+{{- if .Values.dns.lan.enabled }}
+{{- if eq (int .Values.dns.lan.port) 53 }}
+{{- fail "dns.lan.port can't be 53: the cluster would open it on every address of the node, 127.0.0.53 included, and the host would lose its own DNS. Use another port, for example 5354." }}
+{{- end }}
+---
+# For computers on your network only, on a port other than 53.
+apiVersion: v1
+kind: Service
+metadata:
+  name: swarmforge-dns-lan
+  labels:
+    {{- include "swarmforge.labels" . | nindent 4 }}
+spec:
+  type: LoadBalancer
+  {{- with .Values.dns.lan.loadBalancerIP }}
+  loadBalancerIP: {{ . }}
+  {{- end }}
+  selector:
+    {{- include "swarmforge.selector" "dns" | nindent 4 }}
+  ports:
+    - name: dns-udp
+      port: {{ .Values.dns.lan.port }}
+      targetPort: 5353
+      protocol: UDP
+    - name: dns-tcp
+      port: {{ .Values.dns.lan.port }}
+      targetPort: 5353
+      protocol: TCP
+{{- end }}
 {{- end }}

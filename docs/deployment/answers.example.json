@@ -8,7 +8,8 @@
     "api_host": "api.swarmforge.internal",
     "auth_host": "auth.swarmforge.internal",
     "bind_ip": "192.168.1.50",
-    "port": 53
+    "port": 53,
+    "lan": false
   },
   "tls": {
     "mode": "internal"

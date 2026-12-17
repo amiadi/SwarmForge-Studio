@@ -108,7 +108,7 @@ def compose_env(
         )
     env.update(sso_env(answers, secrets, state))
     if answers["dns"]["mode"] == "internal":
-        env["SWARMFORGE_DNS_PORT"] = str(answers["dns"]["port"])
+        env["SWARMFORGE_DNS_PORT"] = str(config.dns_port(answers))
         if answers["dns"].get("bind_ip"):
             env["SWARMFORGE_DNS_BIND_IP"] = answers["dns"]["bind_ip"]
     return env
@@ -303,7 +303,14 @@ def helm_values(
             "enabled": True,
             "zone": answers["dns"]["domain"],
             "targetIP": target_ip or answers["host_ip"],
-            "service": {"type": "LoadBalancer", "port": int(answers["dns"]["port"])},
+            # Only on the cluster's own address: a LoadBalancer on k3s
+            # (ServiceLB) takes port 53 on the node itself, which takes
+            # over the host's own DNS lookups (systemd-resolved on
+            # 127.0.0.53) and leaves the host unable to resolve names.
+            "service": {"type": "ClusterIP", "port": 53},
+            # Computers on the network, only if asked, and never on 53
+            # (config.K8S_DNS_LAN_PORT says why).
+            "lan": {"enabled": config.dns_on_lan(answers), "port": config.dns_port(answers)},
         }
     return values
 

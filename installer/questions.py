@@ -134,10 +134,34 @@ def ask_dns(ui: UI, answers: dict) -> None:
                     "Use one of this host's own addresses. It answers only for the zone above."
                 ),
             )
-        dns["port"] = int(
-            ui.ask(
-                "DNS port", str(dns.get("port") or 53), validate=config.valid_port, key="dns.port"
+        if config.is_kubernetes(answers):
+            ui.info(
+                "The system's DNS server sits on the cluster IP, port 53; nothing on this "
+                "host's port 53 or in its DNS settings changes."
             )
+            dns["lan"] = ui.confirm(
+                f"Also answer computers on your network, at {answers['host_ip']} on a port "
+                "other than 53 (for a conditional forwarder on your DNS server)?",
+                bool(dns.get("lan")),
+                assume=dns.get("lan"),
+            )
+            if not dns["lan"]:
+                return
+
+        def valid_dns_port(value: str) -> str | None:
+            problem = config.valid_port(value)
+            if problem is None and config.is_kubernetes(answers) and int(value) == 53:
+                return (
+                    "not 53 on k3s/Kubernetes: the cluster would take port 53 on every "
+                    "address of this host, 127.0.0.53 included, and the host would lose its DNS"
+                )
+            return problem
+
+        default_port = config.dns_port(answers)
+        if config.is_kubernetes(answers) and default_port == 53:
+            default_port = config.K8S_DNS_LAN_PORT  # an older install's answer
+        dns["port"] = int(
+            ui.ask("DNS port", str(default_port), validate=valid_dns_port, key="dns.port")
         )
 
 

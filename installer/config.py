@@ -26,6 +26,14 @@ POSTGRES_MODES = ("bundled", "external")
 IMAGE_SOURCES = ("build", "registry")
 EMAIL_MODES = ("none", "gmail", "smtp")
 SSLMODES = ("disable", "require", "verify-ca", "verify-full")
+# On k3s/Kubernetes the system's DNS server is a ClusterIP Service on port
+# 53, and, only if you ask (dns.lan), also on this port for computers on
+# your network. Never 53 there: k3s's ServiceLB (the CNI's portmap behind
+# any hostPort) opens a LoadBalancer port on every address of the node,
+# 127.0.0.53 included, so the host's own resolver (systemd-resolved) would
+# get the SwarmForge zone's server and the host would lose name
+# resolution. Not 5353 either: that's mDNS (Avahi) on many Linux hosts.
+K8S_DNS_LAN_PORT = 5354
 
 DEFAULTS: dict[str, Any] = {
     "target": None,  # compose | swarm | k3s | kubernetes (detected and asked)
@@ -36,7 +44,12 @@ DEFAULTS: dict[str, Any] = {
         "api_host": None,  # default api.<domain>
         "auth_host": None,  # default auth.<domain>
         "bind_ip": None,  # internal DNS: address the DNS server listens on
-        "port": 53,
+        # Internal DNS port for computers on your network. Empty: 53 on
+        # Docker, K8S_DNS_LAN_PORT on k3s/Kubernetes (never 53 there).
+        "port": None,
+        # k3s/Kubernetes only: also answer computers on your network at the
+        # node's address on `port`. Off: only on the cluster IP.
+        "lan": False,
     },
     "tls": {
         "mode": None,  # existing | letsencrypt | internal
@@ -231,7 +244,14 @@ def validate(answers: dict) -> list[str]:
             bool(dns.get("domain")) and valid_hostname(dns["domain"]) is None,
             "dns.domain (the internal zone) must be a domain name",
         )
-        need(valid_port(dns.get("port")) is None, "dns.port must be a port number")
+        port_ok = dns.get("port") in (None, "") or valid_port(dns["port"]) is None
+        need(port_ok, "dns.port must be a port number")
+        if port_ok and dns_on_lan(answers) and is_kubernetes(answers) and dns_port(answers) == 53:
+            errors.append(
+                "dns.port can't be 53 on k3s/Kubernetes: the cluster would open it on every "
+                "address of the node, 127.0.0.53 included, and the host would lose its own DNS. "
+                f"Use another port (for example {K8S_DNS_LAN_PORT}), or set dns.lan to false"
+            )
         if answers.get("target") in ("compose",):
             need(
                 bool(dns.get("bind_ip")) and valid_ip(str(dns["bind_ip"])) is None,
@@ -401,3 +421,21 @@ def public_hosts(answers: dict) -> list[str]:
 
 def is_kubernetes(answers: dict) -> bool:
     return answers.get("target") in ("k3s", "kubernetes")
+
+
+def dns_port(answers: dict) -> int:
+    """The internal DNS server's port for computers on the network."""
+    port = (answers.get("dns") or {}).get("port")
+    if port in (None, ""):
+        return K8S_DNS_LAN_PORT if is_kubernetes(answers) else 53
+    return int(port)
+
+
+def dns_on_lan(answers: dict) -> bool:
+    """Whether computers on the network can ask the internal DNS server:
+    always on Docker (it listens on dns.bind_ip), only with dns.lan on
+    k3s/Kubernetes (otherwise it's on the cluster IP alone)."""
+    dns = answers.get("dns") or {}
+    return dns.get("mode") == "internal" and (
+        not is_kubernetes(answers) or bool(dns.get("lan"))
+    )
