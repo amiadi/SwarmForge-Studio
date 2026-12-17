@@ -92,6 +92,13 @@ describe("model field", () => {
     expect(screen.getByRole("option", { name: "Another model (type it)" })).toBeInTheDocument();
   });
 
+  it("lets free text fields take the direction of what is typed", async () => {
+    mockApi({ ...SIGNED_IN, "/v1/tools": [], "/v1/model-credentials": [] });
+    renderAt("/swarms/new");
+    expect(await screen.findByLabelText("Swarm name")).toHaveAttribute("dir", "auto");
+    expect(screen.getByLabelText("Instructions for the agent")).toHaveAttribute("dir", "auto");
+  });
+
   it("is a plain text field when no local server is saved", async () => {
     mockApi({ ...SIGNED_IN, "/v1/tools": [], "/v1/model-credentials": [] });
     renderAt("/swarms/new");

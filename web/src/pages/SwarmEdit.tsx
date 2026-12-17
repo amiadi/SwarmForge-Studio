@@ -189,7 +189,7 @@ export function SwarmEdit() {
             <div className="f2">
               <div className="field">
                 <label className="l" htmlFor="sw-name">{t("swarmName")}</label>
-                <input id="sw-name" className="in" required maxLength={200} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+                <input id="sw-name" className="in" dir="auto" required maxLength={200} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
               </div>
               <div className="field">
                 <label className="l" htmlFor="sw-steps">{t("maxSteps")}</label>
@@ -198,7 +198,7 @@ export function SwarmEdit() {
             </div>
             <div className="field">
               <label className="l" htmlFor="sw-desc">{t("description")}</label>
-              <input id="sw-desc" className="in" value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} />
+              <input id="sw-desc" className="in" dir="auto" value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} />
             </div>
           </section>
           <section className="panel">
@@ -222,7 +222,7 @@ export function SwarmEdit() {
                 <div className="f2">
                   <div className="field">
                     <label className="l" htmlFor={`ag-name-${i}`}>{t("agentName")}</label>
-                    <input id={`ag-name-${i}`} className="in" required value={agent.name} onChange={(e) => setAgent(i, { name: e.target.value })} />
+                    <input id={`ag-name-${i}`} className="in" dir="auto" required value={agent.name} onChange={(e) => setAgent(i, { name: e.target.value })} />
                   </div>
                   <div className="field">
                     <label className="l" htmlFor={`ag-model-${i}`}>{t("model")}</label>
@@ -235,7 +235,7 @@ export function SwarmEdit() {
                 </div>
                 <div className="field">
                   <label className="l" htmlFor={`ag-prompt-${i}`}>{t("prompt")}</label>
-                  <textarea id={`ag-prompt-${i}`} className="in" required rows={4} value={agent.system_prompt} onChange={(e) => setAgent(i, { system_prompt: e.target.value })} />
+                  <textarea id={`ag-prompt-${i}`} className="in" dir="auto" required rows={4} value={agent.system_prompt} onChange={(e) => setAgent(i, { system_prompt: e.target.value })} />
                 </div>
                 <div className="field">
                   <span className="l">{t("tools")}</span>

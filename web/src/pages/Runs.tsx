@@ -109,6 +109,7 @@ export function Runs() {
           <input
             className="in grow"
             type="search"
+            dir="auto"
             placeholder={t("searchRuns")}
             aria-label={t("searchRuns")}
             value={search}

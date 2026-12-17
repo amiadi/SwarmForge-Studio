@@ -57,6 +57,7 @@ export function Palette({ items, onClose }: { items: NavItem[]; onClose: () => v
       <div className="box" onMouseDown={(e) => e.stopPropagation()}>
         <input
           ref={input}
+          dir="auto"
           value={query}
           placeholder={t("findPlaceholder")}
           aria-label={t("find")}

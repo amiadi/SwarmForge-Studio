@@ -164,10 +164,20 @@ The result sits at the top of the page, with a **Copy** button. It and
 the model's answers are shown formatted: headings, lists, bold, code
 blocks, quotes, tables and links (only `http`/`https`, opened in a new
 tab), from the Markdown the model wrote; nothing in them runs as HTML.
-Each paragraph, list or table is set right to left when most of its
-letters are Hebrew or Arabic and left to right otherwise, so a Hebrew
-answer reads from the right and an English one from the left on the
-same page. Tool arguments and results stay as plain left-to-right text.
+Each paragraph, list or table is set right to left when it is clearly
+Hebrew or Arabic and left to right when it is clearly in a Latin
+script; a mixed one, such as a Hebrew sentence with English names in
+it, follows its first letter. So a Hebrew answer reads from the right
+and an English one from the left on the same page. The task is shown
+the same way, line by line. Tool arguments and results stay as plain
+left-to-right text.
+
+Fields you type free text into (names, descriptions, an agent's
+instructions, a run's or a schedule's task, searches) take the
+direction of what is typed: English in a Hebrew page starts from the
+left, and in a multi-line box each line follows its own first letter.
+Addresses, keys, model names and other technical values are always
+left to right.
 
 ## Model keys
 

@@ -44,6 +44,25 @@ describe("parseBlocks", () => {
   });
 });
 
+describe("textDir", () => {
+  it("follows the language of the text", () => {
+    expect(textDir("הכל עבר בהצלחה")).toBe("rtl");
+    expect(textDir("All good")).toBe("ltr");
+    expect(textDir("123 / 456", "rtl")).toBe("rtl");
+  });
+
+  it("sets mixed text by its first letter", () => {
+    // More Latin letters than Hebrew ones, but it's a Hebrew sentence.
+    expect(textDir("ברוכים הבאים ל-SwarmForge Studio!")).toBe("rtl");
+    expect(textDir("Welcome to SwarmForge, אמי")).toBe("ltr");
+  });
+
+  it("keeps clear majorities whatever comes first", () => {
+    expect(textDir("SwarmForge היא מערכת לניהול סוכנים")).toBe("rtl");
+    expect(textDir("The word שלום means peace in Hebrew")).toBe("ltr");
+  });
+});
+
 describe("RichText", () => {
   it("sets each block's direction by its language", () => {
     const { container } = render(<RichText text={"## תוצאה\n\nהכל עבר.\n\nAll good, **done**."} />);

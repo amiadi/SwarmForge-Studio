@@ -8,14 +8,23 @@ export type Dir = "rtl" | "ltr";
 
 const RTL = /[\u0590-\u05FF\u0600-\u06FF\u0700-\u074F\uFB1D-\uFDFF\uFE70-\uFEFF]/g;
 const LTR = /[A-Za-z\u00C0-\u024F\u0370-\u03FF\u0400-\u04FF]/g;
+const RTL_ONE = new RegExp(RTL.source);
 
-/** Right-to-left when most of the letters are Hebrew or Arabic. Text with
- * no letters at all (numbers, symbols) follows `fallback`. */
+/** The direction of a block of text. Clearly Hebrew or Arabic text (at
+ * least 60% of its letters) is right to left and clearly Latin text (at
+ * most 20%) is left to right; anything more mixed, such as a Hebrew
+ * sentence with English names in it, follows its first letter, as a
+ * reader would. Text with no letters at all (numbers, symbols) follows
+ * `fallback`. */
 export function textDir(text: string, fallback: Dir = "ltr"): Dir {
   const rtl = text.match(RTL)?.length ?? 0;
   const ltr = text.match(LTR)?.length ?? 0;
   if (!rtl && !ltr) return fallback;
-  return rtl >= ltr ? "rtl" : "ltr";
+  const share = rtl / (rtl + ltr);
+  if (share >= 0.6) return "rtl";
+  if (share <= 0.2) return "ltr";
+  const first = text.search(new RegExp(`${RTL.source}|${LTR.source}`));
+  return RTL_ONE.test(text[first]) ? "rtl" : "ltr";
 }
 
 export type Block =
