@@ -395,22 +395,26 @@ async def _levels_read(
     session: AsyncSession, user: AuthContext, who: Person, known_role: bool
 ) -> MyAccessRead:
     found = await access.levels(session, user.org_id, who)
-    names = dict(
-        (
+    names: dict[str, str] = {
+        row[0]: row[1]
+        for row in (
             await session.execute(
                 select(SwarmDefinition.id, SwarmDefinition.name).where(
                     SwarmDefinition.org_id == user.org_id
                 )
             )
         ).all()
+    }
+    team_names: dict[str, str] = (
+        {
+            row[0]: row[1]
+            for row in (
+                await session.execute(select(Team.id, Team.name).where(Team.id.in_(who.team_ids)))
+            ).all()
+        }
+        if who.team_ids
+        else {}
     )
-    team_names = dict(
-        (
-            await session.execute(
-                select(Team.id, Team.name).where(Team.id.in_(who.team_ids))
-            )
-        ).all()
-    ) if who.team_ids else {}
     swarms = [
         SwarmLevelRead(
             swarm_id=swarm_id,

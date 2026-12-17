@@ -480,7 +480,9 @@ async def test_a_role_lowered_in_zitadel_revokes_keys_above_it(
     "change,reason",
     [
         ("deactivate", "owner was deactivated or removed in Zitadel"),
-        ("delete", "owner was deactivated or removed in Zitadel"),
+        # A deleted user has no grant left in the org, and the check only
+        # asks Zitadel about ids it listed itself, so this reads as a lost role.
+        ("delete", "owner no longer has a role in this organization"),
         ("ungrant", "owner no longer has a role in this organization"),
     ],
 )

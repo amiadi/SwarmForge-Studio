@@ -108,17 +108,31 @@ def warn_if_unchecked() -> None:
 
 async def _ask(org_id: str, user_id: str) -> Owner:
     client = members_client(org_id)
-    state = await client.user_state(user_id)
+    # Zitadel is asked about the id it gave itself (the org's member
+    # list, or the personal space's own id), never a caller's string, so
+    # no request path is built from what a caller sent.
+    if org_id.startswith(PERSONAL_ORG_PREFIX):
+        own_id = org_id.removeprefix(PERSONAL_ORG_PREFIX)
+        if own_id != user_id:
+            return Owner("gone", None)
+        member = None
+        known_id = own_id
+    else:
+        try:
+            member = await client.get(user_id)
+        except MemberNotFound:
+            member = None
+        if member is None:
+            # No role in this org (or no such user at all).
+            return Owner("active", None)
+        known_id = member.user_id
+    state = await client.user_state(known_id)
     if state is None or state in _GONE_STATES:
         return Owner("gone", None)
     status = "locked" if state == "locked" else "active"
-    if org_id.startswith(PERSONAL_ORG_PREFIX):
+    if member is None:
         # Their own space: they are its only member.
         return Owner(status, "admin")
-    try:
-        member = await client.get(user_id)
-    except MemberNotFound:
-        return Owner(status, None)
     role = member.role if member.state == "active" and member.role in ROLE_RANK else None
     return Owner(status, role)
 
