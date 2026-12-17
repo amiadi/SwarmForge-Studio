@@ -94,6 +94,13 @@ jobs:
           # on k3s takes the node's port 53 and the host's own DNS lookups.
           if grep -n 'type: LoadBalancer' /tmp/dns.yaml; then exit 1; fi
           grep -q 'name: swarmforge-dns' /tmp/dns.yaml
+          # For computers on the network: a second Service, never on port 53.
+          helm template t "$chart" --set dns.enabled=true --set dns.targetIP=10.0.0.5 \
+            --set dns.lan.enabled=true > /tmp/dnslan.yaml
+          grep -q 'name: swarmforge-dns-lan' /tmp/dnslan.yaml
+          grep -q 'port: 5354' /tmp/dnslan.yaml
+          if helm template t "$chart" --set dns.enabled=true --set dns.targetIP=10.0.0.5 \
+            --set dns.lan.enabled=true --set dns.lan.port=53 > /dev/null 2>&1; then exit 1; fi
           helm template t "$chart" --set database.bundled=false --set database.host=db.example.com \
             --set database.sslmode=require --set ingress.tls.mode=none > /dev/null
           helm template t "$chart" --set observability.enabled=false > /tmp/noobs.yaml
@@ -442,11 +449,15 @@ jobs:
           echo "HOST_IP=$ip" >> "$GITHUB_ENV"
           cat > "$RUNNER_TEMP/answers.json" <<JSON
           {"target": "kubernetes", "host_ip": "$ip",
-           "dns": {"mode": "internal", "domain": "swarmforge.internal", "port": 5354},
+           "dns": {"mode": "internal", "domain": "swarmforge.internal", "lan": true, "port": 5354},
            "tls": {"mode": "internal"}, "postgres": {"mode": "bundled"},
            "ports": {"http": 8080, "https": 8443}, "images": {"source": "build"},
            "kubernetes": {"namespace": "swarmforge"}}
           JSON
+      - name: the host's DNS settings before the install
+        run: |
+          sha256sum /etc/resolv.conf /etc/hosts > "$RUNNER_TEMP/host-dns.sha256"
+          (resolvectl dns; resolvectl domain) > "$RUNNER_TEMP/resolvectl.before" 2>&1 || true
       - name: install
         run: ./install.sh --answers "$RUNNER_TEMP/answers.json" --non-interactive --health-timeout 1200
       - name: check from outside
@@ -463,15 +474,36 @@ jobs:
           set -eux
           test "$(kubectl -n swarmforge get svc swarmforge-dns -o jsonpath='{.spec.type}')" = ClusterIP
           ip=$(kubectl -n swarmforge get svc swarmforge-dns -o jsonpath='{.spec.clusterIP}')
-          # No ServiceLB pod holding a port on the node for it.
-          test -z "$(kubectl -n kube-system get ds -o name | grep swarmforge-dns || true)"
+          # No ServiceLB pod holds port 53 on the node (that's what took the
+          # host's own resolver on 127.0.0.53); the network one is on 5354.
+          kubectl -n kube-system get ds -o json > "$RUNNER_TEMP/ds.json"
+          jq -e '[.items[].spec.template.spec.containers[].ports[]? | select(.hostPort == 53)] | length == 0' "$RUNNER_TEMP/ds.json"
+          jq -e '[.items[].spec.template.spec.containers[].ports[]? | select(.hostPort == 5354)] | length > 0' "$RUNNER_TEMP/ds.json"
+          # Inside the k3s node too: no host-port rule sends port 53 anywhere.
+          node=k3d-sf-server-0
+          docker exec "$node" sh -c 'PATH=$PATH:/bin/aux; iptables-save -t nat' > "$RUNNER_TEMP/nat.txt" || true
+          if [ -s "$RUNNER_TEMP/nat.txt" ]; then
+            if grep -E 'CNI-(DN|HOSTPORT).*--dport 53( |$)' "$RUNNER_TEMP/nat.txt"; then exit 1; fi
+          else
+            echo "::warning::iptables-save isn't in the k3d node; skipped the node's NAT check"
+          fi
+          # Computers on the network: the node's address, port 5354.
+          node_ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$node")
+          for _ in $(seq 1 30); do
+            python3 scripts/dns_query.py "$node_ip" api.swarmforge.internal 5354 > "$RUNNER_TEMP/lan.txt" 2>/dev/null && break
+            sleep 2
+          done
+          grep -x "$HOST_IP" "$RUNNER_TEMP/lan.txt"
           kubectl -n swarmforge exec -i deploy/api -c api -- python - "$ip" api.swarmforge.internal \
             < scripts/dns_query.py | grep -x "$HOST_IP"
           kubectl -n swarmforge exec -i deploy/api -c api -- python - "$ip" example.com \
             < scripts/dns_query.py | tee "$RUNNER_TEMP/none.txt"
           test ! -s "$RUNNER_TEMP/none.txt"
-          # The runner's own DNS still works after the install.
+          # The runner's own DNS still works, and its settings didn't change.
           getent hosts github.com
+          sha256sum -c "$RUNNER_TEMP/host-dns.sha256"
+          (resolvectl dns; resolvectl domain) > "$RUNNER_TEMP/resolvectl.after" 2>&1 || true
+          diff "$RUNNER_TEMP/resolvectl.before" "$RUNNER_TEMP/resolvectl.after"
       - name: one sign-in for Grafana and the Temporal UI works
         run: |
           set -eu

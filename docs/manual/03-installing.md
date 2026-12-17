@@ -85,12 +85,13 @@ At the end it prints:
   SwarmForge. The installer prints the command for Debian and Ubuntu.
 - **DNS**: with your own domain, create the records it printed. With
   the system's own DNS zone, add a conditional forwarder for that zone
-  on your network's DNS (it prints the line for dnsmasq,
-  systemd-resolved and Windows Server), or add the hostnames to
-  `/etc/hosts` on a single machine. On k3s and Kubernetes the DNS server
-  is only on the cluster's own address (it prints that cluster IP), so
-  the host's own DNS keeps working; point a node at it for the zone only,
-  or use `/etc/hosts` on other machines.
+  on your network's DNS (it prints the line for dnsmasq and Windows
+  Server), or add the hostnames to `/etc/hosts` on a single machine. On
+  k3s and Kubernetes the DNS server is on the cluster's own address (it
+  prints that cluster IP), so the host's own DNS keeps working. For
+  computers on your network it answers only if you asked for that, at
+  the node's address on port 5354 by default (never 53, which would take
+  over the host's own lookups). On the node itself, use `/etc/hosts`.
 - **Back up the work directory**, above all `secrets.json`: it holds
   the keys that decrypt stored model keys and connector secrets.
 - **Set where alerts go**: until then, firing alerts show only in

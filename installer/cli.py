@@ -153,8 +153,14 @@ def plan_summary(ui: UI, answers: dict) -> None:
             if dns["mode"] == "existing"
             else f"the system's own DNS server for {dns['domain']} on the cluster's own "
             "address (a ClusterIP; nothing on the host's port 53)"
+            + (
+                f", and for your network on port {config.dns_port(answers)}"
+                if config.dns_on_lan(answers)
+                else ""
+            )
             if config.is_kubernetes(answers)
-            else f"the system's own DNS server for {dns['domain']} on port {dns['port']}"
+            else f"the system's own DNS server for {dns['domain']} on port "
+            f"{config.dns_port(answers)}"
         )
     )
     ui.info(
@@ -200,6 +206,7 @@ def dns_instructions(ui: UI, answers: dict, cluster_ip: str | None = None) -> No
         for host in config.public_hosts(answers):
             ui.info(f"  {host}  A  {ip}")
         return
+    hosts_line = f"  {ip} {' '.join(config.public_hosts(answers))}"
     if config.is_kubernetes(answers):
         # The DNS server is only on the cluster's own address, so it never
         # takes the host's port 53 (where systemd-resolved and the like
@@ -207,34 +214,36 @@ def dns_instructions(ui: UI, answers: dict, cluster_ip: str | None = None) -> No
         where = cluster_ip or "the cluster IP of the swarmforge-dns Service"
         ui.info(
             f"The system's DNS server answers for {dns['domain']} only, at {where} port 53, "
-            "the cluster's own address: reachable from the cluster's nodes, not from "
-            "other machines. Your host's DNS settings were not changed."
+            "the cluster's own address. Your host's DNS settings were not changed."
         )
-        ui.info("To use it on a node, for that one zone only (systemd-resolved, e.g.):")
-        ui.info(
-            f"  sudo resolvectl dns <interface> {where} && "
-            f"sudo resolvectl domain <interface> '~{dns['domain']}'"
-        )
-        ui.info("Other machines: add the hostnames to /etc/hosts, or records on your DNS:")
-        ui.info(f"  {ip} {' '.join(config.public_hosts(answers))}")
-        return
+        if not config.dns_on_lan(answers):
+            ui.info("On this host and other machines, add the hostnames to /etc/hosts:")
+            ui.info(hosts_line)
+            ui.info(
+                "(Don't point a network interface's DNS at the cluster IP with resolvectl: "
+                "if it's the host's only interface, the host stops resolving other names.)"
+            )
+            return
     server = dns.get("bind_ip") or ip
-    port = dns["port"]
+    port = config.dns_port(answers)
     ui.info(f"The system's DNS server at {server} port {port} answers for {dns['domain']} only.")
     ui.info("Point your network's DNS at it for that one zone (a conditional forwarder), e.g.:")
     ui.info(
         f"  dnsmasq:          server=/{dns['domain']}/{server}"
         + (f"#{port}" if int(port) != 53 else "")
     )
-    ui.info(
-        f"  systemd-resolved: a link or interface with DNS={server} and Domains=~{dns['domain']}"
-    )
-    ui.info(
-        f"  Windows Server:   Add-DnsServerConditionalForwarderZone -Name {dns['domain']} "
-        f"-MasterServers {server}"
-    )
+    if int(port) == 53:
+        ui.info(
+            f"  Windows Server:   Add-DnsServerConditionalForwarderZone -Name {dns['domain']} "
+            f"-MasterServers {server}"
+        )
+    else:
+        ui.info(
+            "  Windows Server:   its conditional forwarders use port 53 only; create the "
+            f"records instead (the hostnames, A {ip})"
+        )
     ui.info("For a single machine, /etc/hosts lines work too:")
-    ui.info(f"  {ip} {' '.join(config.public_hosts(answers))}")
+    ui.info(hosts_line)
 
 
 def members_line(ui: UI, state: dict | None) -> None:

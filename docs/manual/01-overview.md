@@ -22,7 +22,7 @@ each in its own container or pod, on a network of its own:
 | **proxy** (Caddy) | The one HTTPS entry point; on Kubernetes an Ingress does this | ports 443 and 80 |
 | **prometheus**, **loki**, **tempo**, **grafana** | Metrics, logs, traces, and the dashboards and alerts that show them (on by default) | `https://grafana.<domain>` |
 | **sso-gateway** (Caddy) | Lets Grafana and oauth2-proxy reach Zitadel from inside the stack | inside only |
-| **dns** (CoreDNS) | Only with the system's own DNS zone: answers for the stack's hostnames | Docker: port 53 on one address; k3s and Kubernetes: the cluster IP only, never the node's port 53 |
+| **dns** (CoreDNS) | Only with the system's own DNS zone: answers for the stack's hostnames | Docker: port 53 on one address; k3s and Kubernetes: the cluster IP, and if you ask, port 5354 on the node for your network (never the node's port 53) |
 | one-time jobs | `db-init` (databases), `migrate` (SwarmForge schema), `temporal-schema`, `temporal-namespace` | run and exit |
 
 The [README's diagram](../../README.md#how-it-works) shows how a run

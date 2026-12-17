@@ -115,8 +115,9 @@ The installer is built to leave what's already there alone:
   k3s, if the host already routes k3s's default pod/service ranges
   (10.42/10.43), it installs k3s with other ranges instead.
 - It publishes only the ports you saw in the plan (HTTPS, HTTP for
-  redirects and Let's Encrypt, and on Docker the DNS port if you chose the
-  system's DNS), and **checks they're free first**. It never stops or reconfigures
+  redirects and Let's Encrypt, and the DNS port for your network if you
+  chose the system's DNS; on k3s and Kubernetes only if you asked for it,
+  and never 53), and **checks they're free first**. It never stops or reconfigures
   anything that already uses a port.
 - **Host DNS settings are never changed** (`/etc/resolv.conf`,
   systemd-resolved, your network's DNS servers). The system's own DNS
@@ -140,18 +141,30 @@ The installer is built to leave what's already there alone:
 **DNS.** A small CoreDNS server answers for the private zone with the API
 and sign-in hostnames, pointing at this host. To use it, add a
 *conditional forwarder* for that one zone on your network's DNS (the
-installer prints the exact line for dnsmasq, systemd-resolved and Windows
-Server), or add the hostnames (three with Grafana) to `/etc/hosts` on a single machine. On
-Docker it listens on one address you choose (so it doesn't collide with a
-local resolver on 127.0.0.53). On k3s and Kubernetes it's a ClusterIP
-Service on port 53: reachable from the cluster's nodes at the cluster IP
-the installer prints at the end, and from nowhere else. To use it on a
-node, point that node's resolver at the cluster IP for the one zone only
-(for systemd-resolved, `resolvectl dns <interface> <cluster-ip>` and
-`resolvectl domain <interface> '~swarmforge.internal'`); other machines use
-`/etc/hosts` lines or records on your DNS. The installer changes none of
-this itself. `python3 scripts/dns_query.py <cluster-ip>
-api.swarmforge.internal` asks it a question from a node.
+installer prints the exact line for dnsmasq and Windows Server), or add
+the hostnames (three with Grafana) to `/etc/hosts` on a single machine.
+
+- **Docker:** it listens on one address you choose, port 53 by default
+  (so it doesn't collide with a local resolver on 127.0.0.53).
+- **k3s and Kubernetes:** it's a ClusterIP Service on port 53, on the
+  cluster's own address only (the installer prints the cluster IP at the
+  end). If you also want computers on your network to ask it, answer yes
+  to that question (`dns.lan: true`): a second Service,
+  `swarmforge-dns-lan`, answers at the node's address on **5354** by
+  default, and **never on 53**. Both the installer and the chart refuse 53
+  there, because k3s's ServiceLB opens a LoadBalancer port on every
+  address of the node, 127.0.0.53 included, and the host would lose its
+  own DNS. 5353 is avoided too: mDNS (Avahi) uses it on many Linux hosts.
+  Windows Server's conditional forwarders only use port 53, so with
+  Windows DNS create the records instead.
+- On the node itself, use `/etc/hosts` lines. Don't point a network
+  interface's DNS at the cluster IP with `resolvectl dns <interface>`:
+  on a host with one interface, that interface then sends every lookup
+  there, and the host stops resolving other names.
+- `python3 scripts/dns_query.py <address> api.swarmforge.internal [port]`
+  asks it a question from any machine that can reach it.
+
+The installer changes none of the host's DNS settings itself.
 
 **CA.** The installer creates a CA (kept in `certs/ca.crt` and `ca.key` in
 the work directory) and a server certificate for all the hostnames (API, sign-in, Grafana), renewed by
@@ -169,7 +182,7 @@ its default or is asked for. The installer saves the answers it used to
 | --- | --- |
 | `target` | `compose`, `swarm`, `k3s`, `kubernetes` |
 | `host_ip` | the address the hostnames should point at |
-| `dns.mode` | `existing` or `internal`; with `domain`, `api_host`, `auth_host` (default `api.<domain>`, `auth.<domain>`), and for `internal` `bind_ip` and `port` (Docker only; on k3s and Kubernetes the DNS server is a ClusterIP Service on port 53) |
+| `dns.mode` | `existing` or `internal`; with `domain`, `api_host`, `auth_host` (default `api.<domain>`, `auth.<domain>`), and for `internal` `bind_ip` (compose) and `port` (default 53 on Docker; on k3s and Kubernetes the DNS server is a ClusterIP Service on port 53, and `port` is the network port used only with `lan: true`, default 5354, never 53) |
 | `tls.mode` | `existing` (`cert_file`, `key_file`, optional `ca_file`), `letsencrypt` (`email`), `internal` |
 | `postgres.mode` | `bundled` or `external` (`host`, `port`, `user`, `sslmode`; password from `SWARMFORGE_DB_PASSWORD`) |
 | `ports` | `http`, `https` (Docker targets) |

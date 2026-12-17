@@ -2,7 +2,7 @@
 """Ask one DNS server for a name's A records, with the standard library
 alone, so it runs anywhere SwarmForge's images run (no dig needed).
 
-    python3 scripts/dns_query.py <server> <name>
+    python3 scripts/dns_query.py <server> <name> [port]
 
 Prints each address on its own line; nothing when the server has none.
 Used by CI to check the system's own DNS server on its cluster IP:
@@ -39,7 +39,8 @@ def query(server: str, name: str, port: int = 53, timeout: float = 5.0) -> list[
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
+    if len(sys.argv) not in (3, 4):
         sys.exit(__doc__)
-    for address in query(sys.argv[1], sys.argv[2]):
+    port = int(sys.argv[3]) if len(sys.argv) == 4 else 53
+    for address in query(sys.argv[1], sys.argv[2], port):
         print(address)

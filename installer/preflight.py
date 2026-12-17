@@ -14,7 +14,7 @@ import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from installer.config import is_kubernetes, observability_enabled
+from installer.config import dns_on_lan, dns_port, is_kubernetes, observability_enabled
 from installer.detect import HostInfo
 
 MIN_RAM_GB = 4.0
@@ -253,7 +253,7 @@ def run_preflight(
                     else f"port {port} is SwarmForge's own (re-run)",
                 )
         if answers["dns"]["mode"] == "internal":
-            dport = int(answers["dns"]["port"])
+            dport = dns_port(answers)
             bind = answers["dns"].get("bind_ip") if target == "compose" else None
             clash = [port_in_use(dport, p, bind, sockets) for p in ("udp", "tcp")]
             clash_at = next((c for c in clash if c), None)
@@ -281,6 +281,21 @@ def run_preflight(
             report.add("helm", "ok", "Helm found")
         if target == "k3s" and not host.k3s:
             report.add("k3s", "fail", "k3s isn't running here (or run the installer with sudo)")
+        if target == "k3s" and dns_on_lan(answers):
+            # k3s's ServiceLB opens this port on every address of the host,
+            # so anything already listening on it there clashes.
+            dport = dns_port(answers)
+            sockets = listening_sockets()
+            clash_at = next(
+                (c for c in (port_in_use(dport, p, None, sockets) for p in ("udp", "tcp")) if c),
+                None,
+            )
+            if clash_at and dport not in our_ports:
+                report.add(
+                    "dns port", "fail", f"port {dport} is already used on {clash_at}; pick another"
+                )
+            else:
+                report.add("dns port", "ok", f"port {dport} is free")
         if target == "kubernetes" and not host.kube_reachable:
             report.add(
                 "kubernetes", "fail", "kubectl can't reach a cluster with its current context"
