@@ -206,8 +206,16 @@ registered on the worker), reads the row and calls the same
 the run it started last is still going, or no run can start (no
 credential, the tool policy, the swarm gone); a firing whose row is gone
 deletes its Temporal schedule. Deleting a swarm deletes its schedules.
+Before it starts anything it asks Zitadel (`api_key_owners.owner`)
+about the person the schedule runs as and works out their level on the
+swarm: when they are gone, have no role or are below `run`, it pauses
+the schedule in the row and in Temporal (`handle.pause`) and writes
+`schedule.pause`; when Zitadel can't answer or the account is locked it
+skips that firing only. Without a Zitadel service account the role is
+taken to be `editor`.
 
-Endpoints (`viewer` reads, `editor` changes; all in the audit log as
+Endpoints (`view` reads; your own schedules need `run` on the swarm,
+anyone's need `edit`; all in the audit log as
 `schedule.create`/`update`/`delete`):
 - `GET /v1/swarms/{id}/schedules` — each with `next_runs` (up to three,
   from Temporal), `last_run_id`, `last_run_status`, `last_fired_at`,
@@ -216,10 +224,41 @@ Endpoints (`viewer` reads, `editor` changes; all in the audit log as
 - `POST /v1/swarms/{id}/schedules` — `{name, task, spec, timezone,
   credential_id?, enabled?}`; a one-time schedule must be in the future
 - `PATCH /v1/swarms/{id}/schedules/{sid}` — only the fields sent;
-  `{"enabled": false}` pauses, `true` resumes
+  `{"enabled": false}` pauses, `true` resumes, `{"run_as_me": true}`
+  makes it run as the caller
 - `DELETE /v1/swarms/{id}/schedules/{sid}`
 - `POST /v1/swarms/{id}/schedules/{sid}/run` — start its task now, as
   the caller
+
+### Teams and swarm access (`app/api/access.py`, `app/api/teams.py`)
+
+Migration 0013 adds `teams`, `team_members` (with `maintainer`) and
+`resource_grants` (`resource_type` "swarm", `principal_type`
+user/team/org, `level` view/run/edit/own, optional `expires_at` and
+`reason`; one grant per principal and swarm), and gives
+`swarm_definitions` `visibility` (private/org/restricted), `org_level`
+(view/run/edit/by_role), `owner_team_id` and `sponsor_id`. Existing
+rows get `org` and `by_role`, so they behave as before; new swarms are
+`private` with their maker as sponsor.
+
+`access.work_out(swarm, person, grants, now)` is the one place a level
+is decided: the highest of the person's live grants (their own, their
+teams', the org's), sponsor (`own`), owner team (`edit`, maintainers
+`own`), the org level and the admin role (`own`) — the last three not
+on restricted swarms — capped by the role (`viewer` at `run`). A
+personal space owns everything. `access.require(session, request,
+user, swarm_id, minimum)` is what the routers call: 404 when the
+person has no level, 403 and `authz.denied` (`required:
+swarm:<level>`) when it's too low. Listing swarms and runs filters by
+`access.levels`. A run's trace (timeline, step events) needs `edit`
+or being its starter (`access.can_see_trace`); `RunRead.trace_visible`
+says which.
+
+Routers: `/v1/teams` (`app/api/routers/teams.py`) and
+`/v1/swarms/{id}/access`, `/v1/access` (`app/api/routers/access.py`);
+chapter 6 of the manual lists them. Removing an org member calls
+`teams.forget_person`, which takes them off teams, drops their grants
+and clears them as sponsor (`team.member.forget`).
 
 ### Live agent events
 

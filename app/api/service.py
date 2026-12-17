@@ -19,6 +19,7 @@ and fires the outbound webhooks; the rest just read the result.
 import json
 import logging
 import uuid
+from collections.abc import Collection
 from datetime import datetime, timezone
 from typing import Any, cast
 
@@ -111,8 +112,18 @@ class ToolPolicyRefused(NotEntitledError, ValueError):
 
 
 async def create_swarm(
-    session: AsyncSession, org_id: str, data: SwarmDefinitionCreate
+    session: AsyncSession,
+    org_id: str,
+    data: SwarmDefinitionCreate,
+    *,
+    created_by: str | None = None,
+    visibility: str = "private",
+    org_level: str = "view",
+    owner_team_id: str | None = None,
 ) -> SwarmDefinition:
+    """A new swarm. Its creator becomes its sponsor, which makes them its
+    owner (app/api/access.py); it's private unless `visibility` says
+    otherwise."""
     agents = [agent.model_dump() for agent in data.agents]
     refusals = tool_policy_store.refusals_for_agents(
         await tool_policy_store.get_policy(session, org_id), agents
@@ -127,6 +138,10 @@ async def create_swarm(
         agents=agents,
         max_steps=data.max_steps,
         version=1,
+        visibility=visibility,
+        org_level=org_level,
+        owner_team_id=owner_team_id,
+        sponsor_id=created_by,
         created_at=now,
         updated_at=now,
     )
@@ -217,24 +232,40 @@ async def update_swarm(
 
 
 async def list_swarms(
-    session: AsyncSession, org_id: str, limit: int | None = None, offset: int = 0
+    session: AsyncSession,
+    org_id: str,
+    limit: int | None = None,
+    offset: int = 0,
+    ids: Collection[str] | None = None,
 ) -> list[SwarmDefinition]:
+    """The org's swarms; with `ids`, only those (the ones the caller may
+    see, app/api/access.py)."""
+    if ids is not None and not ids:
+        return []
+    query = select(SwarmDefinition).where(SwarmDefinition.org_id == org_id)
+    if ids is not None:
+        query = query.where(SwarmDefinition.id.in_(list(ids)))
     # Ordered by (created_at, id), not created_at alone, so paging stays
     # stable when two rows share a timestamp.
     result = await session.scalars(
-        select(SwarmDefinition)
-        .where(SwarmDefinition.org_id == org_id)
-        .order_by(SwarmDefinition.created_at, SwarmDefinition.id)
-        .limit(limit)
-        .offset(offset)
+        query.order_by(SwarmDefinition.created_at, SwarmDefinition.id).limit(limit).offset(offset)
     )
     return list(result.all())
 
 
-async def count_swarms(session: AsyncSession, org_id: str) -> int:
-    total = await session.scalar(
-        select(func.count()).select_from(SwarmDefinition).where(SwarmDefinition.org_id == org_id)
+async def count_swarms(
+    session: AsyncSession, org_id: str, ids: Collection[str] | None = None
+) -> int:
+    if ids is not None and not ids:
+        return 0
+    query = (
+        select(func.count())
+        .select_from(SwarmDefinition)
+        .where(SwarmDefinition.org_id == org_id)
     )
+    if ids is not None:
+        query = query.where(SwarmDefinition.id.in_(list(ids)))
+    total = await session.scalar(query)
     return int(total or 0)
 
 
@@ -427,8 +458,11 @@ def _runs_query(
     swarm_id: str | None = None,
     started_by: str | None = None,
     search: str | None = None,
+    swarm_ids: Collection[str] | None = None,
 ) -> Select[Any]:
     query = select(Run).where(Run.org_id == org_id)
+    if swarm_ids is not None:
+        query = query.where(Run.swarm_id.in_(list(swarm_ids)))
     if status is not None:
         query = query.where(Run.status == status)
     if swarm_id:
@@ -449,6 +483,7 @@ async def list_runs(
     swarm_id: str | None = None,
     started_by: str | None = None,
     search: str | None = None,
+    swarm_ids: Collection[str] | None = None,
     limit: int | None = None,
     offset: int = 0,
 ) -> list[Run]:
@@ -457,7 +492,7 @@ async def list_runs(
     Temporal first, like `get_run`, so a finished run doesn't show as
     running; a Temporal that doesn't answer leaves them as stored."""
     result = await session.scalars(
-        _runs_query(org_id, status, swarm_id, started_by, search)
+        _runs_query(org_id, status, swarm_id, started_by, search, swarm_ids)
         .order_by(Run.created_at.desc(), Run.id.desc())
         .limit(limit)
         .offset(offset)
@@ -481,8 +516,9 @@ async def count_runs(
     swarm_id: str | None = None,
     started_by: str | None = None,
     search: str | None = None,
+    swarm_ids: Collection[str] | None = None,
 ) -> int:
-    subquery = _runs_query(org_id, status, swarm_id, started_by, search).subquery()
+    subquery = _runs_query(org_id, status, swarm_id, started_by, search, swarm_ids).subquery()
     total = await session.scalar(select(func.count()).select_from(subquery))
     return int(total or 0)
 
@@ -532,6 +568,10 @@ async def delete_swarm(session: AsyncSession, org_id: str, swarm_id: str) -> Non
     from app.api.schedules import delete_swarm_schedules
 
     await delete_swarm_schedules(session, org_id, swarm.id)
+    # And the grants on it (app/api/teams.py), so none is left behind.
+    from app.api.teams import delete_swarm_grants
+
+    await delete_swarm_grants(session, swarm.id)
     await session.delete(swarm)
     await session.commit()
 

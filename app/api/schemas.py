@@ -73,6 +73,21 @@ class SwarmDefinitionUpdate(BaseModel):
         return self
 
 
+SwarmLevel = Literal["view", "run", "edit", "own"]
+Visibility = Literal["private", "org", "restricted"]
+OrgLevel = Literal["view", "run", "edit", "by_role"]
+
+
+class SwarmCreate(SwarmDefinitionCreate):
+    """`POST /v1/swarms`: a definition and, optionally, who may use it.
+    Without them the swarm is private, its creator is its sponsor and
+    owner, and it has no owner team (app/api/access.py)."""
+
+    visibility: Visibility = "private"
+    org_level: OrgLevel = "view"
+    owner_team_id: str | None = Field(None, max_length=36)
+
+
 class SwarmDefinitionRead(BaseModel):
     id: str
     org_id: str
@@ -81,8 +96,14 @@ class SwarmDefinitionRead(BaseModel):
     agents: list[AgentConfigIn]
     max_steps: int
     version: int = 1
+    visibility: Visibility = "org"
+    org_level: OrgLevel = "by_role"
+    owner_team_id: str | None = None
+    sponsor_id: str | None = None
     created_at: datetime
     updated_at: datetime
+    # The caller's own level on this swarm.
+    my_access: SwarmLevel | None = None
 
     model_config = {"from_attributes": True}
 
@@ -207,6 +228,10 @@ class RunRead(BaseModel):
     schedule_id: str | None = None
     # Filled in only by the org-wide list (GET /v1/runs).
     swarm_name: str | None = None
+    # Whether the caller may see this run's full trace (every tool
+    # call's input and output): editors and owners of the swarm, and
+    # whoever started the run. Filled in by the run endpoints.
+    trace_visible: bool | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -292,6 +317,9 @@ class ScheduleUpdate(BaseModel):
     timezone: str | None = None
     credential_id: str | None = None
     enabled: bool | None = None
+    # `true` makes the schedule run as the caller from now on: for taking
+    # over a schedule whose maker left or lost access to the swarm.
+    run_as_me: bool | None = None
 
 
 class ScheduleRead(BaseModel):
@@ -756,3 +784,199 @@ class ApiKeyRead(BaseModel):
 class ApiKeyCreated(ApiKeyRead):
     # The whole key, shown this once; the server keeps only its hash.
     key: str
+
+
+# --- teams and swarm access (`/v1/teams`, `/v1/swarms/{id}/access`) ---------
+
+
+class TeamCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    description: str | None = Field(None, max_length=2000)
+
+    @field_validator("name")
+    @classmethod
+    def _strip_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("name must not be blank")
+        return value
+
+
+class TeamUpdate(BaseModel):
+    name: str | None = Field(None, min_length=1, max_length=100)
+    description: str | None = Field(None, max_length=2000)
+
+    @model_validator(mode="after")
+    def _check(self) -> "TeamUpdate":
+        if not self.model_fields_set:
+            raise ValueError("send name, description or both")
+        if "name" in self.model_fields_set and (self.name is None or not self.name.strip()):
+            raise ValueError("name can't be blank")
+        if self.name is not None:
+            self.name = self.name.strip()
+        return self
+
+
+class TeamMemberAdd(BaseModel):
+    user_id: str = Field(min_length=1, max_length=255)
+    maintainer: bool = False
+
+
+class TeamMemberUpdate(BaseModel):
+    maintainer: bool
+
+
+class TeamMemberRead(BaseModel):
+    user_id: str
+    maintainer: bool
+    added_by: str | None
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class TeamRead(BaseModel):
+    id: str
+    org_id: str
+    name: str
+    description: str | None
+    created_by: str | None
+    created_at: datetime
+    updated_at: datetime
+    member_count: int = 0
+    # The caller's place in it: "maintainer", "member" or None.
+    my_membership: Literal["maintainer", "member"] | None = None
+    # Filled in by `GET /v1/teams/{id}`.
+    members: list[TeamMemberRead] | None = None
+    # How many swarms it owns.
+    swarm_count: int = 0
+
+
+class SwarmAccessUpdate(BaseModel):
+    """`PATCH /v1/swarms/{id}/access`: only the fields sent change.
+    `owner_team_id` and `sponsor_id` may be null to clear them."""
+
+    visibility: Visibility | None = None
+    org_level: OrgLevel | None = None
+    owner_team_id: str | None = Field(None, max_length=36)
+    sponsor_id: str | None = Field(None, max_length=255)
+
+    @model_validator(mode="after")
+    def _check(self) -> "SwarmAccessUpdate":
+        if not self.model_fields_set:
+            raise ValueError(
+                "send at least one of visibility, org_level, owner_team_id, sponsor_id"
+            )
+        for name in ("visibility", "org_level"):
+            if name in self.model_fields_set and getattr(self, name) is None:
+                raise ValueError(f"{name} can't be null")
+        return self
+
+
+class GrantCreate(BaseModel):
+    """A grant on a swarm. Giving a principal a second grant replaces
+    the first."""
+
+    principal_type: Literal["user", "team", "org"]
+    # A user id, a team id, or for "org" the org's id (may be left out).
+    principal_id: str | None = Field(None, max_length=255)
+    level: SwarmLevel
+    expires_at: datetime | None = None
+    reason: str | None = Field(None, max_length=500)
+
+
+class GrantRead(BaseModel):
+    id: str
+    resource_type: str
+    resource_id: str
+    principal_type: str
+    principal_id: str
+    level: str
+    expires_at: datetime | None
+    reason: str | None
+    granted_by: str | None
+    created_at: datetime
+    # False once `expires_at` has passed.
+    active: bool = True
+
+    model_config = {"from_attributes": True}
+
+
+class AccessSourceRead(BaseModel):
+    """One reason for a level: "grant", "sponsor", "owner_team",
+    "maintainer", "org_default", "admin" or "personal"."""
+
+    kind: str
+    level: str
+    detail: dict[str, Any] = Field(default_factory=dict)
+
+
+class AccessJoin(BaseModel):
+    """An org admin adding themselves to a restricted swarm."""
+
+    reason: str = Field(min_length=3, max_length=500)
+
+
+class SwarmAccessRead(BaseModel):
+    swarm_id: str
+    visibility: Visibility
+    org_level: OrgLevel
+    owner_team_id: str | None
+    sponsor_id: str | None
+    my_access: SwarmLevel | None
+    # Why the caller has it; the level before the role ceiling, when
+    # the ceiling lowered it.
+    my_sources: list[AccessSourceRead]
+    my_uncapped: SwarmLevel | None = None
+    # Only an owner sees the grants and may change them.
+    can_manage: bool
+    grants: list[GrantRead] = Field(default_factory=list)
+
+
+class PersonAccessRead(BaseModel):
+    """One person's access to one swarm, and why."""
+
+    user_id: str
+    role: str | None
+    level: SwarmLevel | None
+    sources: list[AccessSourceRead]
+
+
+class SwarmEffectiveRead(BaseModel):
+    """`GET /v1/swarms/{id}/access/effective`: everyone named on the
+    swarm (grantees, sponsor, owner team), and what everybody else in
+    the org gets by role."""
+
+    swarm_id: str
+    people: list[PersonAccessRead]
+    # role -> level for members named nowhere on the swarm.
+    everyone_else: dict[str, SwarmLevel | None]
+
+
+class SwarmLevelRead(BaseModel):
+    swarm_id: str
+    name: str
+    level: SwarmLevel
+    sources: list[AccessSourceRead]
+
+
+class MyAccessRead(BaseModel):
+    """`GET /v1/access/users/{id}` and `/v1/access/me`: every swarm one
+    person can use in this org, and why."""
+
+    user_id: str
+    role: str | None
+    teams: list[str]
+    swarms: list[SwarmLevelRead]
+
+
+class SwarmDirectoryEntry(BaseModel):
+    """`GET /v1/access/swarms` (org admins): every swarm in the org,
+    without its agents, so a restricted one can be found and joined."""
+
+    swarm_id: str
+    name: str
+    visibility: Visibility
+    owner_team_id: str | None
+    sponsor_id: str | None
+    my_access: SwarmLevel | None

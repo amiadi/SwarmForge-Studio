@@ -251,11 +251,16 @@ async def create_schedule(
     return schedule
 
 
-async def update_schedule(session: AsyncSession, schedule: Schedule, data: Update) -> list[str]:
+async def update_schedule(
+    session: AsyncSession, schedule: Schedule, data: Update, by: str | None = None
+) -> list[str]:
     """Applies the fields sent and returns their names (empty if nothing
-    changed)."""
+    changed). `run_as_me` makes `by` the person it runs as."""
     sent = data.model_fields_set
     changed: list[str] = []
+    if data.run_as_me and by is not None and by != schedule.created_by:
+        schedule.created_by = by
+        changed.append("created_by")
     if data.timezone is not None and data.timezone != schedule.timezone:
         schedule.timezone = check_timezone(data.timezone)
         changed.append("timezone")

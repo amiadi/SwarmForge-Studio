@@ -37,6 +37,7 @@ from app.api.config import get_settings
 from app.api.db import get_session_factory
 from app.api.ratelimit import limit_api_requests
 from app.api.routers import (
+    access,
     account,
     admin,
     api_keys,
@@ -49,6 +50,7 @@ from app.api.routers import (
     schedules,
     security,
     swarms,
+    teams,
     tools,
     web,
     webhooks,
@@ -114,6 +116,9 @@ if get_settings().security_headers:
 app.include_router(swarms.router)
 app.include_router(runs.router)
 app.include_router(schedules.router)
+app.include_router(teams.router)
+app.include_router(access.swarm_router)
+app.include_router(access.router)
 app.include_router(connections.router)
 app.include_router(model_credentials.router)
 app.include_router(api_keys.router)

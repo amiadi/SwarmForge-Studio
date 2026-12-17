@@ -1,13 +1,17 @@
 """A swarm's schedules: when it runs by itself (app/api/schedules.py).
 
-Viewers can see them; editors can add, change, pause, resume, delete and
-run one now. Every change is in the audit log.
+Who may do what is the swarm's access (app/api/access.py): anyone who
+can see the swarm sees its schedules; `run` access adds schedules of
+one's own (add them, change, pause, delete and run them now); `edit`
+manages anyone's. A schedule runs as the person who made it, and each
+firing checks they still have `run` access (app/durable/scheduled_activity.py).
+Every change is in the audit log.
 """
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api import schedules, service
+from app.api import access, schedules
 from app.api.auth import AuthContext, require_role_or_personal
 from app.api.db import get_session
 from app.api.model_credentials import ModelCredentialNotFoundError, NoDefaultCredentialError
@@ -25,11 +29,19 @@ router = APIRouter(
 )
 
 
-async def _swarm(session: AsyncSession, org_id: str, swarm_id: str) -> SwarmDefinition:
-    try:
-        return await service.get_swarm(session, org_id, swarm_id)
-    except NotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+async def _swarm(
+    session: AsyncSession, request: Request, user: AuthContext, swarm_id: str, minimum: str
+) -> tuple[SwarmDefinition, access.Access]:
+    return await access.require(session, request, user, swarm_id, minimum)
+
+
+async def _may_manage(
+    request: Request, user: AuthContext, found: access.Access, schedule: Schedule
+) -> None:
+    """A schedule of one's own needs `run` access; anyone else's `edit`."""
+    needed = "run" if schedule.created_by == user.user_id else "edit"
+    if not access.at_least(found.level, needed):
+        await access.deny(request, user, schedule.swarm_id, needed, found.level)
 
 
 async def _schedule(
@@ -69,10 +81,11 @@ async def _read(session: AsyncSession, schedule: Schedule) -> ScheduleRead:
 @router.get("", response_model=list[ScheduleRead])
 async def list_schedules(
     swarm_id: str,
+    request: Request,
     session: AsyncSession = Depends(get_session),
     user: AuthContext = Depends(require_role_or_personal("viewer")),
 ) -> list[ScheduleRead]:
-    await _swarm(session, user.org_id, swarm_id)
+    await _swarm(session, request, user, swarm_id, "view")
     rows = await schedules.list_schedules(session, user.org_id, swarm_id)
     return await schedules.describe(session, rows)
 
@@ -83,9 +96,9 @@ async def create_schedule(
     data: ScheduleCreate,
     request: Request,
     session: AsyncSession = Depends(get_session),
-    user: AuthContext = Depends(require_role_or_personal("editor")),
+    user: AuthContext = Depends(require_role_or_personal("viewer")),
 ) -> ScheduleRead:
-    swarm = await _swarm(session, user.org_id, swarm_id)
+    swarm, _ = await _swarm(session, request, user, swarm_id, "run")
     try:
         schedule = await schedules.create_schedule(session, swarm, data, user.user_id)
     except (ModelCredentialNotFoundError, ScheduleError, SchedulerUnavailable) as exc:
@@ -108,15 +121,20 @@ async def update_schedule(
     data: ScheduleUpdate,
     request: Request,
     session: AsyncSession = Depends(get_session),
-    user: AuthContext = Depends(require_role_or_personal("editor")),
+    user: AuthContext = Depends(require_role_or_personal("viewer")),
 ) -> ScheduleRead:
     """Changes only the fields sent; `{"enabled": false}` pauses it and
-    `{"enabled": true}` resumes it. Sending `{}` to a schedule the list
-    shows as "missing" recreates it in Temporal."""
-    await _swarm(session, user.org_id, swarm_id)
+    `{"enabled": true}` resumes it; `{"run_as_me": true}` makes it run
+    as the caller. Sending `{}` to a schedule the list shows as
+    "missing" recreates it in Temporal."""
+    _, found = await _swarm(session, request, user, swarm_id, "view")
     schedule = await _schedule(session, user.org_id, swarm_id, schedule_id)
+    await _may_manage(request, user, found, schedule)
+    if data.run_as_me and not access.at_least(found.level, "run"):
+        await access.deny(request, user, swarm_id, "run", found.level)
+    previous_owner = schedule.created_by
     try:
-        changed = await schedules.update_schedule(session, schedule, data)
+        changed = await schedules.update_schedule(session, schedule, data, user.user_id)
         if not changed:
             read = await _read(session, schedule)
             if read.scheduler == "missing":
@@ -131,7 +149,13 @@ async def update_schedule(
             "schedule.update",
             resource_type="schedule",
             resource_id=schedule.id,
-            details=_audit_details(schedule) | {"changed": changed},
+            details=_audit_details(schedule)
+            | {"changed": changed}
+            | (
+                {"runs_as": {"from": previous_owner, "to": schedule.created_by}}
+                if "created_by" in changed
+                else {}
+            ),
         )
     return await _read(session, schedule)
 
@@ -142,10 +166,11 @@ async def delete_schedule(
     schedule_id: str,
     request: Request,
     session: AsyncSession = Depends(get_session),
-    user: AuthContext = Depends(require_role_or_personal("editor")),
+    user: AuthContext = Depends(require_role_or_personal("viewer")),
 ) -> Response:
-    await _swarm(session, user.org_id, swarm_id)
+    _, found = await _swarm(session, request, user, swarm_id, "view")
     schedule = await _schedule(session, user.org_id, swarm_id, schedule_id)
+    await _may_manage(request, user, found, schedule)
     details = _audit_details(schedule)
     try:
         await schedules.delete_schedule(session, schedule)
@@ -168,11 +193,11 @@ async def run_schedule_now(
     schedule_id: str,
     request: Request,
     session: AsyncSession = Depends(get_session),
-    user: AuthContext = Depends(require_role_or_personal("editor")),
+    user: AuthContext = Depends(require_role_or_personal("viewer")),
 ) -> RunRead:
-    """Starts the schedule's task now, as the person who pressed it; the
-    schedule's own times don't change."""
-    swarm = await _swarm(session, user.org_id, swarm_id)
+    """Starts the schedule's task now, as the person who pressed it
+    (`run` access); the schedule's own times don't change."""
+    swarm, _ = await _swarm(session, request, user, swarm_id, "run")
     schedule = await _schedule(session, user.org_id, swarm_id, schedule_id)
     try:
         run = await schedules.run_now(session, swarm, schedule, user.user_id)
@@ -204,4 +229,4 @@ async def run_schedule_now(
             "credential_id": run.credential_id,
         },
     )
-    return RunRead.model_validate(run)
+    return RunRead.model_validate(run).model_copy(update={"trace_visible": True})
