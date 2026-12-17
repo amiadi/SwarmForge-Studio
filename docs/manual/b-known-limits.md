@@ -49,11 +49,16 @@ the same pull request that tests or fixes it.
 - A swarm has at most 50 schedules. A schedule fires as the person who
   made it, a firing more than 15 minutes late is skipped, and so is a
   firing while the schedule's last run is still going (chapter 11).
-- A personal API key's role is fixed when it's made and is lowered only
-  when the member's role changes through SwarmForge's own member routes
-  (the Members page or `/v1/members`, including handing over). A role
-  changed directly in Zitadel's console isn't seen: the key keeps its
-  role until it is revoked or expires. A key has no narrower
+- A personal API key's role is fixed when it's made. A change made
+  directly in Zitadel's console (a lower role, a deactivated or deleted
+  user) stops the key on its next use, or within about a minute when
+  Zitadel's answer was kept (`SWARMFORGE_API_KEY_OWNER_CHECK_SECONDS`);
+  an unused key is caught by the hourly check once it has been idle for
+  72 hours. Without the member management service account
+  (`SWARMFORGE_ZITADEL_API_TOKEN_PATH`) nothing can be checked and a
+  key keeps its role until it is revoked or expires; the API logs a
+  warning at start. When Zitadel can't be reached and no answer from
+  the last 10 minutes is kept, a request with a key gets 503. A key has no narrower
   permissions than its role (no per-swarm or per-endpoint scopes), acts
   in one space only, and can't list the spaces with `GET /v1/me/orgs`
   (chapter 6).

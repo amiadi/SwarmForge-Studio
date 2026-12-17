@@ -18,12 +18,15 @@ import asyncio
 import contextlib
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
+from datetime import timedelta
 
 from fastapi import Depends, FastAPI
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from temporalio.client import Client
 
+from app.api import api_key_owners
+from app.api import api_keys as api_key_store
 from app.api.auth import (
     SYSTEM_ADMIN_ROLE,
     AuthContext,
@@ -69,18 +72,34 @@ SERVICE_NAME = "swarmforge-api"
 configure_logging(SERVICE_NAME)
 setup_telemetry(SERVICE_NAME)
 warn_if_system_admin_unscoped()
+api_key_owners.warn_if_unchecked()
 
 
 @contextlib.asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     # Keeps who may sign in to Grafana and the Temporal UI in step with
     # who holds system_admin (app/api/routers/admin.py).
-    interval = get_settings().system_admin_sync_seconds
-    task = asyncio.create_task(admin.system_admin_sync_loop(interval)) if interval > 0 else None
+    settings = get_settings()
+    interval = settings.system_admin_sync_seconds
+    tasks = []
+    if interval > 0:
+        tasks.append(asyncio.create_task(admin.system_admin_sync_loop(interval)))
+    # Revokes personal API keys nobody uses whose owner Zitadel no longer
+    # allows (app/api/api_keys.py); keys in use are checked per request.
+    if settings.api_key_sweep_minutes > 0:
+        tasks.append(
+            asyncio.create_task(
+                api_key_store.sweep_loop(
+                    get_session_factory(),
+                    timedelta(minutes=settings.api_key_sweep_minutes),
+                    timedelta(hours=settings.api_key_idle_hours),
+                )
+            )
+        )
     try:
         yield
     finally:
-        if task is not None:
+        for task in tasks:
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task

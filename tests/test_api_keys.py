@@ -7,7 +7,7 @@ import httpx
 import pytest
 from sqlalchemy import select
 
-from app.api import api_keys
+from app.api import api_key_owners, api_keys
 from app.api.config import Settings
 from app.api.models import ApiKey
 from app.api.routers import members as members_router
@@ -400,3 +400,201 @@ def test_generated_keys_parse_and_are_redacted():
         key, prefix = api_keys.generate_key()
         assert api_keys.parse_prefix(key) == prefix
         assert key not in redact(f"curl -H 'X: {key}'")
+
+
+# --- the owner is checked against Zitadel -------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def _no_kept_owner_answers():
+    api_key_owners.clear_cache()
+    yield
+    api_key_owners.clear_cache()
+
+
+@pytest.fixture
+def checked(monkeypatch, tmp_path, zitadel):
+    """Keys are checked against the fake Zitadel, as with a service
+    credential. Answers aren't reused (TTL 0) unless a test says so;
+    `checked.down = True` makes Zitadel answer 503."""
+    pat = tmp_path / "check.pat"
+    pat.write_text("test-pat\n")
+    settings = Settings(
+        zitadel_api_token_path=str(pat),
+        zitadel_api_url="http://zitadel:8080",
+        api_key_owner_check_seconds=0,
+    )
+    zitadel.down = False
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if zitadel.down:
+            return httpx.Response(503, json={"message": "unavailable"})
+        return zitadel.handler(request)
+
+    monkeypatch.setattr(api_key_owners, "get_settings", lambda: settings)
+    monkeypatch.setattr(
+        api_key_owners,
+        "members_client",
+        lambda org: ZitadelMembers(settings, org, transport=httpx.MockTransport(handler)),
+    )
+    zitadel.check_settings = settings
+    return zitadel
+
+
+def _grant(fake: FakeZitadel, user_id: str) -> dict:
+    return next(g for g in fake.grants.values() if g["userId"] == user_id and g["org"] == ORG)
+
+
+async def _me(api_client, key: str) -> int:
+    return (await api_client.get("/v1/me", headers=_auth(key))).status_code
+
+
+async def _revoked(factory, key_id: str) -> bool:
+    async with factory() as session:
+        return (await session.get(ApiKey, key_id)).revoked_at is not None
+
+
+async def test_a_role_lowered_in_zitadel_revokes_keys_above_it(
+    api_client, make_token, checked, sqlite_session_factory
+):
+    checked.add_user("u-ed", "ed@example.com", ORG, role="editor")
+    editor = _auth(make_token(roles=("editor",), user_id="u-ed"))
+    high = await _make(api_client, headers=editor, role="editor")
+    low = await _make(api_client, headers=editor, role="viewer")
+    assert await _me(api_client, high["key"]) == 200
+
+    _grant(checked, "u-ed")["roleKeys"] = ["viewer"]  # changed in Zitadel itself
+    assert await _me(api_client, high["key"]) == 401
+    assert await _me(api_client, low["key"]) == 200
+    events = await _events(sqlite_session_factory, "api_key.revoke")
+    assert [e.resource_id for e in events] == [high["id"]]
+    assert events[0].actor_type == "system"
+    assert events[0].actor_id == "zitadel-check"
+    assert events[0].details["reason"] == "owner's role is now viewer"
+    # Revoked for good: the role coming back doesn't bring the key back.
+    _grant(checked, "u-ed")["roleKeys"] = ["editor"]
+    assert await _me(api_client, high["key"]) == 401
+
+
+@pytest.mark.parametrize(
+    "change,reason",
+    [
+        ("deactivate", "owner was deactivated or removed in Zitadel"),
+        ("delete", "owner was deactivated or removed in Zitadel"),
+        ("ungrant", "owner no longer has a role in this organization"),
+    ],
+)
+async def test_an_owner_gone_from_zitadel_loses_their_keys(
+    api_client, make_token, checked, sqlite_session_factory, change, reason
+):
+    checked.add_user("u-v", "v@example.com", ORG, role="viewer")
+    key = await _make(api_client, headers=_auth(make_token(roles=("viewer",), user_id="u-v")))
+    grant = _grant(checked, "u-v")
+    if change == "deactivate":
+        checked.users["u-v"]["state"] = "USER_STATE_INACTIVE"
+    elif change == "delete":
+        del checked.users["u-v"]
+        del checked.grants[grant["id"]]
+    else:
+        del checked.grants[grant["id"]]
+    assert await _me(api_client, key["key"]) == 401
+    assert await _revoked(sqlite_session_factory, key["id"])
+    events = await _events(sqlite_session_factory, "api_key.revoke")
+    assert [e.details["reason"] for e in events] == [reason]
+
+
+async def test_a_locked_owner_is_refused_but_keeps_the_key(
+    api_client, checked, sqlite_session_factory
+):
+    key = await _make(api_client, role="admin")
+    checked.users["user-test"]["state"] = "USER_STATE_LOCKED"
+    assert await _me(api_client, key["key"]) == 401
+    assert not await _revoked(sqlite_session_factory, key["id"])
+    checked.users["user-test"]["state"] = "USER_STATE_ACTIVE"
+    assert await _me(api_client, key["key"]) == 200
+    assert await _events(sqlite_session_factory, "api_key.revoke") == []
+
+
+async def test_personal_keys_are_checked_too(api_client, make_token, checked):
+    checked.add_user("solo", "solo@example.com", "org-solo")
+    solo = _auth(make_token(org_id=None, roles=(), user_id="solo"))
+    key = (await _make(api_client, headers=solo, role="admin"))["key"]
+    assert await _me(api_client, key) == 200
+    checked.users["solo"]["state"] = "USER_STATE_INACTIVE"
+    assert await _me(api_client, key) == 401
+
+
+async def test_without_zitadel_a_recent_answer_is_used_else_503(
+    api_client, checked, monkeypatch
+):
+    key = (await _make(api_client))["key"]
+    checked.down = True
+    resp = await api_client.get("/v1/me", headers=_auth(key))
+    assert resp.status_code == 503
+    assert "try again" in resp.json()["detail"]
+    checked.down = False
+    assert await _me(api_client, key) == 200
+    checked.down = True
+    assert await _me(api_client, key) == 200  # the answer from a moment ago
+    monkeypatch.setattr(api_key_owners, "STALE_FOR", 0.0)
+    assert await _me(api_client, key) == 503
+
+
+async def test_answers_are_reused_for_a_short_while(api_client, checked, monkeypatch):
+    settings = checked.check_settings.model_copy(update={"api_key_owner_check_seconds": 60})
+    monkeypatch.setattr(api_key_owners, "get_settings", lambda: settings)
+    key = (await _make(api_client, role="admin"))["key"]
+    assert await _me(api_client, key) == 200
+    asked = len(checked.requests)
+    _grant(checked, "user-test")["roleKeys"] = ["viewer"]
+    assert await _me(api_client, key) == 200  # still the kept answer
+    assert len(checked.requests) == asked
+    api_key_owners.clear_cache()  # as after api_key_owner_check_seconds
+    assert await _me(api_client, key) == 401
+
+
+async def _idle_for(factory, key_id: str, hours: int) -> None:
+    async with factory() as session:
+        row = await session.get(ApiKey, key_id)
+        row.created_at = api_keys.now() - timedelta(hours=hours)
+        row.last_used_at = None
+        await session.commit()
+
+
+async def test_the_sweep_revokes_idle_keys_only_when_zitadel_disagrees(
+    api_client, make_token, checked, sqlite_session_factory
+):
+    checked.add_user("u-ed", "ed@example.com", ORG, role="editor")
+    checked.add_user("u-v", "v@example.com", ORG, role="viewer")
+    editor = _auth(make_token(roles=("editor",), user_id="u-ed"))
+    viewer = _auth(make_token(roles=("viewer",), user_id="u-v"))
+    idle_demoted = await _make(api_client, headers=editor, role="editor")
+    recent_demoted = await _make(api_client, headers=editor, role="editor")
+    idle_fine = await _make(api_client, headers=viewer)
+    await _idle_for(sqlite_session_factory, idle_demoted["id"], 100)
+    await _idle_for(sqlite_session_factory, idle_fine["id"], 100)
+    await _idle_for(sqlite_session_factory, recent_demoted["id"], 1)
+    _grant(checked, "u-ed")["roleKeys"] = ["viewer"]
+
+    revoked = await api_keys.sweep_idle_keys(sqlite_session_factory, timedelta(hours=72))
+    assert [row.id for row in revoked] == [idle_demoted["id"]]
+    # Being idle alone revokes nothing; a recent key is checked on its next use.
+    assert not await _revoked(sqlite_session_factory, idle_fine["id"])
+    assert not await _revoked(sqlite_session_factory, recent_demoted["id"])
+    events = await _events(sqlite_session_factory, "api_key.revoke")
+    assert [(e.resource_id, e.actor_id) for e in events] == [(idle_demoted["id"], "zitadel-check")]
+
+
+async def test_the_sweep_skips_keys_it_cant_check(api_client, checked, sqlite_session_factory):
+    key = await _make(api_client)
+    await _idle_for(sqlite_session_factory, key["id"], 100)
+    checked.down = True
+    assert await api_keys.sweep_idle_keys(sqlite_session_factory, timedelta(hours=72)) == []
+    assert not await _revoked(sqlite_session_factory, key["id"])
+
+
+async def test_without_a_zitadel_credential_nothing_is_checked(api_client, sqlite_session_factory):
+    key = await _make(api_client)
+    await _idle_for(sqlite_session_factory, key["id"], 100)
+    assert await api_keys.sweep_idle_keys(sqlite_session_factory, timedelta(hours=72)) == []
+    assert await _me(api_client, key["key"]) == 200

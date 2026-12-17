@@ -21,21 +21,28 @@ A key expires (90 days by default, at most 365) and can be revoked at
 any time by its owner or an admin of its org. When a member's role is
 lowered through SwarmForge's own member routes, their keys above the
 new role are revoked; removing a member revokes all of their keys in
-that org. A role changed directly in Zitadel isn't seen here: the key
-keeps its role until it is revoked or expires (docs/manual/b-known-limits.md).
+that org. Changes made directly in Zitadel are caught too: before a key
+acts, its owner is checked there (app/api/api_key_owners.py), and a key
+whose owner was deactivated, removed or lowered below the key's role is
+revoked. Keys nobody uses are checked by `sweep_idle_keys`.
 """
 
+import asyncio
 import hashlib
 import hmac
+import logging
 import secrets as pysecrets
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.api import api_key_owners
 from app.api.auth import PERSONAL_ORG_PREFIX, ROLE_RANK, AuthContext
 from app.api.models import ApiKey
 from app.api.schemas import ApiKeyRead
+
+logger = logging.getLogger(__name__)
 
 KEY_PREFIX = "sfk_"
 PREFIX_LENGTH = 8
@@ -237,3 +244,85 @@ async def revoke_above(
     if revoked:
         await session.commit()
     return revoked
+
+
+async def _audit_owner_revoke(row: ApiKey, reason: str | None) -> None:
+    from app.security.audit import ACTOR_SYSTEM, record_event
+
+    await record_event(
+        org_id=row.org_id,
+        action="api_key.revoke",
+        actor_type=ACTOR_SYSTEM,
+        actor_id="zitadel-check",
+        resource_type="api_key",
+        resource_id=row.id,
+        details={
+            "name": row.name,
+            "prefix": row.prefix,
+            "owner": row.user_id,
+            "role": row.role,
+            "reason": reason,
+        },
+    )
+
+
+async def owner_allows(session: AsyncSession, row: ApiKey) -> bool:
+    """Whether `row`'s owner may still do what the key does, per Zitadel
+    (app/api/api_key_owners.py). Revokes the key (and audits it) when
+    they may not. Raises `api_key_owners.OwnerCheckUnavailable`."""
+    found = await api_key_owners.check(row.org_id, row.user_id, row.role)
+    if found.revoke:
+        await revoke(session, row)
+        await _audit_owner_revoke(row, found.reason)
+    return found.allowed
+
+
+async def sweep_idle_keys(
+    session_factory: async_sessionmaker[AsyncSession], idle: timedelta
+) -> list[ApiKey]:
+    """Checks every active key unused for `idle` (or never used and made
+    that long ago) against Zitadel, and revokes those whose owner was
+    deactivated, removed or lowered below the key's role. Being idle
+    alone never revokes a key. Returns the keys revoked."""
+    if not api_key_owners.checks_owners():
+        return []
+    moment = now()
+    cutoff = moment - idle
+    async with session_factory() as session:
+        rows = (
+            await session.scalars(
+                select(ApiKey).where(
+                    ApiKey.revoked_at.is_(None),
+                    ApiKey.expires_at > moment,
+                    func.coalesce(ApiKey.last_used_at, ApiKey.created_at) < cutoff,
+                )
+            )
+        ).all()
+        revoked = []
+        for row in rows:
+            try:
+                found = await api_key_owners.check(row.org_id, row.user_id, row.role, fresh=True)
+            except api_key_owners.OwnerCheckUnavailable as exc:
+                logger.warning("API key sweep: can't check key %s now: %s", row.prefix, exc)
+                continue
+            if found.revoke:
+                await revoke(session, row)
+                await _audit_owner_revoke(row, found.reason)
+                revoked.append(row)
+    return revoked
+
+
+async def sweep_loop(
+    session_factory: async_sessionmaker[AsyncSession], every: timedelta, idle: timedelta
+) -> None:
+    """Runs `sweep_idle_keys` every `every`, for the API's lifetime."""
+    while True:
+        await asyncio.sleep(every.total_seconds())
+        try:
+            revoked = await sweep_idle_keys(session_factory, idle)
+            if revoked:
+                logger.info("API key sweep revoked %d key(s)", len(revoked))
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("API key sweep failed; trying again next time")

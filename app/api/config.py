@@ -223,6 +223,18 @@ class Settings(BaseSettings):
     # match who holds system_admin (a grant made in Zitadel's own console
     # reaches the tools within this time). 0 turns the check off.
     system_admin_sync_seconds: int = 300
+    # Personal API keys (app/api/api_key_owners.py): how long a check of
+    # a key's owner in Zitadel (still there, still active, role in the
+    # key's org) is reused before asking again. A role lowered or a user
+    # deactivated in Zitadel stops their keys within this time. 0 asks
+    # on every request.
+    api_key_owner_check_seconds: int = 60
+    # How often the API looks at keys nobody has used for
+    # `api_key_idle_hours` and revokes those whose owner Zitadel no
+    # longer allows (a key in use is checked on every request anyway).
+    # 0 turns the sweep off.
+    api_key_sweep_minutes: int = 60
+    api_key_idle_hours: int = 72
     # Grafana, reached from inside the deployment (http://grafana:3000),
     # with the token of a Grafana service account with the Admin role
     # (deploy/ensure_grafana_access.py), read from this file on every call.

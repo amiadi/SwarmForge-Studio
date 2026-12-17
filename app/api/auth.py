@@ -260,12 +260,21 @@ _BAD_API_KEY = "invalid API key"
 async def _api_key_context(key: str, requested_org: str | None) -> AuthContext:
     """The caller a personal API key stands for (app/api/api_keys.py).
     Unknown, wrong, revoked and expired keys all get the same 401."""
-    from app.api import api_keys
+    from app.api import api_key_owners, api_keys
     from app.api.db import get_session_factory
 
     async with get_session_factory()() as session:
         row = await api_keys.authenticate(session, key)
-    if row is None:
+        if row is None:
+            raise HTTPException(status_code=401, detail=_BAD_API_KEY)
+        try:
+            # Still allowed, per Zitadel? Revokes the key when not.
+            allowed = await api_keys.owner_allows(session, row)
+        except api_key_owners.OwnerCheckUnavailable as exc:
+            raise HTTPException(
+                status_code=503, detail="can't check this API key's owner right now; try again"
+            ) from exc
+    if not allowed:
         raise HTTPException(status_code=401, detail=_BAD_API_KEY)
     personal = row.org_id == personal_org_id(row.user_id)
     if requested_org is not None and not (

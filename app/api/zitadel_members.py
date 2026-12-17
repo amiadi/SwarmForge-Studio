@@ -300,6 +300,19 @@ class ZitadelMembers:
                 return member
         raise MemberNotFound(f"no member with user id {user_id!r} in this org")
 
+    async def user_state(self, user_id: str) -> str | None:
+        """The user's state in Zitadel, lower case without the prefix
+        ("active", "inactive", "locked", "deleted", "initial"), or None
+        when Zitadel has no such user. Looked up across orgs."""
+        try:
+            data = await self._call("GET", f"/v2/users/{user_id}", in_org=False)
+        except ZitadelError as exc:
+            if exc.status == 404:
+                return None
+            raise
+        state = str((data.get("user") or {}).get("state", "")).removeprefix("USER_STATE_")
+        return state.lower() or "active"
+
     async def _find_user_by_email(self, email: str) -> tuple[str, str] | None:
         """(user id, its org id) for a user with this email, anywhere."""
         found = await self._call(

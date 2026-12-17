@@ -288,7 +288,10 @@ invitations and roles are handled in Zitadel's console.
 Below the members, **All API keys in the organization** lists every
 member's personal API keys with their owner, and an admin can revoke
 any of them. Lowering a member's role here revokes their keys above the
-new role; removing a member revokes all of theirs.
+new role; removing a member revokes all of theirs. The same happens
+when the change is made in Zitadel's console instead: the key is
+revoked the next time it's used, or by the hourly check of unused keys
+(chapter 6).
 
 ### Tool policy
 

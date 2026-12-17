@@ -179,11 +179,29 @@ page (or with `POST /v1/api-keys`) and sends it as
   `GET /v1/api-keys?all=true`). Lowering a member's role through
   SwarmForge (the Members page or `/v1/members`, including handing the
   admin role over) revokes their keys in that org above the new role,
-  and removing a member revokes all of theirs. A role changed directly
-  in Zitadel's console isn't seen: such a key keeps its role until it
-  is revoked or expires (appendix B).
+  and removing a member revokes all of theirs.
+- **Changes made in Zitadel itself**: before a key acts, the API asks
+  Zitadel about its owner. If the owner was deactivated or deleted, no
+  longer has a role in the key's organization, or now has a lower role
+  than the key, the key is revoked for good and the request gets 401.
+  A locked owner (too many wrong passwords) is refused, but the key is
+  kept, since a lock is temporary. Zitadel's answer is reused for 60
+  seconds (`SWARMFORGE_API_KEY_OWNER_CHECK_SECONDS`), so a change
+  stops a key within about a minute. When Zitadel can't be reached, an
+  answer from the last 10 minutes is used; with none, the request gets
+  `503` and can be tried again.
+- **Keys nobody uses**: every hour (`SWARMFORGE_API_KEY_SWEEP_MINUTES`,
+  0 turns it off) the API checks keys unused for 72 hours
+  (`SWARMFORGE_API_KEY_IDLE_HOURS`) the same way. Being idle alone
+  never revokes a key; only a change in Zitadel does.
+- These checks need the member management service account
+  (`SWARMFORGE_ZITADEL_API_TOKEN_PATH`, which `./install.sh` and the
+  Helm chart set up). Without it a key keeps its role until it is
+  revoked or expires, and the API logs a warning at start (appendix B).
 
 Every request made with a key is recorded in the audit log under its
 owner, with the key's id (`via_key`); making and revoking keys are
-`api_key.create` and `api_key.revoke`.
+`api_key.create` and `api_key.revoke`. A key revoked because of a
+change in Zitadel is recorded with actor `system` / `zitadel-check` and
+the reason.
 
