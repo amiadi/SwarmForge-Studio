@@ -104,11 +104,11 @@ function InviteForm({ onDone }: { onDone: () => void }) {
             </div>
             <div className="field">
               <label className="l" htmlFor="m-given">{t("givenName")}</label>
-              <input id="m-given" className="in" maxLength={200} value={givenName} onChange={(e) => setGivenName(e.target.value)} />
+              <input id="m-given" className="in" dir="auto" maxLength={200} value={givenName} onChange={(e) => setGivenName(e.target.value)} />
             </div>
             <div className="field">
               <label className="l" htmlFor="m-family">{t("familyName")}</label>
-              <input id="m-family" className="in" maxLength={200} value={familyName} onChange={(e) => setFamilyName(e.target.value)} />
+              <input id="m-family" className="in" dir="auto" maxLength={200} value={familyName} onChange={(e) => setFamilyName(e.target.value)} />
             </div>
           </div>
           <p className="muted">{t("roleHint")}</p>

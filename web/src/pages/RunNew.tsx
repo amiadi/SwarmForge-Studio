@@ -74,6 +74,7 @@ export function RunNew() {
             <textarea
               id="run-task"
               className="in"
+              dir="auto"
               required
               rows={6}
               placeholder={t("taskHint")}

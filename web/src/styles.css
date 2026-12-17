@@ -105,6 +105,9 @@ label.l { display: block; font-weight: 600; font-size: 13px; margin-bottom: 5px;
 .hint { color: var(--mut); font-size: 12px; margin-top: 4px; }
 .in { width: 100%; border: 1px solid var(--line); border-radius: var(--r); padding: 8px 10px; background: var(--bg); font-size: 16px; min-height: 40px; }
 textarea.in { min-height: 90px; resize: vertical; }
+/* Free text: each line takes the direction of its own first letter, so a
+   Hebrew line and an English line in one box both read right. */
+textarea.in[dir="auto"], .prose { unicode-bidi: plaintext; text-align: start; }
 .field { margin-bottom: 12px; }
 .f2 { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }

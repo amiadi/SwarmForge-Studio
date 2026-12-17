@@ -179,7 +179,7 @@ function ScheduleForm({
       <div className="f2">
         <div className="field">
           <label className="l" htmlFor="sc-name">{t("scheduleName")}</label>
-          <input id="sc-name" className="in" required maxLength={200} value={draft.name} onChange={(e) => set({ name: e.target.value })} />
+          <input id="sc-name" className="in" dir="auto" required maxLength={200} value={draft.name} onChange={(e) => set({ name: e.target.value })} />
         </div>
         <div className="field">
           <label className="l" htmlFor="sc-key">{t("keyToUse")}</label>
@@ -193,7 +193,7 @@ function ScheduleForm({
       </div>
       <div className="field">
         <label className="l" htmlFor="sc-task">{t("task")}</label>
-        <textarea id="sc-task" className="in" required rows={4} placeholder={t("taskHint")} value={draft.task} onChange={(e) => set({ task: e.target.value })} />
+        <textarea id="sc-task" className="in" dir="auto" required rows={4} placeholder={t("taskHint")} value={draft.task} onChange={(e) => set({ task: e.target.value })} />
       </div>
       <div className="f2">
         <div className="field">

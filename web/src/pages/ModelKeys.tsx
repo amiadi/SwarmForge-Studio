@@ -72,7 +72,7 @@ function KeyForm({ existing, onDone }: { existing?: ModelKey; onDone: () => void
       <div className="f2">
         <div className="field">
           <label className="l" htmlFor="k-name">{t("name")}</label>
-          <input id="k-name" className="in" required maxLength={200} value={form.name} onChange={(e) => set({ name: e.target.value })} />
+          <input id="k-name" className="in" dir="auto" required maxLength={200} value={form.name} onChange={(e) => set({ name: e.target.value })} />
         </div>
         <div className="field">
           <label className="l" htmlFor="k-kind">{t("kind")}</label>

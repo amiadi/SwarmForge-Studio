@@ -153,7 +153,7 @@ function AddForm({ onDone }: { onDone: () => void }) {
         </div>
         <div className="field">
           <label className="l" htmlFor="c-name">{t("name")}</label>
-          <input id="c-name" className="in" required maxLength={200} value={form.name} onChange={(e) => set({ name: e.target.value })} />
+          <input id="c-name" className="in" dir="auto" required maxLength={200} value={form.name} onChange={(e) => set({ name: e.target.value })} />
         </div>
         {needsSwarm && (
           <>
