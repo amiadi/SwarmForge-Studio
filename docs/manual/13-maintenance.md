@@ -97,8 +97,8 @@ decrypted, even from a good database backup. Keep it apart from the
 database backups, so one leak doesn't expose both.
 
 **The databases**: `swarmforge` (swarms, runs and their events, saved
-model keys, connectors, personal connections, tool policies, audit
-log), `zitadel` (users, organizations, sign-in
+model keys, connectors, personal connections, tool policies, swarm
+schedules, audit log), `zitadel` (users, organizations, sign-in
 settings), `temporal` and `temporal_visibility` (running workflows).
 With the system's own Postgres, for example:
 
@@ -114,6 +114,14 @@ installed system, and restoring has not been tested.* With your own
 Postgres server, back it up as you already do. Grafana's dashboards and
 alert rules are recreated by the installer; the monitoring data itself
 is usually not worth backing up.
+
+A swarm's schedules are kept in two places: the schedule itself in
+`swarmforge`, and its timing in Temporal (in `temporal`). If the two
+don't match after a restore, the swarm's page marks each schedule
+Temporal no longer has, and **Recreate** (or `PATCH
+/v1/swarms/{id}/schedules/{schedule_id}` with `{}`) puts it back. A
+schedule left in Temporal whose row is gone removes itself the next
+time it fires.
 
 ## Data that grows
 

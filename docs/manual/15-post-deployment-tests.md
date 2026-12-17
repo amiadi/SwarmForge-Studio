@@ -2,9 +2,9 @@
 
 **Status: Partial.** Steps 1 to 6 are what CI runs after every install
 (`.github/workflows/deploy.yml`), so the commands below are tested,
-with the system's own DNS and CA. Steps 7 to 9 are manual and need a
-real model and a real person. A web interface check will be added with
-chapters 11 and 12.
+with the system's own DNS and CA, together with `scripts/check_web.sh`
+(the web interface's pages and a schedule, chapter 11). Steps 7 to 10
+are manual and need a real model and a real person.
 
 Run them after a first install, after an upgrade, and after any change
 to DNS, certificates or sign-in.
@@ -139,6 +139,21 @@ If a mail server is set up: `POST /v1/admin/mail/test` (some Zitadel
 versions answer 501 to this), then invite a real address with
 `POST /v1/members/invitations` and open the emailed link. Pass: the
 link opens Zitadel's invite page on the public sign-in address.
+
+## 10. A scheduled run
+
+After test 8, on the same swarm's page (or with
+`POST /v1/swarms/{id}/schedules`):
+
+1. Add a schedule with **Cron expression**, `* * * * *` (every minute),
+   and the model key from test 8.
+2. Within two minutes, the schedule shows a last run, and that run is
+   marked **Scheduled** in **Runs**.
+3. **Pause** it: the next run disappears. Then delete it.
+
+Pass: the run starts by itself and succeeds, `schedule.fire` shows in
+the audit log, and nothing fires after the schedule is paused.
+`scripts/check_web.sh` runs the same steps, without a model key.
 
 ## Recording the result
 

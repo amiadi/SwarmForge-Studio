@@ -24,13 +24,16 @@ Today the server side of that is built, and the interface is being
 built in parts:
 
 - Users and org admins work in the web interface at `<api>/app/`
-  (chapter 11) for swarms, runs, model keys, connections and their own
-  account, and through the REST API (`/v1/*`) for the rest.
+  (chapter 11): swarms (with the models of a saved Ollama or vLLM
+  server in a list), their schedules, runs, model keys, connections,
+  their own account, and the organization's members, tool policy and
+  audit log. The REST API (`/v1/*`) does the same and more.
 - System administrators work through the system admin API
   (`/v1/admin/*`), the small `/admin/deployment` page, and Grafana and
   the Temporal UI with one SwarmForge sign-in.
-- The rest of the web interface for users and orgs (stage 3) and the
-  admin area in that same interface (stage 4) are next. Their chapters exist below
+- The rest of stage 3 (email tools for agents, teams and permissions,
+  personal API keys, an organization's own identity system, sign-up)
+  and the admin area in the same interface (stage 4) are next. Their chapters exist below
   and are marked **TBD**; each will be filled in when its stage is
   done, and the API steps in other chapters will then point to the
   screens.

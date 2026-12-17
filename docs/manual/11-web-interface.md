@@ -1,10 +1,11 @@
 # 11. The web interface: users and organizations
 
 **Status: Partial.** Built so far: signing in, switching between
-spaces, swarms, runs, model keys, connections, the account security
+spaces, swarms (with a local server's models in a list), their
+schedules, runs, model keys, connections, the account security
 page, and the organization pages (members and invitations, handing
 over the admin role, tool policy, audit log, and adding and removing
-the organization's connections). Teams and permissions, personal API
+the organization's connections). Email tools for agents, teams and permissions, personal API
 keys, an organization's own identity system and sign-up come in the
 next parts of stage 3. Until a page exists, the same task is done
 through the API (chapter 10).
@@ -345,6 +346,11 @@ data, in Hebrew unless marked:
 - [The audit log, with the chain check](../screenshots/19-audit-he.png)
 - [Adding an organization connection](../screenshots/20-org-connections-he.png)
 - [Members and invitations, in English](../screenshots/21-members-en.png)
+- [Picking an agent's model from a local server's list](../screenshots/22-model-list-he.png)
+- [A run's result, formatted, in Hebrew and English blocks](../screenshots/23-run-result-he.png)
+- [A swarm's schedules, with the next and last run](../screenshots/24-schedules-he.png)
+- [Adding a schedule: chosen days of the week and a time](../screenshots/25-schedule-form-he.png)
+- [A swarm's schedules, in English](../screenshots/26-schedules-en.png)
 
 ## Deploying the interface
 

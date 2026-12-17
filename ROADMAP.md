@@ -333,8 +333,16 @@ Details and the known limits are in [docs/security](docs/security/README.md).
     audit log with filters and its chain check, and adding and removing
     the org's GitHub, Slack and webhook connections. Checked on
     installs by `scripts/check_web.sh`.
-- Next in stage 3: teams and permissions and
-  personal API keys; a real On-Prem install on the test host; an
+  - Picking an agent's model from the list a saved Ollama or vLLM
+    server offers (`GET /v1/model-credentials/{id}/models`), and run
+    results shown formatted, each block in its own direction.
+  - Scheduled runs (`/v1/swarms/{id}/schedules`): once, daily, chosen
+    weekdays, monthly or cron, in any time zone, kept by Temporal
+    Schedules; pause, resume, run now; a firing is skipped while the
+    last run is still going. Checked against a real Temporal in CI and
+    on the test install.
+- Next in stage 3: email tools for agents (send mail, read a mailbox),
+  teams and permissions and personal API keys; a real On-Prem install on the test host; an
   organization's own identity system (Entra ID, ADFS, LDAP) set by its
   admin; sign-up and onboarding (no payment).
 - Later: billing/metering, usage dashboards and quotas per team, a
