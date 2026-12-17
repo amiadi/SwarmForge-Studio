@@ -35,6 +35,12 @@ export interface Swarm {
   version: number;
   created_at: string;
   updated_at: string;
+  // Who reaches it (app/api/access.py). Older servers leave these out.
+  visibility?: Visibility;
+  org_level?: OrgLevel;
+  owner_team_id?: string | null;
+  sponsor_id?: string | null;
+  my_access?: SwarmLevel | null;
 }
 
 export type RunStatus = "pending" | "running" | "succeeded" | "failed" | "cancelled";
@@ -53,6 +59,8 @@ export interface Run {
   trigger?: string | null;
   schedule_id?: string | null;
   swarm_name?: string | null;
+  // False when the caller may see the result but not the steps.
+  trace_visible?: boolean | null;
   created_at: string;
   updated_at: string;
 }
@@ -307,4 +315,84 @@ export interface ApiKey {
 
 export interface ApiKeyCreated extends ApiKey {
   key: string;
+}
+
+// Teams and access to each swarm (`/v1/teams`, `/v1/swarms/{id}/access`,
+// `/v1/access`; app/api/access.py).
+export type SwarmLevel = "view" | "run" | "edit" | "own";
+export type Visibility = "private" | "org" | "restricted";
+export type OrgLevel = "view" | "run" | "edit" | "by_role";
+
+export interface TeamMember {
+  user_id: string;
+  maintainer: boolean;
+  added_by: string | null;
+  created_at: string;
+}
+
+export interface Team {
+  id: string;
+  org_id: string;
+  name: string;
+  description: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+  member_count: number;
+  my_membership: "maintainer" | "member" | null;
+  members?: TeamMember[] | null;
+  swarm_count: number;
+}
+
+export interface Grant {
+  id: string;
+  principal_type: "user" | "team" | "org";
+  principal_id: string;
+  level: SwarmLevel;
+  expires_at: string | null;
+  reason: string | null;
+  granted_by: string | null;
+  created_at: string;
+  active: boolean;
+}
+
+export interface AccessSource {
+  kind: "grant" | "sponsor" | "owner_team" | "maintainer" | "org_default" | "admin" | "personal";
+  level: SwarmLevel;
+  detail: Record<string, unknown>;
+}
+
+export interface SwarmAccess {
+  swarm_id: string;
+  visibility: Visibility;
+  org_level: OrgLevel;
+  owner_team_id: string | null;
+  sponsor_id: string | null;
+  my_access: SwarmLevel | null;
+  my_sources: AccessSource[];
+  my_uncapped: SwarmLevel | null;
+  can_manage: boolean;
+  grants: Grant[];
+}
+
+export interface PersonAccess {
+  user_id: string;
+  role: string | null;
+  level: SwarmLevel | null;
+  sources: AccessSource[];
+}
+
+export interface SwarmEffective {
+  swarm_id: string;
+  people: PersonAccess[];
+  everyone_else: Record<string, SwarmLevel | null>;
+}
+
+export interface SwarmDirectoryEntry {
+  swarm_id: string;
+  name: string;
+  visibility: Visibility;
+  owner_team_id: string | null;
+  sponsor_id: string | null;
+  my_access: SwarmLevel | null;
 }

@@ -23,6 +23,7 @@ export const NAV: NavItem[] = [
   { to: "/keys", label: "navKeys", icon: "key", group: "connections" },
   { to: "/connections", label: "navConnections", icon: "plug", group: "connections", mobile: true },
   { to: "/mail", label: "navMail", icon: "mail", group: "connections" },
+  { to: "/teams", label: "navTeams", icon: "users", group: "org", orgOnly: true },
   { to: "/members", label: "navMembers", icon: "users", group: "org", adminOnly: true, orgOnly: true },
   { to: "/policy", label: "navPolicy", icon: "shield", group: "org", adminOnly: true, orgOnly: true },
   { to: "/audit", label: "navAudit", icon: "list", group: "org", adminOnly: true, orgOnly: true },

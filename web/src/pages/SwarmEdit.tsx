@@ -4,6 +4,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
+import { atLeast, levelOf, roleLevel } from "../lib/access";
 import { api, ApiError, apiFull } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { useSession } from "../lib/session";
@@ -11,6 +12,8 @@ import type { Agent, Swarm, Tool } from "../lib/types";
 import { ErrorNote, Loading, PageHead } from "./common";
 import { ModelField, useLocalServers } from "./ModelField";
 import { SwarmSchedules } from "./Schedules";
+import { NewSwarmAccess, SwarmAccessPanel } from "./SwarmAccess";
+import type { NewAccess } from "./SwarmAccess";
 
 const blankAgent = (n: number): Agent => ({
   name: `agent-${n}`,
@@ -80,8 +83,6 @@ export function SwarmEdit() {
   const session = useSession();
   const navigate = useNavigate();
   const client = useQueryClient();
-  const readOnly = !session.canEdit;
-
   const loaded = useQuery({
     queryKey: ["swarm", id],
     enabled: !isNew,
@@ -90,10 +91,14 @@ export function SwarmEdit() {
       return { swarm: data, etag: headers.get("ETag") ?? "" };
     },
   });
+  // The caller's level on this swarm decides what they may do with it.
+  const level = isNew ? null : levelOf(loaded.data?.swarm, roleLevel(session.canEdit, session.isAdmin));
+  const readOnly = isNew ? !session.canEdit : !atLeast(level, "edit");
   const tools = useQuery({ queryKey: ["tools"], queryFn: () => api<Tool[]>("/v1/tools") });
   const servers = useLocalServers(!readOnly);
   const [draft, setDraft] = useState<Draft>({ name: "", description: "", max_steps: 50, agents: [blankAgent(1)] });
   const [conflict, setConflict] = useState(false);
+  const [access, setAccess] = useState<NewAccess>({ visibility: "private", org_level: "view", owner_team_id: "" });
 
   useEffect(() => {
     const s = loaded.data?.swarm;
@@ -108,7 +113,16 @@ export function SwarmEdit() {
         max_steps: draft.max_steps,
         agents: draft.agents.map((a) => ({ ...a, name: a.name.trim(), model: a.model.trim() })),
       };
-      if (isNew) return api<Swarm>("/v1/swarms", { body });
+      if (isNew) {
+        const shared = session.isPersonal
+          ? {}
+          : {
+              visibility: access.visibility,
+              org_level: access.org_level,
+              ...(access.owner_team_id ? { owner_team_id: access.owner_team_id } : {}),
+            };
+        return api<Swarm>("/v1/swarms", { body: { ...body, ...shared } });
+      }
       return api<Swarm>(`/v1/swarms/${id}`, {
         method: "PUT",
         body,
@@ -158,12 +172,12 @@ export function SwarmEdit() {
         crumb={{ to: "/swarms", label: t("swarmsTitle") }}
         sub={!isNew && loaded.data ? t("version", { n: loaded.data.swarm.version }) : undefined}
       >
-        {!isNew && session.canEdit && (
+        {!isNew && atLeast(level, "run") && (
           <button className="btn" onClick={() => navigate(`/runs/new?swarm=${id}`)}>
             {t("run")}
           </button>
         )}
-        {!isNew && session.canEdit && (
+        {!isNew && atLeast(level, "own") && (
           <button
             className="btn danger"
             disabled={remove.isPending}
@@ -175,7 +189,7 @@ export function SwarmEdit() {
           </button>
         )}
       </PageHead>
-      {readOnly && <div className="note">{t("readOnly")}</div>}
+      {readOnly && <div className="note">{isNew ? t("readOnly") : t("swarmViewOnly")}</div>}
       {conflict && <div className="note bad" role="alert">{t("changedElsewhere")}</div>}
       <ErrorNote error={deleteError} />
       <form
@@ -247,6 +261,7 @@ export function SwarmEdit() {
               + {t("addAgent")}
             </button>
           </section>
+          {isNew && <NewSwarmAccess value={access} onChange={setAccess} />}
           <ErrorNote error={save.error instanceof ApiError && save.error.status === 412 ? null : save.error} />
           {save.isSuccess && !isNew && <div className="note good" role="status">{t("saved")}</div>}
           <div className="row panel">
@@ -255,7 +270,8 @@ export function SwarmEdit() {
           </div>
         </fieldset>
       </form>
-      {!isNew && id && <SwarmSchedules swarmId={id} canEdit={session.canEdit} />}
+      {!isNew && id && <SwarmAccessPanel swarmId={id} />}
+      {!isNew && id && <SwarmSchedules swarmId={id} level={level} />}
     </div>
   );
 }
