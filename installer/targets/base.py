@@ -238,6 +238,12 @@ class Target:
     def uninstall(self, purge: bool) -> None:
         raise NotImplementedError
 
+    def dns_address(self) -> str | None:
+        """Where the system's own DNS server answers, when the target
+        decides it (Kubernetes: the Service's cluster IP). None: the
+        address in the answers."""
+        return None
+
     def snapshot(self) -> dict:
         """What's needed to go back to this deployment later."""
         return {"images": dict(self.ctx.images)}

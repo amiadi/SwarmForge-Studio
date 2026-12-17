@@ -115,13 +115,18 @@ The installer is built to leave what's already there alone:
   k3s, if the host already routes k3s's default pod/service ranges
   (10.42/10.43), it installs k3s with other ranges instead.
 - It publishes only the ports you saw in the plan (HTTPS, HTTP for
-  redirects and Let's Encrypt, and the DNS port if you chose the system's
-  DNS), and **checks they're free first**. It never stops or reconfigures
+  redirects and Let's Encrypt, and on Docker the DNS port if you chose the
+  system's DNS), and **checks they're free first**. It never stops or reconfigures
   anything that already uses a port.
 - **Host DNS settings are never changed** (`/etc/resolv.conf`,
   systemd-resolved, your network's DNS servers). The system's own DNS
   server answers only for its own zone and never forwards or recurses, so
-  it can't affect other names even if a client points at it.
+  it can't affect other names even if a client points at it. On k3s and
+  Kubernetes it sits on the cluster's own address (a ClusterIP Service),
+  never on the node's port 53: a LoadBalancer Service there would let
+  k3s's ServiceLB take the host's port 53, and with it the host's own
+  lookups (systemd-resolved on 127.0.0.53), and the host would stop
+  resolving names.
 - **Firewall rules are never changed** by the installer itself. Docker
   and k3s add their own rules for the containers they run, as they always
   do; installing either one is asked for separately.
@@ -138,7 +143,15 @@ and sign-in hostnames, pointing at this host. To use it, add a
 installer prints the exact line for dnsmasq, systemd-resolved and Windows
 Server), or add the hostnames (three with Grafana) to `/etc/hosts` on a single machine. On
 Docker it listens on one address you choose (so it doesn't collide with a
-local resolver on 127.0.0.53); on Kubernetes it's a LoadBalancer Service.
+local resolver on 127.0.0.53). On k3s and Kubernetes it's a ClusterIP
+Service on port 53: reachable from the cluster's nodes at the cluster IP
+the installer prints at the end, and from nowhere else. To use it on a
+node, point that node's resolver at the cluster IP for the one zone only
+(for systemd-resolved, `resolvectl dns <interface> <cluster-ip>` and
+`resolvectl domain <interface> '~swarmforge.internal'`); other machines use
+`/etc/hosts` lines or records on your DNS. The installer changes none of
+this itself. `python3 scripts/dns_query.py <cluster-ip>
+api.swarmforge.internal` asks it a question from a node.
 
 **CA.** The installer creates a CA (kept in `certs/ca.crt` and `ca.key` in
 the work directory) and a server certificate for all the hostnames (API, sign-in, Grafana), renewed by
@@ -156,7 +169,7 @@ its default or is asked for. The installer saves the answers it used to
 | --- | --- |
 | `target` | `compose`, `swarm`, `k3s`, `kubernetes` |
 | `host_ip` | the address the hostnames should point at |
-| `dns.mode` | `existing` or `internal`; with `domain`, `api_host`, `auth_host` (default `api.<domain>`, `auth.<domain>`), and for `internal` `bind_ip` (compose) and `port` |
+| `dns.mode` | `existing` or `internal`; with `domain`, `api_host`, `auth_host` (default `api.<domain>`, `auth.<domain>`), and for `internal` `bind_ip` and `port` (Docker only; on k3s and Kubernetes the DNS server is a ClusterIP Service on port 53) |
 | `tls.mode` | `existing` (`cert_file`, `key_file`, optional `ca_file`), `letsencrypt` (`email`), `internal` |
 | `postgres.mode` | `bundled` or `external` (`host`, `port`, `user`, `sslmode`; password from `SWARMFORGE_DB_PASSWORD`) |
 | `ports` | `http`, `https` (Docker targets) |

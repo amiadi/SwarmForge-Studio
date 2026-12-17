@@ -134,11 +134,15 @@ def ask_dns(ui: UI, answers: dict) -> None:
                     "Use one of this host's own addresses. It answers only for the zone above."
                 ),
             )
-        dns["port"] = int(
-            ui.ask(
-                "DNS port", str(dns.get("port") or 53), validate=config.valid_port, key="dns.port"
+        if not config.is_kubernetes(answers):
+            dns["port"] = int(
+                ui.ask(
+                    "DNS port",
+                    str(dns.get("port") or 53),
+                    validate=config.valid_port,
+                    key="dns.port",
+                )
             )
-        )
 
 
 def ask_tls(ui: UI, answers: dict) -> None:

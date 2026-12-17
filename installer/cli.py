@@ -151,6 +151,9 @@ def plan_summary(ui: UI, answers: dict) -> None:
         + (
             "your existing DNS (you create the records)"
             if dns["mode"] == "existing"
+            else f"the system's own DNS server for {dns['domain']} on the cluster's own "
+            "address (a ClusterIP; nothing on the host's port 53)"
+            if config.is_kubernetes(answers)
             else f"the system's own DNS server for {dns['domain']} on port {dns['port']}"
         )
     )
@@ -188,7 +191,7 @@ def plan_summary(ui: UI, answers: dict) -> None:
     )
 
 
-def dns_instructions(ui: UI, answers: dict) -> None:
+def dns_instructions(ui: UI, answers: dict, cluster_ip: str | None = None) -> None:
     dns = answers["dns"]
     ip = answers["host_ip"]
     ui.heading("DNS")
@@ -196,6 +199,24 @@ def dns_instructions(ui: UI, answers: dict) -> None:
         ui.info("At your DNS provider, these records must exist:")
         for host in config.public_hosts(answers):
             ui.info(f"  {host}  A  {ip}")
+        return
+    if config.is_kubernetes(answers):
+        # The DNS server is only on the cluster's own address, so it never
+        # takes the host's port 53 (where systemd-resolved and the like
+        # answer the host's own lookups). Nothing on the host is changed.
+        where = cluster_ip or "the cluster IP of the swarmforge-dns Service"
+        ui.info(
+            f"The system's DNS server answers for {dns['domain']} only, at {where} port 53, "
+            "the cluster's own address: reachable from the cluster's nodes, not from "
+            "other machines. Your host's DNS settings were not changed."
+        )
+        ui.info("To use it on a node, for that one zone only (systemd-resolved, e.g.):")
+        ui.info(
+            f"  sudo resolvectl dns <interface> {where} && "
+            f"sudo resolvectl domain <interface> '~{dns['domain']}'"
+        )
+        ui.info("Other machines: add the hostnames to /etc/hosts, or records on your DNS:")
+        ui.info(f"  {ip} {' '.join(config.public_hosts(answers))}")
         return
     server = dns.get("bind_ip") or ip
     port = dns["port"]
@@ -244,6 +265,7 @@ def summary(
     ca: Path | None,
     seed_result: dict | None,
     state: dict | None = None,
+    cluster_ip: str | None = None,
 ) -> None:
     ui.heading("SwarmForge is running")
     ui.info(f"API:      {config.api_url(answers)}   (health: /healthz, /readyz, docs: /docs)")
@@ -283,7 +305,7 @@ def summary(
             f"  sudo cp {ca} /usr/local/share/ca-certificates/swarmforge-ca.crt "
             "&& sudo update-ca-certificates"
         )
-    dns_instructions(ui, answers)
+    dns_instructions(ui, answers, cluster_ip)
     ui.heading("Credentials")
     ui.info(
         f"Kept in {workdir.secrets_file} (mode 0600). Back up the work directory {workdir.path};"
@@ -436,7 +458,11 @@ def run_install(args: argparse.Namespace) -> int:
     state["last_good"] = target.snapshot()
     state["last_install"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     workdir.save_state(state)
-    summary(ui, answers, workdir, ca, seed_result, state)
+    try:
+        cluster_ip = target.dns_address()
+    except (CommandError, OSError):
+        cluster_ip = None
+    summary(ui, answers, workdir, ca, seed_result, state, cluster_ip)
     return EXIT_OK
 
 

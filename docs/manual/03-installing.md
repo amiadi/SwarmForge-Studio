@@ -87,7 +87,10 @@ At the end it prints:
   the system's own DNS zone, add a conditional forwarder for that zone
   on your network's DNS (it prints the line for dnsmasq,
   systemd-resolved and Windows Server), or add the hostnames to
-  `/etc/hosts` on a single machine.
+  `/etc/hosts` on a single machine. On k3s and Kubernetes the DNS server
+  is only on the cluster's own address (it prints that cluster IP), so
+  the host's own DNS keeps working; point a node at it for the zone only,
+  or use `/etc/hosts` on other machines.
 - **Back up the work directory**, above all `secrets.json`: it holds
   the keys that decrypt stored model keys and connector secrets.
 - **Set where alerts go**: until then, firing alerts show only in

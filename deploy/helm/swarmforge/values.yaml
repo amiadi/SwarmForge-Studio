@@ -77,7 +77,13 @@ dns:
   # Address the hostnames resolve to (your ingress / node address).
   targetIP: ""
   service:
-    type: LoadBalancer
+    # ClusterIP: only on the cluster's own address, reachable from the
+    # cluster's nodes. Don't use LoadBalancer on k3s: its ServiceLB takes
+    # port 53 on the node itself, which takes over the host's own DNS
+    # lookups (systemd-resolved on 127.0.0.53) and the host can no longer
+    # resolve names. On a cluster with a real load balancer (MetalLB, a
+    # cloud), LoadBalancer with its own loadBalancerIP is safe.
+    type: ClusterIP
     port: 53
     loadBalancerIP: ""
 

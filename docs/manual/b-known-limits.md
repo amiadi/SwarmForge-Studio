@@ -11,7 +11,7 @@ the same pull request that tests or fixes it.
 | Let's Encrypt certificates on a real server | [Deploying](../deployment/README.md#how-its-tested), chapter 5 |
 | Your own certificate (`tls.mode: existing`) | [Deploying](../deployment/README.md#how-its-tested) |
 | An external Postgres server | [Deploying](../deployment/README.md#how-its-tested) |
-| k3s on a real host, and installing Docker or k3s from scratch | [Deploying](../deployment/README.md#how-its-tested) |
+| k3s on a real host (including that the host still resolves names with the system's DNS as a ClusterIP), and installing Docker or k3s from scratch | [Deploying](../deployment/README.md#how-its-tested) |
 | Upgrading an install made with an older version | chapter 13 |
 | Restoring from a backup | chapter 13 |
 | Rotating encryption keys on an installed system | chapter 8 |

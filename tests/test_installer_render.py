@@ -230,6 +230,12 @@ def test_kubernetes_secret_has_every_key_the_chart_reads():
     assert used <= set(secret["stringData"])
 
 
+def test_the_chart_defaults_to_a_cluster_ip_dns_service():
+    text = (CHART / "values.yaml").read_text()
+    section = text[text.index("\ndns:") : text.index("\napi:")]
+    assert re.search(r"^    type: ClusterIP$", section, re.M)
+
+
 def test_helm_values_match_the_chart_defaults_shape():
     import_values = render.helm_values(answers(target="k3s"), STATE, IMAGES)
     defaults_text = (CHART / "values.yaml").read_text()
@@ -237,6 +243,9 @@ def test_helm_values_match_the_chart_defaults_shape():
         assert re.search(rf"^{top}:", defaults_text, re.M), f"{top} isn't a key in values.yaml"
     assert import_values["dns"]["enabled"] is True
     assert import_values["dns"]["targetIP"] == "192.168.50.10"
+    # Only on the cluster's own address: a LoadBalancer on k3s takes the
+    # node's port 53 and with it the host's own DNS lookups.
+    assert import_values["dns"]["service"] == {"type": "ClusterIP", "port": 53}
     assert import_values["api"]["unlimitedOrgId"] == "123"
 
 

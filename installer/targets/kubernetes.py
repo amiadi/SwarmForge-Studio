@@ -312,6 +312,20 @@ class KubernetesTarget(Target):
                 return address
         return self.answers["host_ip"]
 
+    def dns_address(self) -> str | None:
+        if self.answers["dns"]["mode"] != "internal" or self.run.dry_run:
+            return None
+        address = self.kubectl_out(
+            "-n",
+            self.namespace,
+            "get",
+            "service",
+            "swarmforge-dns",
+            "-o",
+            "jsonpath={.spec.clusterIP}",
+        )
+        return address or None
+
     # -- seed ------------------------------------------------------------
     def read_admin_pat(self) -> str:
         for _ in range(30):

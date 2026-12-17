@@ -89,7 +89,11 @@ jobs:
           # (`! grep` would not stop the step: set -e ignores negated commands.)
           if grep -nE '[0-9]e[+-][0-9]' /tmp/default.yaml; then exit 1; fi
           helm template t "$chart" --set dns.enabled=true --set dns.targetIP=10.0.0.5 \
-            --set ingress.tls.mode=letsencrypt --set ingress.tls.letsencrypt.email=ops@example.com > /dev/null
+            --set ingress.tls.mode=letsencrypt --set ingress.tls.letsencrypt.email=ops@example.com > /tmp/dns.yaml
+          # The DNS server stays on the cluster's own address: a LoadBalancer
+          # on k3s takes the node's port 53 and the host's own DNS lookups.
+          if grep -n 'type: LoadBalancer' /tmp/dns.yaml; then exit 1; fi
+          grep -q 'name: swarmforge-dns' /tmp/dns.yaml
           helm template t "$chart" --set database.bundled=false --set database.host=db.example.com \
             --set database.sslmode=require --set ingress.tls.mode=none > /dev/null
           helm template t "$chart" --set observability.enabled=false > /tmp/noobs.yaml
@@ -454,6 +458,20 @@ jobs:
           org=$(jq -r .seed.org_id ~/.swarmforge/state.json)
           kubectl -n swarmforge get deploy api -o json | jq -e --arg org "$org" \
             '.spec.template.spec.containers[0].env[] | select(.name == "SWARMFORGE_UNLIMITED_ORG_ID") | .value == $org'
+      - name: the system's DNS answers on its cluster IP, not on the node
+        run: |
+          set -eux
+          test "$(kubectl -n swarmforge get svc swarmforge-dns -o jsonpath='{.spec.type}')" = ClusterIP
+          ip=$(kubectl -n swarmforge get svc swarmforge-dns -o jsonpath='{.spec.clusterIP}')
+          # No ServiceLB pod holding a port on the node for it.
+          test -z "$(kubectl -n kube-system get ds -o name | grep swarmforge-dns || true)"
+          kubectl -n swarmforge exec -i deploy/api -c api -- python - "$ip" api.swarmforge.internal \
+            < scripts/dns_query.py | grep -x "$HOST_IP"
+          kubectl -n swarmforge exec -i deploy/api -c api -- python - "$ip" example.com \
+            < scripts/dns_query.py | tee "$RUNNER_TEMP/none.txt"
+          test ! -s "$RUNNER_TEMP/none.txt"
+          # The runner's own DNS still works after the install.
+          getent hosts github.com
       - name: one sign-in for Grafana and the Temporal UI works
         run: |
           set -eu

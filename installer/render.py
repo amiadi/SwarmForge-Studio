@@ -303,7 +303,11 @@ def helm_values(
             "enabled": True,
             "zone": answers["dns"]["domain"],
             "targetIP": target_ip or answers["host_ip"],
-            "service": {"type": "LoadBalancer", "port": int(answers["dns"]["port"])},
+            # Only on the cluster's own address: a LoadBalancer on k3s
+            # (ServiceLB) takes port 53 on the node itself, which takes
+            # over the host's own DNS lookups (systemd-resolved on
+            # 127.0.0.53) and leaves the host unable to resolve names.
+            "service": {"type": "ClusterIP", "port": 53},
         }
     return values
 
