@@ -8,6 +8,10 @@ Three kinds:
   person who starts the run has connected (Slack, Confluence), and
   `connected:*`, every service they connected (app/integrations/
   runtime.py).
+- `email`: `email_send`, `email_list`, `email_read`, which work with the
+  mail account saved for the org (app/tools/mail.py). They're listed
+  whether or not one is saved; a run that asks for them without one fails
+  with a message saying so.
 
 Each entry says whether the caller's org tool policy allows it
 (`allowed`, with the reason when it doesn't), checked the same way a
@@ -33,13 +37,14 @@ from app.integrations.runtime import CONNECTED_PREFIX
 from app.security import tool_policy_store
 from app.security.tool_policy import check_requested_names
 from app.tools.catalog import STALE_AFTER
+from app.tools.mail import TOOL_INFO as EMAIL_TOOL_INFO
 
 router = APIRouter(prefix="/v1/tools", tags=["tools"], dependencies=[Depends(limit_api_requests)])
 
 
 class ToolRead(BaseModel):
     name: str
-    kind: str  # "tool" | "connected"
+    kind: str  # "tool" | "connected" | "email"
     description: str
     permissions: list[str] = []
     parameters: dict = {}
@@ -73,6 +78,7 @@ async def list_tools(
     entries = (
         await session.scalars(select(ToolCatalogEntry).order_by(ToolCatalogEntry.name))
     ).all()
+    listed = {entry.name for entry in entries}
     for entry in entries:
         seen_at = (
             entry.seen_at if entry.seen_at.tzinfo else entry.seen_at.replace(tzinfo=timezone.utc)
@@ -88,6 +94,21 @@ async def list_tools(
                 allowed=reason is None,
                 refusal=reason,
                 stale=now - seen_at > STALE_AFTER,
+            )
+        )
+    for name, (description, parameters, permissions) in EMAIL_TOOL_INFO.items():
+        if name in listed:
+            continue  # a worker's own tool of that name wins, as in a run
+        reason = refusal(name, sorted(permissions))
+        tools.append(
+            ToolRead(
+                name=name,
+                kind="email",
+                description=description,
+                permissions=sorted(permissions),
+                parameters=parameters,
+                allowed=reason is None,
+                refusal=reason,
             )
         )
     for provider, cls in PROVIDER_CLASSES.items():

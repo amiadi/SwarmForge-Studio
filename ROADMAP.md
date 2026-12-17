@@ -341,8 +341,13 @@ Details and the known limits are in [docs/security](docs/security/README.md).
     Schedules; pause, resume, run now; a firing is skipped while the
     last run is still going. Checked against a real Temporal in CI and
     on the test install.
-- Next in stage 3: email tools for agents (send mail, read a mailbox),
-  teams and permissions and personal API keys; a real On-Prem install on the test host; an
+  - Email tools for agents (`email_send`, `email_list`, `email_read`)
+    with one mailbox per org or personal space (`/v1/mail-account`, the
+    web interface's Mail page): sending only to an allowed list of
+    addresses and domains, reading read-only, every send in the audit
+    log. Tested against simulated mail servers.
+- Next in stage 3: teams and permissions and personal API keys; a real
+  On-Prem install on the test host; an
   organization's own identity system (Entra ID, ADFS, LDAP) set by its
   admin; sign-up and onboarding (no payment).
 - Later: billing/metering, usage dashboards and quotas per team, a

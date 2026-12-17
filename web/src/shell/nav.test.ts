@@ -10,6 +10,7 @@ describe("visibleNav", () => {
       "/runs",
       "/keys",
       "/connections",
+      "/mail",
     ]);
   });
 

@@ -38,6 +38,7 @@ from app.api.routers import (
     admin,
     connections,
     deployment,
+    mail,
     members,
     model_credentials,
     runs,
@@ -95,6 +96,7 @@ app.include_router(runs.router)
 app.include_router(schedules.router)
 app.include_router(connections.router)
 app.include_router(model_credentials.router)
+app.include_router(mail.router)
 app.include_router(members.router)
 app.include_router(webhooks.router)
 app.include_router(integrations_router.router)

@@ -594,3 +594,125 @@ class MemberHandedOver(BaseModel):
 class MemberInvitationSent(BaseModel):
     user_id: str
     invite_link: str | None = None
+
+
+# -- mail account (email tools) ------------------------------------------------
+_HOST_RE = re.compile(r"[A-Za-z0-9]([A-Za-z0-9.-]{0,253}[A-Za-z0-9])?")
+_ADDRESS_RE = re.compile(r"[^@\s<>,;]+@[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?")
+_DOMAIN_ENTRY_RE = re.compile(r"@[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,}")
+
+MailSecurity = Literal["starttls", "tls", "none"]
+MAX_ALLOWED_RECIPIENTS = 200
+
+
+def _check_host(value: str | None, field: str) -> str | None:
+    if value is None:
+        return None
+    value = value.strip().lower()
+    if not value:
+        return None
+    if not _HOST_RE.fullmatch(value):
+        raise ValueError(f"{field} must be a host name or address, e.g. smtp.example.com")
+    return value
+
+
+def _check_address(value: str, field: str) -> str:
+    value = value.strip()
+    if not _ADDRESS_RE.fullmatch(value):
+        raise ValueError(f"{field} must be an email address, e.g. agents@example.com")
+    return value
+
+
+def normalize_allowed_recipients(values: list[str]) -> list[str]:
+    """Exact addresses and `@domain` entries, lower-cased, without
+    duplicates, in the order given."""
+    seen: list[str] = []
+    for raw in values:
+        entry = raw.strip().lower()
+        if not entry:
+            continue
+        if entry.startswith("@"):
+            if not _DOMAIN_ENTRY_RE.fullmatch(entry):
+                raise ValueError(f"{raw!r} isn't a domain entry; write it as @example.com")
+        elif not _ADDRESS_RE.fullmatch(entry):
+            raise ValueError(f"{raw!r} isn't an email address or an @domain entry")
+        if entry not in seen:
+            seen.append(entry)
+    if len(seen) > MAX_ALLOWED_RECIPIENTS:
+        raise ValueError(f"at most {MAX_ALLOWED_RECIPIENTS} allowed recipients")
+    return seen
+
+
+class MailAccountWrite(BaseModel):
+    """The scope's mailbox for the email tools (PUT /v1/mail-account).
+    `password` is write-only: leave it out to keep the saved one."""
+
+    from_address: str = Field(max_length=320)
+    display_name: str | None = Field(default=None, max_length=200)
+    username: str | None = Field(default=None, max_length=320)
+    password: str | None = Field(default=None, min_length=1, max_length=1000)
+    smtp_host: str = Field(max_length=255)
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_security: MailSecurity = "starttls"
+    send_enabled: bool = True
+    allowed_recipients: list[str] = Field(default_factory=list)
+    imap_host: str | None = Field(default=None, max_length=255)
+    imap_port: int = Field(default=993, ge=1, le=65535)
+    imap_security: MailSecurity = "tls"
+    imap_folder: str = Field(default="INBOX", min_length=1, max_length=200)
+    read_enabled: bool = False
+
+    @model_validator(mode="after")
+    def _check_values(self) -> "MailAccountWrite":
+        self.from_address = _check_address(self.from_address, "from_address")
+        self.display_name = (self.display_name or "").strip() or None
+        self.username = (self.username or "").strip() or self.from_address
+        host = _check_host(self.smtp_host, "smtp_host")
+        if not host:
+            raise ValueError("smtp_host is required")
+        self.smtp_host = host
+        self.imap_host = _check_host(self.imap_host, "imap_host")
+        self.imap_folder = self.imap_folder.strip() or "INBOX"
+        self.allowed_recipients = normalize_allowed_recipients(self.allowed_recipients)
+        if self.read_enabled and not self.imap_host:
+            raise ValueError("imap_host is required to read mail")
+        return self
+
+
+class MailAccountRead(BaseModel):
+    """Never carries the password: only whether there is one and a hint."""
+
+    id: str
+    org_id: str
+    from_address: str
+    display_name: str | None
+    username: str
+    has_password: bool
+    secret_hint: str | None
+    smtp_host: str
+    smtp_port: int
+    smtp_security: str
+    send_enabled: bool
+    allowed_recipients: list[str]
+    imap_host: str | None
+    imap_port: int
+    imap_security: str
+    imap_folder: str
+    read_enabled: bool
+    created_by: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class MailCheckSide(BaseModel):
+    ok: bool
+    error: str | None = None
+
+
+class MailAccountCheck(BaseModel):
+    """POST /v1/mail-account/check: SMTP (sign-in only, nothing is sent)
+    and IMAP (sign-in and opening the folder read-only). A side that
+    isn't set up is None."""
+
+    smtp: MailCheckSide
+    imap: MailCheckSide | None = None

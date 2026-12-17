@@ -21,6 +21,8 @@ passed through the same redaction as logs.
 | `schedule.create`, `schedule.update`, `schedule.delete` | Someone adds, changes, pauses, resumes or deletes a swarm's schedule (name, task, timing, time zone, model key id, on or paused) |
 | `schedule.fire` | A schedule fires. Written by the system (actor `schedule:<id>`): `success` with the run it started, or `failure` / `denied` with why it started none (no saved model key, the last run still going, the tool policy) |
 | `connection.create`, `connection.delete` | An org connector is added or removed |
+| `mail_account.update`, `mail_account.delete` | An admin saves or deletes the space's mailbox for the email tools (from address, servers, how many allowed recipients, whether sending and reading are on, whether the password changed; never the password) |
+| `email.send` | An agent's `email_send` call. Written by the system (actor `run:<id>`) with the agent, recipients, subject and body length (never the body): `success`, `denied` when it was refused (a recipient not on the allowed list, sending turned off) with the reason, or `failure` when the server didn't take it |
 | `integration.connect_start`, `integration.connect`, `integration.disconnect` | A user starts, completes or removes a personal connection |
 | `webhook.run_start` | A webhook starts a run, or fails to |
 | `webhook.signature_invalid` | A GitHub or Slack request fails its signature check |

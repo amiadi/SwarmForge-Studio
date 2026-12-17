@@ -8,7 +8,9 @@ What an agent can ask for in `tool_names`, besides tools registered with
 - `"connected:<provider>"`, e.g. `"connected:confluence"` — every tool
   that service offers;
 - `"connected:*"` — every tool of every service the owner has connected
-  (no error if they've connected none).
+  (no error if they've connected none);
+- `"email_send"`, `"email_list"`, `"email_read"` — the email tools, built
+  from the mail account saved for the run's scope (app/tools/mail.py).
 
 The run's owner is the user who started it (`owner_user_id`, carried in
 `SwarmWorkflowInput` as a plain id). Their tokens are never put in the
@@ -17,6 +19,8 @@ activity, straight from the encrypted store. A run with no owner — one
 started by an inbound webhook — can't use personal tools.
 """
 
+import asyncio
+import logging
 from collections.abc import Sequence
 
 from temporalio.exceptions import ApplicationError
@@ -24,6 +28,12 @@ from temporalio.exceptions import ApplicationError
 from app.integrations.base import OAuthExchangeError
 from app.integrations.registry import PROVIDER_CLASSES, provider_for_tool
 from app.tools import ToolSpec, get_tool, registered_tool_names
+from app.tools.mail import EMAIL_TOOL_NAMES
+
+logger = logging.getLogger(__name__)
+
+# How long an email tool waits for its audit row to be written.
+AUDIT_TIMEOUT_SECONDS = 10.0
 
 CONNECTED_PREFIX = "connected:"
 ALL_CONNECTED = f"{CONNECTED_PREFIX}*"
@@ -55,14 +65,23 @@ def _wanted_providers(tool_names: Sequence[str]) -> tuple[set[str], bool]:
 
 
 async def resolve_agent_tools(
-    tool_names: Sequence[str], owner_user_id: str | None
+    tool_names: Sequence[str],
+    owner_user_id: str | None,
+    org_id: str | None = None,
+    run_id: str | None = None,
+    agent: str | None = None,
 ) -> tuple[ToolSpec, ...]:
+    """`org_id` is the run's scope (`org_id`, or `personal:<user>` for a
+    user without an org); the email tools need it, nothing else does."""
+    static = set(registered_tool_names())
     wanted, wildcard = _wanted_providers(tool_names)
     connected_tools: dict[str, ToolSpec] = {}
     if wanted or wildcard:
         connected_tools = await _connected_tools(owner_user_id, wanted, wildcard)
+    email_wanted = [n for n in tool_names if n in EMAIL_TOOL_NAMES and n not in static]
+    if email_wanted:
+        connected_tools.update(await _email_tools(org_id, run_id, agent, email_wanted))
 
-    static = set(registered_tool_names())
     resolved: dict[str, ToolSpec] = {}
     for name in tool_names:
         if name in static:
@@ -122,3 +141,58 @@ async def _connected_tools(
             for tool in provider.build_tools(access_token, service.account_of(connection)):
                 tools[tool.name] = tool
     return tools
+
+
+async def _email_tools(
+    org_id: str | None, run_id: str | None, agent: str | None, wanted: list[str]
+) -> dict[str, ToolSpec]:
+    if not org_id:
+        raise ApplicationError(
+            "the email tools need the run's org (or personal scope), and this run has none",
+            non_retryable=True,
+        )
+    from app.api import mail_accounts
+    from app.api.db import get_session_factory
+    from app.api.secrets import SecretsNotConfiguredError
+    from app.security.audit import ACTOR_SYSTEM, record_event
+    from app.tools.mail import build_email_tools
+
+    async with get_session_factory()() as session:
+        account = await mail_accounts.find_for_scope(session, org_id)
+        if account is None:
+            raise ApplicationError(
+                "this org has no mail account saved, so it can't use the email tools; "
+                "an admin can add one on the Mail page (PUT /v1/mail-account)",
+                non_retryable=True,
+            )
+        try:
+            settings = mail_accounts.to_settings(account)
+        except SecretsNotConfiguredError as exc:
+            raise ApplicationError(
+                "the worker has no secrets key (SWARMFORGE_SECRETS_KEYS), so it can't read "
+                "the saved mail password",
+                non_retryable=True,
+            ) from exc
+
+    # The tools run in a worker thread; their audit rows are written on this
+    # loop, the activity's, and the thread waits for them.
+    loop = asyncio.get_running_loop()
+    actor_id = f"run:{run_id}" if run_id else None
+
+    def audit(outcome: str, details: dict) -> None:
+        event = record_event(
+            org_id=settings.org_id,
+            action="email.send",
+            outcome=outcome,
+            actor_type=ACTOR_SYSTEM,
+            actor_id=actor_id,
+            resource_type="mail_account",
+            resource_id=settings.account_id,
+            details={"run_id": run_id, "agent": agent, **details},
+        )
+        try:
+            asyncio.run_coroutine_threadsafe(event, loop).result(timeout=AUDIT_TIMEOUT_SECONDS)
+        except Exception:  # noqa: BLE001 - the mail went (or not) either way
+            logger.exception("couldn't write the email.send audit row for run %s", run_id)
+
+    return {tool.name: tool for tool in build_email_tools(settings, audit, wanted)}

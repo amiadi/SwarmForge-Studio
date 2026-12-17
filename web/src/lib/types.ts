@@ -70,12 +70,47 @@ export interface RunEvent {
 
 export interface Tool {
   name: string;
-  kind: "tool" | "connected";
+  kind: "tool" | "connected" | "email";
   description: string;
   permissions: string[];
   allowed: boolean;
   refusal: string | null;
   stale: boolean;
+}
+
+export type MailSecurity = "starttls" | "tls" | "none";
+
+export interface MailAccount {
+  id: string;
+  org_id: string;
+  from_address: string;
+  display_name: string | null;
+  username: string;
+  has_password: boolean;
+  secret_hint: string | null;
+  smtp_host: string;
+  smtp_port: number;
+  smtp_security: MailSecurity;
+  send_enabled: boolean;
+  allowed_recipients: string[];
+  imap_host: string | null;
+  imap_port: number;
+  imap_security: MailSecurity;
+  imap_folder: string;
+  read_enabled: boolean;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MailCheckSide {
+  ok: boolean;
+  error: string | null;
+}
+
+export interface MailCheck {
+  smtp: MailCheckSide;
+  imap: MailCheckSide | null;
 }
 
 export interface ModelKey {
