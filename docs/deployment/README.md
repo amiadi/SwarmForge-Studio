@@ -145,7 +145,11 @@ installer prints the exact line for dnsmasq and Windows Server), or add
 the hostnames (three with Grafana) to `/etc/hosts` on a single machine.
 
 - **Docker:** it listens on one address you choose, port 53 by default
-  (so it doesn't collide with a local resolver on 127.0.0.53).
+  (so it doesn't collide with a local resolver on 127.0.0.53). A re-run
+  that adds or removes a name (Grafana, the Temporal UI, the test
+  Keycloak) raises the zone's serial and restarts the DNS server, so the
+  new name answers as soon as the installer ends; a re-run that changes
+  nothing leaves it running.
 - **k3s and Kubernetes:** it's a ClusterIP Service on port 53, on the
   cluster's own address only (the installer prints the cluster IP at the
   end). If you also want computers on your network to ask it, answer yes
