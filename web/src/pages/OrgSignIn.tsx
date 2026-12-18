@@ -228,7 +228,8 @@ function ProviderRow({ provider, onChanged }: { provider: OrgIdentityProvider; o
           <small role="status" className={oidcCheck.data.ok ? "" : "bad"}>
             {oidcCheck.data.ok
               ? t("idpCheckOk", { host: oidcCheck.data.sign_in_host ?? "" })
-              : t("checkFail", { error: oidcCheck.data.reason ?? "" })}
+              : t("checkFail", { error: oidcCheck.data.reason ?? "" }) +
+                (/address is denied/.test(oidcCheck.data.reason ?? "") ? ` ${t("idpCheckInternal")}` : "")}
           </small>
         )}
       </div>

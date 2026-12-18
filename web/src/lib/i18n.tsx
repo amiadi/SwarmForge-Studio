@@ -739,6 +739,10 @@ export const S = {
   idpTestExisting: ["כבר יש לו משתמש כאן.", "They already have a user here."],
   idpTestNew: ["בכניסה הראשונה ייווצר לו משתמש.", "Their user will be created on first sign-in."],
   idpCheckOk: ["עובד: הכניסה עוברת ל-{host}", "Works: sign-in goes to {host}"],
+  idpCheckInternal: [
+    "הספק נמצא ברשת הפנימית: מנהל המערכת צריך להוסיף את הכתובת שלו להתקנה (org_sign_in.internal_networks).",
+    "The provider is inside your network: the system admin needs to add its address to the install (org_sign_in.internal_networks).",
+  ],
   idpConfirmRemove: [
     "לנתק את {name}? מי שנכנס דרכו לא יוכל להיכנס כך יותר.",
     "Disconnect {name}? People who sign in through it won't be able to any more.",

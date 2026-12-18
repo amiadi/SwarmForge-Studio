@@ -64,6 +64,22 @@ describe("sign-in page", () => {
     expect(screen.getByText("ldaps://dc1.acme.example:636 · DC=acme,DC=example")).toBeInTheDocument();
   });
 
+  it("says when an OIDC provider inside the network isn't allowed yet", async () => {
+    const KC = { ...AD, id: "idp-2", name: "Acme Keycloak", kind: "oidc", details: { issuer: "https://sso.acme.example/realms/acme" } };
+    mockApi({
+      ...SIGNED_IN,
+      "/v1/org/identity": { ...IDENTITY, providers: [KC] },
+      "/v1/org/identity/providers/idp-2/test": {
+        ok: false,
+        reason: "Discovery has failed: dial tcp 10.20.0.15:443: address is denied by '10.0.0.0/8'",
+        sign_in_host: null,
+      },
+    });
+    renderAt("/sign-in");
+    await userEvent.click(await screen.findByRole("button", { name: "Check" }));
+    expect(await screen.findByText(/org_sign_in\.internal_networks/)).toBeInTheDocument();
+  });
+
   it("tests the directory with a person's user name and password", async () => {
     const tested = vi.fn();
     mockApi({
