@@ -141,8 +141,12 @@ class FakeZitadel:
             del self.idps[idp_id]
             return httpx.Response(200, json={})
         if path == "/management/v1/policies/login" and method == "GET":
-            policy = self._policy(org)
-            return httpx.Response(200, json={"policy": policy, "isDefault": policy["isDefault"]})
+            # Like Zitadel: booleans that are false are left out.
+            policy = {k: v for k, v in self._policy(org).items() if v is not False}
+            out: dict = {"policy": policy}
+            if policy.get("isDefault"):
+                out["isDefault"] = True
+            return httpx.Response(200, json=out)
         if path == "/management/v1/policies/login" and method == "POST":
             if org in self.custom:
                 return httpx.Response(409, json={"message": "exists"})

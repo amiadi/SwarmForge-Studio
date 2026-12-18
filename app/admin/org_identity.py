@@ -262,7 +262,9 @@ class OrgIdentity:
         the deployment's default applies)."""
         _, body = await self._call("GET", "/management/v1/policies/login")
         policy = dict(body.get("policy") or {})
-        is_default = bool(body.get("isDefault", policy.get("isDefault", True)))
+        # Zitadel's JSON leaves out booleans that are false, so a missing
+        # isDefault means the org has its own settings.
+        is_default = bool(body.get("isDefault") or policy.get("isDefault"))
         return policy, not is_default
 
     async def _on_login_page(self) -> set[str]:
