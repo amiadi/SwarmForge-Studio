@@ -137,6 +137,12 @@ affected: the sign-in service reaches it wherever it is.
 An organization can use both kinds at once, for example its own
 Keycloak inside the network and Entra ID for partners.
 
+The development stack (`docker-compose.yml` at the repository root) is
+open wider for now, for development and testing: its Zitadel may call any
+private address, so providers on the LAN and test stand-ins work without
+a list. Loopback and link-local addresses stay closed there too. This
+will be narrowed to the installed system's rule in a later stage.
+
 ## Who comes in, and with what role
 
 A new provider goes on the org's login page at once. Someone who signs
