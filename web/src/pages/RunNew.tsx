@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { atLeast, levelOf, roleLevel } from "../lib/access";
 import { api } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { useSession } from "../lib/session";
@@ -14,11 +15,14 @@ export function RunNew() {
   const client = useQueryClient();
   const [params] = useSearchParams();
   const swarms = useQuery({ queryKey: ["swarms"], queryFn: () => api<Swarm[]>("/v1/swarms") });
+  // Only the swarms the caller may run.
+  const fallback = roleLevel(session.canEdit, session.isAdmin);
+  const runnable = (swarms.data ?? []).filter((s) => atLeast(levelOf(s, fallback), "run"));
   const keys = useQuery({ queryKey: ["keys"], queryFn: () => api<ModelKey[]>("/v1/model-credentials") });
   const [swarmId, setSwarmId] = useState(params.get("swarm") ?? "");
   const [task, setTask] = useState("");
   const [keyId, setKeyId] = useState("");
-  const chosen = swarmId || swarms.data?.[0]?.id || "";
+  const chosen = swarmId || runnable[0]?.id || "";
 
   const start = useMutation({
     mutationFn: () =>
@@ -35,7 +39,7 @@ export function RunNew() {
   return (
     <div className="wrap">
       <PageHead title={t("newRun")} crumb={{ to: "/runs", label: t("runsTitle") }} />
-      {!session.canEdit && <div className="note">{t("readOnly")}</div>}
+      {swarms.data?.length !== 0 && runnable.length === 0 && <div className="note">{t("noRunnableSwarms")}</div>}
       {swarms.data?.length === 0 ? (
         <div className="panel">
           <p className="empty">{t("noSwarms")}</p>
@@ -54,7 +58,7 @@ export function RunNew() {
             <div className="field">
               <label className="l" htmlFor="run-swarm">{t("swarm")}</label>
               <select id="run-swarm" className="in" value={chosen} onChange={(e) => setSwarmId(e.target.value)}>
-                {(swarms.data ?? []).map((s) => (
+                {runnable.map((s) => (
                   <option key={s.id} value={s.id}>{s.name}</option>
                 ))}
               </select>
@@ -82,7 +86,7 @@ export function RunNew() {
               onChange={(e) => setTask(e.target.value)}
             />
           </div>
-          <button className="btn pri" type="submit" disabled={!session.canEdit || !task.trim() || !chosen || start.isPending}>
+          <button className="btn pri" type="submit" disabled={runnable.length === 0 || !task.trim() || !chosen || start.isPending}>
             {t("startRun")}
           </button>
         </form>

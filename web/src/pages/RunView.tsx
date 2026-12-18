@@ -2,12 +2,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import { atLeast, levelOf, roleLevel } from "../lib/access";
 import { api, ApiError, streamEvents } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import type { Key } from "../lib/i18n";
 import { RichText, textDir } from "../lib/richtext";
 import { useSession } from "../lib/session";
-import type { Run, RunEvent } from "../lib/types";
+import type { Run, RunEvent, Swarm } from "../lib/types";
 import { ErrorNote, isActive, Loading, PageHead, StatusBadge } from "./common";
 import { CopyButton } from "./CopyButton";
 
@@ -67,6 +68,8 @@ function useRunStream(runId: string, initial: Run | undefined) {
   const lastId = useRef(0);
   const active = initial ? isActive(initial.status) : false;
   const loaded = Boolean(initial);
+  // Without the trace only the run's own updates come (app/api/routers/runs.py).
+  const hidden = initial?.trace_visible === false;
 
   useEffect(() => {
     if (!loaded) return;
@@ -79,6 +82,7 @@ function useRunStream(runId: string, initial: Run | undefined) {
     };
     (async () => {
       if (!active) {
+        if (hidden) return;
         apply(await api<RunEvent[]>(`/v1/runs/${runId}/timeline`, { signal: controller.signal }));
         return;
       }
@@ -113,7 +117,7 @@ function useRunStream(runId: string, initial: Run | undefined) {
       stopped = true;
       controller.abort();
     };
-  }, [runId, loaded, active, client]);
+  }, [runId, loaded, active, hidden, client]);
 
   return { events, streaming };
 }
@@ -126,6 +130,13 @@ export function RunView() {
   const client = useQueryClient();
   const run = useQuery({ queryKey: ["run", id], queryFn: () => api<Run>(`/v1/runs/${id}`) });
   const { events, streaming } = useRunStream(id, run.data);
+  const swarmId = run.data?.swarm_id;
+  const swarm = useQuery({
+    queryKey: ["swarm-of-run", swarmId],
+    queryFn: () => api<Swarm>(`/v1/swarms/${swarmId}`),
+    enabled: Boolean(swarmId),
+    retry: false,
+  });
   const stop = useMutation({
     mutationFn: () => api<Run>(`/v1/runs/${id}/cancel`, { method: "POST" }),
     onSuccess: (data) => {
@@ -138,6 +149,9 @@ export function RunView() {
   if (!run.data) return <div className="wrap"><ErrorNote error={run.error} onRetry={() => run.refetch()} /></div>;
   const r = run.data;
   const mineRun = r.started_by && r.started_by === session.me?.user_id;
+  // Stopping your own run needs run on the swarm; anyone's needs edit.
+  const level = levelOf(swarm.data, swarm.isError ? null : roleLevel(session.canEdit, session.isAdmin));
+  const canStop = atLeast(level, mineRun ? "run" : "edit");
   return (
     <div className="wrap">
       <PageHead
@@ -156,7 +170,7 @@ export function RunView() {
           </>
         }
       >
-        {isActive(r.status) && session.canEdit && (
+        {isActive(r.status) && canStop && (
           <button
             className="btn danger"
             disabled={stop.isPending}
@@ -182,7 +196,11 @@ export function RunView() {
             <h2 className="grow">{t("steps")}</h2>
             {streaming && <span className="badge ok live">{t("live")}</span>}
           </div>
-          {events.length === 0 && <p className="empty">{t("noEvents")}</p>}
+          {r.trace_visible === false ? (
+            <div className="note">{t("traceHidden")}</div>
+          ) : (
+            events.length === 0 && <p className="empty">{t("noEvents")}</p>
+          )}
           <ol className="list" aria-live="polite">
             {events.map((event) => {
               const body = eventBody(event);

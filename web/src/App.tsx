@@ -20,6 +20,7 @@ import { RunView } from "./pages/RunView";
 import { Runs } from "./pages/Runs";
 import { SwarmEdit } from "./pages/SwarmEdit";
 import { Swarms } from "./pages/Swarms";
+import { TeamView, Teams } from "./pages/Teams";
 import { ToolPolicy } from "./pages/ToolPolicy";
 import { Layout } from "./shell/Layout";
 
@@ -176,6 +177,8 @@ export function AppRoutes() {
         <Route path="connections" element={<Connections />} />
         <Route path="mail" element={<Mail />} />
         <Route path="account" element={<Account />} />
+        <Route path="teams" element={<Teams />} />
+        <Route path="teams/:id" element={<TeamView />} />
         <Route path="members" element={<OrgAdmin><Members /></OrgAdmin>} />
         <Route path="policy" element={<OrgAdmin><ToolPolicy /></OrgAdmin>} />
         <Route path="audit" element={<OrgAdmin><Audit /></OrgAdmin>} />

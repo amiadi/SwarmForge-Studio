@@ -32,7 +32,7 @@ the same pull request that tests or fixes it.
 
 | Item | Planned in |
 | --- | --- |
-| The web interface's teams and permissions, an organization's own identity system, sign-up | stage 3, chapter 11 |
+| An organization's own identity system, sign-up | stage 3, chapter 11 |
 | The admin area in the same interface, replacing `/admin/deployment` | stage 4, chapter 12 |
 | Installer and Helm settings for personal connections (Slack and Atlassian apps) | chapter 7 |
 | Installer and Helm settings for most API and worker tuning variables | chapter 8 |
@@ -59,8 +59,9 @@ the same pull request that tests or fixes it.
   then paused at its next firing (chapter 6).
 - Deleting a swarm needs `own`. On swarms made before teams, an
   `editor` could delete and now can't; an `admin` can (chapter 6).
-- The web interface doesn't show teams or a swarm's access yet; they
-  are managed through the API (chapter 6).
+- A team maintainer who isn't an org admin adds members by user id,
+  because only admins may list the organization's members; the
+  interface shows ids rather than names to them (chapter 11).
 - A personal API key's role is fixed when it's made. A change made
   directly in Zitadel's console (a lower role, a deactivated or deleted
   user) stops the key on its next use, or within about a minute when

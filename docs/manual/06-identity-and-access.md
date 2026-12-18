@@ -128,6 +128,9 @@ without an owner team and drops its grants.
 When a member is removed from the org, they are also taken off every
 team, their grants go, and any swarm they sponsored loses its sponsor.
 
+In the web interface, teams are on the **Teams** page and a swarm's
+access is on its own page (chapter 11).
+
 ### The API
 
 | Endpoint | Who |

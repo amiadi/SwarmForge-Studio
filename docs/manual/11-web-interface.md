@@ -105,12 +105,53 @@ so no change is lost silently. **Delete** is refused while the swarm
 has runs that are still going.
 
 Who sees each swarm, and how far they may go with it, is set per swarm
-(chapter 6, "Teams and access to each swarm"). A swarm you make here is
-private to you and the org's admins until you share it; for now that's
-done through the API, and the pages for teams and a swarm's access come
-next. A swarm you don't reach doesn't show in the lists, and a run's
-step-by-step trace shows only to people at `edit` and to whoever
-started the run.
+(chapter 6, "Teams and access to each swarm"). In an organization the
+new-swarm form has an **Who reaches this swarm** section:
+
+- **Visibility**: **Private** (the default: you, the owner team, people
+  given access and the org's admins), **Whole organization** (everyone,
+  at the level chosen in **Level for everyone**: View, Run, Edit, or
+  by role), or **Restricted** (only people given access and you; the
+  admins get in only by a logged join);
+- **Owner team**: one of your teams (an admin may pick any team).
+  Its members can edit the swarm and its maintainers own it.
+
+The list marks each swarm's visibility and your level on it. A swarm
+you don't reach doesn't show at all. **Run** shows from `run` up,
+editing from `edit` (below that the page says you can only view it),
+and **Delete** only at `own`.
+
+A saved swarm's page has the same section, which shows your level, and
+under **Why** each thing that gives it to you (a grant, being its
+sponsor, the owner team, the org's default, being an admin); if your
+role in the organization holds you lower, it says so. Someone at `own`
+also sees:
+
+- the visibility, the level for everyone, the owner team and the
+  sponsor, to change;
+- **Grants**: who was given access, at what level, until when, why and
+  by whom, each with **Revoke**; expired ones are marked;
+- **Give access**: to a person, a team or the whole organization, at a
+  level no higher than your own, until a chosen day (or with no end
+  date), with a reason;
+- **Show who actually reaches it**: each person's level and where it
+  comes from, and the level everyone else in the organization gets.
+
+An org admin's **Swarms** page also lists **Restricted swarms** they
+don't reach; **Join** asks for a reason, and the join is in the
+**Audit log**.
+
+A run's step-by-step trace shows only to people at `edit` and to
+whoever started the run. Anyone else sees the task and the result,
+with a note saying why the steps don't show, and **Stop run** shows
+to them only when they started the run. **New run** offers only the
+swarms you may run.
+
+On a swarm's schedules, someone at `run` adds schedules and manages
+their own, and someone at `edit` manages everyone's. Editing a
+schedule someone else made offers **From now on, run this schedule as
+me**: a schedule runs as whoever made it, and is paused when that
+person can no longer run the swarm.
 
 ## Schedules
 
@@ -255,6 +296,22 @@ anything and shows, for each, whether it works or what went wrong.
 after saving: the page shows only a hint, and saving without typing a
 new password keeps the old one. Members who aren't admins see the
 settings without being able to change them.
+
+## Teams
+
+**Teams**, under **Organization** in the menu, lists the
+organization's teams, how many members each has, how many swarms it
+owns, and whether you're in it. Everyone in the organization sees it.
+An org admin makes a team with **New team** (a name and a
+description) and deletes one on its page; deleting it takes away the
+access given to it, and the swarms it owned are left without an owner
+team.
+
+A team's page lists its members, with its maintainers marked. Its
+maintainers and the org admins rename the team, add members (an admin
+picks from the organization's members; a maintainer types a user id),
+make a member a maintainer or a maintainer a member, and remove
+members. Anyone can leave a team. The personal space has no teams.
 
 ## The organization pages
 
@@ -464,13 +521,19 @@ the API; see `web/README.md`.
   7. On a swarm, add a schedule for two minutes from now with a saved
      key, see its next run, wait for the run (marked **Scheduled** in
      **Runs**), then pause it and delete it.
+  8. As an admin, make a team and add an editor to it. As that
+     editor, make a private swarm with the team as owner; check a
+     viewer doesn't see it, give the viewer `run` until tomorrow, and
+     check the viewer can run it but sees only the result, not the
+     steps.
 
 `scripts/check_web.sh` runs these checks by script after an install,
 in CI (compose, Swarm, k3d) and on lab-station: the page and its
 security headers, a real sign-in through the installation's Zitadel,
 the API calls behind each page, a swarm's schedules (one that fires
 every minute is fired by the real Temporal and handled by the worker,
-then paused and deleted with its swarm), the account page, and, with the same
+then paused and deleted with its swarm), that a new swarm is private and
+owned by its creator and that an editor can't make a team, the account page, and, with the same
 user made an org admin, the organization pages: inviting, changing a
 role, the tool policy (put back as it was), adding and removing
 webhooks, the audit log and its chain, and handing over the admin

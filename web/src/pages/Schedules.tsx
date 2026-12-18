@@ -5,10 +5,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { atLeast } from "../lib/access";
 import { api } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import type { Key, Lang } from "../lib/i18n";
-import type { ModelKey, Run, Schedule, ScheduleKind, ScheduleSpec } from "../lib/types";
+import { useSession } from "../lib/session";
+import type { ModelKey, Run, Schedule, ScheduleKind, ScheduleSpec, SwarmLevel } from "../lib/types";
 import { ErrorNote, StatusBadge } from "./common";
 
 const KINDS: ScheduleKind[] = ["once", "daily", "weekly", "monthly", "cron"];
@@ -137,6 +139,9 @@ function ScheduleForm({
   const client = useQueryClient();
   const [draft, setDraft] = useState<Draft>(editing ? draftOf(editing) : blankDraft());
   const [daysError, setDaysError] = useState(false);
+  const session = useSession();
+  const someoneElses = Boolean(editing && editing.created_by && editing.created_by !== session.me?.user_id);
+  const [runAsMe, setRunAsMe] = useState(false);
   const zones = timeZones();
   const names = weekdayNames(lang);
   const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }));
@@ -149,6 +154,7 @@ function ScheduleForm({
         spec: specOf(draft),
         timezone: draft.timezone.trim(),
         credential_id: draft.credential_id || null,
+        ...(runAsMe ? { run_as_me: true } : {}),
       };
       return editing
         ? api<Schedule>(`/v1/swarms/${swarmId}/schedules/${editing.id}`, { method: "PATCH", body })
@@ -260,6 +266,12 @@ function ScheduleForm({
           </div>
         </div>
       )}
+      {someoneElses && (
+        <label className="chip">
+          <input type="checkbox" checked={runAsMe} onChange={(e) => setRunAsMe(e.target.checked)} />
+          {t("runAsMe")}
+        </label>
+      )}
       <div className="row">
         <button className="btn pri" type="submit" disabled={save.isPending}>{t("save")}</button>
         <button type="button" className="btn" onClick={onDone}>{t("cancel")}</button>
@@ -271,11 +283,13 @@ function ScheduleForm({
 function ScheduleRow({
   swarmId,
   schedule,
+  canRun,
   canEdit,
   onEdit,
 }: {
   swarmId: string;
   schedule: Schedule;
+  canRun: boolean;
   canEdit: boolean;
   onEdit: () => void;
 }) {
@@ -303,9 +317,11 @@ function ScheduleRow({
       <div className="row">
         <strong className="grow">{schedule.name}</strong>
         {!schedule.enabled && <span className="badge mut">{t("paused")}</span>}
+        {canRun && (
+          <button className="btn sm" disabled={busy} onClick={() => runNow.mutate()}>{t("runNow")}</button>
+        )}
         {canEdit && (
           <>
-            <button className="btn sm" disabled={busy} onClick={() => runNow.mutate()}>{t("runNow")}</button>
             <button className="btn sm" disabled={busy} onClick={() => toggle.mutate({ enabled: !schedule.enabled })}>
               {schedule.enabled ? t("pause") : t("resume")}
             </button>
@@ -363,8 +379,13 @@ function ScheduleRow({
   );
 }
 
-export function SwarmSchedules({ swarmId, canEdit }: { swarmId: string; canEdit: boolean }) {
+/** A swarm's schedules. With `run` on the swarm you manage your own;
+ * with `edit`, anyone's (app/api/routers/schedules.py). */
+export function SwarmSchedules({ swarmId, level }: { swarmId: string; level: SwarmLevel | null }) {
   const { t } = useI18n();
+  const session = useSession();
+  const canEdit = atLeast(level, "run");
+  const mayManage = (s: Schedule) => atLeast(level, s.created_by === session.me?.user_id ? "run" : "edit");
   const list = useQuery({
     queryKey: ["schedules", swarmId],
     queryFn: () => api<Schedule[]>(`/v1/swarms/${swarmId}/schedules`),
@@ -402,7 +423,8 @@ export function SwarmSchedules({ swarmId, canEdit }: { swarmId: string; canEdit:
               key={schedule.id}
               swarmId={swarmId}
               schedule={schedule}
-              canEdit={canEdit}
+              canRun={canEdit}
+              canEdit={mayManage(schedule)}
               onEdit={() => setForm(schedule.id)}
             />
           ))}

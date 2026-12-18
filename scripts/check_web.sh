@@ -206,6 +206,18 @@ body=$(jq -n --arg name "ci-web-$stamp" \
     '{name: $name, agents: [{name: "a", model: "ci/none", system_prompt: "Say hi."}]}')
 expect "$(call POST /v1/swarms "$body")" 201 "POST /v1/swarms"
 swarm=$(jq -r .id "$work/out")
+# -- teams and access to the swarm (docs/manual/06-identity-and-access.md) ------
+# A new swarm is private and its creator owns it; an editor sees the
+# teams but can't make one.
+expect "$(call GET "/v1/swarms/$swarm/access")" 200 "GET /v1/swarms/{id}/access"
+jq -e --arg me "$user_id" '.visibility == "private" and .my_access == "own" and .sponsor_id == $me and .can_manage' \
+    "$work/out" >/dev/null || fail "a new swarm isn't private and owned by its creator:" "$work/out"
+expect "$(call GET /v1/access/me)" 200 "GET /v1/access/me"
+jq -e --arg id "$swarm" '.swarms | map(select(.swarm_id == $id and .level == "own")) | length == 1' \
+    "$work/out" >/dev/null || fail "the caller's access doesn't list the new swarm:" "$work/out"
+expect "$(call GET /v1/teams)" 200 "GET /v1/teams"
+expect "$(call POST /v1/teams '{"name": "ci"}')" 403 "an editor making a team"
+echo "Access: a new swarm is private and its creator owns it; teams answer"
 expect "$(call POST "/v1/swarms/$swarm/schedules" '{"name": "ci", "task": "say hi", "timezone": "Asia/Jerusalem", "spec": {"kind": "weekly", "days": [0, 4], "time": "08:30"}}')" \
     201 "POST /v1/swarms/{id}/schedules"
 weekly=$(jq -r .id "$work/out")
