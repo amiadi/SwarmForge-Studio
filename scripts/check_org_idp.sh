@@ -326,10 +326,10 @@ jq -n --arg url "$keycloak/realms/acme/protocol/saml/descriptor" \
 code=$(api POST /providers/saml -d "@$work/saml.json")
 expect 201 "$code" "POST /v1/org/identity/providers/saml"
 saml_id=$(jq -r .id "$work/out")
-sp_entity_id=$(jq -r .sp_entity_id "$work/out")
-sp_acs_url=$(jq -r .sp_acs_url "$work/out")
+sp_entity_id=$(jq -r .details.sp_entity_id "$work/out")
+sp_acs_url=$(jq -r .details.sp_acs_url "$work/out")
 if ! jq -e --arg idp "$keycloak/realms/acme" '.kind == "saml" and .on_login_page
-    and .idp_entity_id == $idp and .binding == "redirect"' "$work/out" >/dev/null; then
+    and .details.idp_entity_id == $idp and .details.binding == "redirect"' "$work/out" >/dev/null; then
     echo "the SAML provider isn't what was added:"; cat "$work/out"; echo; exit 1
 fi
 case "$sp_acs_url" in

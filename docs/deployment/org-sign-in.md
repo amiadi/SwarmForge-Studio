@@ -138,9 +138,10 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 | `transient_mapping_attribute` | with `transient`: the attribute that identifies the person (a transient NameID changes every time) | |
 | `auto_create_users` | as for LDAP | `true` |
 
-Exactly one of `metadata_url` and `metadata_xml`. The answer, like
-`GET /v1/org/identity`, holds the provider's entity id (`idp_entity_id`,
-read from the metadata) and what to register at the provider:
+Exactly one of `metadata_url` and `metadata_xml`. In the answer, as in
+`GET /v1/org/identity`, the provider's `details` hold its entity id
+(`idp_entity_id`, read from the metadata) and what to register at the
+provider:
 
 - `sp_entity_id`: this deployment's entity id (also called identifier or
   audience), `https://auth.<domain>/idps/<id>/saml/metadata`. It is also
