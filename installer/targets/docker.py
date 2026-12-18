@@ -25,6 +25,8 @@ class DockerTarget(Target):
     """Shared by compose and swarm."""
 
     swarm = False
+    # Set by write_files(): the DNS server's files changed on this run.
+    dns_changed = False
 
     @property
     def env_path(self) -> Path:
@@ -79,13 +81,41 @@ class DockerTarget(Target):
         if self.answers["dns"]["mode"] == "internal":
             dns_dir = wd / "dns"
             dns_dir.mkdir(parents=True, exist_ok=True)
-            (dns_dir / "Corefile").write_text(render.corefile(self.answers))
-            (dns_dir / "zone.db").write_text(render.zone_file(self.answers))
-            for path in (dns_dir, dns_dir / "Corefile", dns_dir / "zone.db"):
+            core_path, zone_path = dns_dir / "Corefile", dns_dir / "zone.db"
+            old_core = core_path.read_text() if core_path.exists() else None
+            old_zone = zone_path.read_text() if zone_path.exists() else None
+            core = render.corefile(self.answers)
+            zone = render.next_zone_file(self.answers, old_zone)
+            core_path.write_text(core)
+            zone_path.write_text(zone)
+            for path in (dns_dir, core_path, zone_path):
                 path.chmod(0o755 if path.is_dir() else 0o644)
+            # The DNS server reads both files from a mounted directory, so
+            # `up` doesn't restart it when they change; restart it after the
+            # deploy, so a new name (keycloak.<domain>, grafana.<domain>)
+            # answers at once, not only after CoreDNS's next reload.
+            self.dns_changed = old_core is not None and (old_core, old_zone) != (core, zone)
         self.write_members_token()
         self.write_admin_api_tokens()
         write_private(self.env_path, render.env_file_text(self.env()))
+
+    def restart_dns(self) -> None:
+        """Restarts the DNS server after its files changed (write_files)."""
+        if not self.dns_changed or self.answers["dns"]["mode"] != "internal":
+            return
+        self.ui.info("Restarting the DNS server for the new names...")
+        if self.swarm:
+            args = ["docker", "service", "update", "--force", "--quiet", f"{PROJECT}_dns"]
+            ok = self.run.run(args, check=False, timeout=300).returncode == 0
+        else:
+            ok = self.compose("restart", "dns", check=False, timeout=300).returncode == 0
+        if ok:
+            self.dns_changed = False
+        else:
+            self.ui.warn(
+                "The DNS server couldn't be restarted; it picks up the new names "
+                "within a minute by itself."
+            )
 
     def write_test_idp(self) -> None:
         """The test identity providers' files (installer/testidp.py):
@@ -363,6 +393,7 @@ class ComposeTarget(DockerTarget):
             self.compose("up", "-d", "--remove-orphans", timeout=2400)
         except CommandError as exc:
             raise DeployError(str(exc)) from exc
+        self.restart_dns()
 
     def diagnostics(self) -> str:
         ps = self.compose("ps", "-a", check=False, mutating=False).stdout or ""
@@ -448,6 +479,7 @@ class SwarmTarget(DockerTarget):
             self.stack_deploy()
         except CommandError as exc:
             raise DeployError(str(exc)) from exc
+        self.restart_dns()
         self.wait_for_updates()
 
     def updating_services(self) -> list[str]:

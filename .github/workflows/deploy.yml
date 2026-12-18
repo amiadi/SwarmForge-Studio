@@ -344,12 +344,26 @@ jobs:
           docker logs alert-sink
           docker start swarmforge-worker-1
           docker rm -f alert-sink
-      - name: second run changes nothing
+      - name: second run changes nothing (and serves a name it adds at once)
         run: |
           set -euxo pipefail
           before=$(jq -r .members.token_id ~/.swarmforge/state.json)
           sso_before=$(jq -c '.sso | {system_project_id, grafana, temporal}' ~/.swarmforge/state.json)
+          # As after an install from before the test IdPs: the zone without
+          # keycloak, with today's serial, loaded by the DNS server.
+          zone=~/.swarmforge/dns/zone.db
+          sed -i '/^keycloak /d' "$zone"
+          docker restart swarmforge-dns-1
+          for _ in $(seq 1 20); do
+            if dig +short @127.0.0.1 -p 5354 api.swarmforge.internal | grep -qx "$HOST_IP"; then break; fi
+            sleep 1
+          done
+          test -z "$(dig +short @127.0.0.1 -p 5354 keycloak.swarmforge.internal)"
           ./install.sh --non-interactive --health-timeout 600 2>&1 | tee "$RUNNER_TEMP/second-run.log"
+          # The re-run put the name back the same day: it answers with no
+          # manual restart of the DNS server.
+          grep -q '^keycloak ' "$zone"
+          dig +short @127.0.0.1 -p 5354 keycloak.swarmforge.internal | grep -x "$HOST_IP"
           if grep -n "single sign-on step failed" "$RUNNER_TEMP/second-run.log"; then exit 1; fi
           ./install.sh status --non-interactive
           test "$(jq -r .members.token_id ~/.swarmforge/state.json)" = "$before"
