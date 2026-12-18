@@ -615,6 +615,16 @@ jobs:
           kubectl -n swarmforge get deploy api -o json | jq -e --arg rev "$rev" \
             '.spec.template.metadata.annotations["swarmforge.io/members-token"] == $rev'
           kubectl -n swarmforge rollout status deploy/api --timeout=300s
+          # rollout status returns once the new pod is ready, but the old one
+          # still answers while it stops (its preStop sleep), without the
+          # members token. Wait until only the new pods are left.
+          selector=$(kubectl -n swarmforge get deploy api -o json \
+            | jq -r '.spec.selector.matchLabels | to_entries | map("\(.key)=\(.value)") | join(",")')
+          want=$(kubectl -n swarmforge get deploy api -o jsonpath='{.spec.replicas}')
+          for _ in $(seq 60); do
+            [ "$(kubectl -n swarmforge get pods -l "$selector" --no-headers | wc -l)" -le "$want" ] && break
+            sleep 2
+          done
           ZITADEL_ADMIN_TOKEN=$token LOGIN_CLIENT_TOKEN=$login ORG_ID=$(jq -r .seed.org_id ~/.swarmforge/state.json) \
             PROJECT_ID=$(jq -r .seed.project_id ~/.swarmforge/state.json) \
             scripts/check_members.sh https://auth.swarmforge.internal:8443 https://api.swarmforge.internal:8443 \
