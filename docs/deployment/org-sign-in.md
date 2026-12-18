@@ -110,6 +110,33 @@ certificate. `POST .../providers/$ID/test` with no body checks that the
 sign-in service reaches the provider and answers where the sign-in would
 go (`sign_in_host`).
 
+### A provider inside your network
+
+Providers on the internet (Entra ID, Okta, Google Workspace, a Keycloak
+with a public address) need nothing more. The sign-in service (Zitadel)
+won't call private addresses for a provider (10.x, 172.16-31.x,
+192.168.x, 100.64.x, 198.18.x, fc00::/7) nor loopback and link-local
+ones, so an organization admin can't point it at the system's own
+services. A provider inside your network (Keycloak, ADFS) that the
+check above reports as "address is denied" is let in by the system
+admin, at install time, for its own addresses only:
+
+```json
+"org_sign_in": {"internal_networks": ["10.20.0.15/32"]}
+```
+
+and `./install.sh` again. Each entry must be inside a private range and
+no wider than /16 (IPv6: /48): list the provider's own addresses, never a
+whole range that also holds this system's servers or containers. Every
+other private address stays closed, loopback and link-local always. On
+Kubernetes the installer puts the same list in the chart value
+`zitadel.httpClientDenyList`; with the chart alone, leave the provider's
+addresses out of that list yourself. A directory over LDAP isn't
+affected: the sign-in service reaches it wherever it is.
+
+An organization can use both kinds at once, for example its own
+Keycloak inside the network and Entra ID for partners.
+
 ## Who comes in, and with what role
 
 A new provider goes on the org's login page at once. Someone who signs

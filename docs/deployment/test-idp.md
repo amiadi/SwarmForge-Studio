@@ -99,15 +99,21 @@ For example: `jq -r .test_idp_password_alice ~/.swarmforge/secrets.json`.
 ## How Zitadel reaches them
 
 - **Samba**: at `ldap://samba:389` on the private network.
-- **Keycloak**: at its public address, the same one browsers use. On the
-  private network that name points at the proxy (a network alias), so
-  nothing leaves the host, and Zitadel trusts the system's own CA for it
+- **Keycloak**: at its public address, the same one browsers use. On a
+  small network of its own between Zitadel and the proxy (`idp-test`,
+  `test_idp.network`, default `172.31.250.0/28`) that name points at the
+  proxy (a network alias), so nothing leaves the host. The installer
+  opens only that network to Zitadel's calls to identity providers; the
+  stack's other services stay closed to them
+  ([org-sign-in.md](org-sign-in.md#a-provider-inside-your-network)).
+  Change `test_idp.network` if that range is already used on the host.
+  Zitadel trusts the system's own CA for it
   (`SSL_CERT_DIR=/swarmforge-ca`, in addition to its usual roots). With
   your own certificate, give its CA in `tls.ca_file` if Zitadel wouldn't
   trust it otherwise.
 
-Setting an organization's identity provider in SwarmForge, and signing
-in "as an organization", come in the next steps of stage 3.
+Setting an organization's identity provider in SwarmForge and signing in
+"as an organization": [org-sign-in.md](org-sign-in.md).
 
 ## Checking them
 

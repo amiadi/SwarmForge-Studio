@@ -119,6 +119,7 @@ def compose_env(answers: dict, secrets: dict) -> dict[str, str]:
         "SWARMFORGE_KEYCLOAK_HOST": config.keycloak_host(answers) or "",
         "SWARMFORGE_KEYCLOAK_SITE": keycloak_site(answers),
         "SWARMFORGE_KEYCLOAK_URL": config.keycloak_url(answers),
+        "SWARMFORGE_TEST_IDP_NETWORK": config.test_idp_network(answers),
         "SWARMFORGE_TEST_IDP_KEYCLOAK_ADMIN_PASSWORD": secrets[KEYCLOAK_ADMIN_KEY],
         "SWARMFORGE_TEST_IDP_SAMBA_REALM": samba_realm(answers),
         "SWARMFORGE_TEST_IDP_SAMBA_DOMAIN": SAMBA_NETBIOS,

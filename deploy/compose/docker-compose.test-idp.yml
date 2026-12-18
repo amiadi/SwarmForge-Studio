@@ -9,9 +9,12 @@
 # - keycloak: an OIDC provider with a test realm, reached by browsers
 #   through the stack's proxy at SWARMFORGE_KEYCLOAK_HOST.
 #
-# Zitadel reaches Keycloak by the same public name: on the private network
-# that name points at the proxy (a network alias), and Zitadel trusts the
-# system's own CA for it (SSL_CERT_DIR, on top of its usual roots).
+# Zitadel reaches Keycloak by the same public name: on a small network of
+# its own (idp-test, SWARMFORGE_TEST_IDP_NETWORK) that name points at the
+# proxy (a network alias), and Zitadel trusts the system's own CA for it
+# (SSL_CERT_DIR, on top of its usual roots). Zitadel calls no private
+# address except that network's (ZITADEL_HTTPCLIENT_DENYLIST), so it still
+# can't reach the stack's own services on the internal network.
 # See docs/deployment/test-idp.md.
 services:
   samba:
@@ -84,7 +87,7 @@ services:
     environment:
       SWARMFORGE_KEYCLOAK_SITE: ${SWARMFORGE_KEYCLOAK_SITE:?}
     networks:
-      internal:
+      idp-test:
         aliases:
           - ${SWARMFORGE_KEYCLOAK_HOST:?}
     depends_on:
@@ -99,6 +102,14 @@ services:
         source: ${SWARMFORGE_WORKDIR:?}/test-idp/ca
         target: /swarmforge-ca
         read_only: true
+    networks: [idp-test]
+
+networks:
+  idp-test:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${SWARMFORGE_TEST_IDP_NETWORK:?}
 
 volumes:
   samba-data:
