@@ -502,6 +502,8 @@ each call is made in Zitadel by a service account
 | `GET /v1/members` | Lists the users of the caller's org who hold a role on the SwarmForge project, with their role |
 | `POST /v1/members/invitations` `{email, role, given_name?, family_name?}` | Creates the user in the caller's org (no password) and gives them the role, then sends an invitation; an existing user of the same org just gets the role. An email that belongs to a user of another org is refused (409) |
 | `PATCH /v1/members/{user_id}` `{role}` | Changes the role |
+| `GET /v1/members/without-access` | Lists human users of the caller's org with no role on the project, such as someone the org's own directory created on first sign-in (role `none`) |
+| `POST /v1/members/without-access/{user_id}` `{role}` | Gives one of them a role; anyone not on that list is 404. Audited as `member.give_access` |
 | `POST /v1/members/{user_id}/handover` `{your_role: editor\|viewer}` | Makes that member an admin, then gives the caller `your_role`. The new admin is set first, so a failure in between leaves two admins rather than none. Handing over to yourself is 409 |
 | `DELETE /v1/members/{user_id}` | Takes away their access (the role assignment). `?delete_user=true` also deletes their Zitadel user, only if it belongs to the caller's org |
 | `POST /v1/members/{user_id}/invitation` | Sends the invitation again |

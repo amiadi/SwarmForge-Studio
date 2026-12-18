@@ -294,6 +294,66 @@ class ZitadelMembers:
         members = [Member.from_grant(g) for g in await self._grants()]
         return sorted(members, key=lambda m: (-_ROLE_RANK.get(m.role, -1), m.email or ""))
 
+    async def without_access(self) -> list[Member]:
+        """People of this org (human users it owns) with no role in the
+        project: for example someone whose first sign-in through the
+        org's own directory just created their user. Role "none"."""
+        granted = {m.user_id for m in await self.list_members()}
+        found: list[Member] = []
+        offset = 0
+        while True:
+            page = await self._call(
+                "POST",
+                "/management/v1/users/_search",
+                {
+                    "query": {"offset": str(offset), "limit": 500},
+                    "queries": [{"typeQuery": {"type": "TYPE_HUMAN"}}],
+                },
+            )
+            result = page.get("result", [])
+            for user in result:
+                user_id = str(user.get("id", ""))
+                if not user_id or user_id in granted:
+                    continue
+                if (user.get("details") or {}).get("resourceOwner", self.org_id) != self.org_id:
+                    continue
+                human = user.get("human") or {}
+                state = str(user.get("state", "")).removeprefix("USER_STATE_").lower()
+                found.append(
+                    Member(
+                        user_id=user_id,
+                        grant_id="",
+                        role="none",
+                        roles=[],
+                        email=(human.get("email") or {}).get("email") or None,
+                        username=user.get("userName") or user.get("preferredLoginName") or None,
+                        display_name=(human.get("profile") or {}).get("displayName") or None,
+                        state=state or "active",
+                    )
+                )
+            if len(result) < 500:
+                return sorted(found, key=lambda m: m.email or m.username or "")
+            offset += len(result)
+
+    async def give_access(self, user_id: str, role: str) -> Member:
+        """Gives a person from `without_access()` a role. The id is
+        matched against that list, so only a user of this org without a
+        role can be given one here."""
+        if role not in ROLES:
+            raise ValueError(f"role must be one of {', '.join(ROLES)}")
+        person = next((m for m in await self.without_access() if m.user_id == user_id), None)
+        if person is None:
+            raise MemberNotFound(f"no person without a role with user id {user_id!r} in this org")
+        project_id, project_grant_id = await self.project()
+        body: dict[str, Any] = {"projectId": project_id, "roleKeys": [role]}
+        if project_grant_id:
+            body["projectGrantId"] = project_grant_id
+        added = await self._call("POST", f"/management/v1/users/{person.user_id}/grants", body)
+        person.grant_id = str(added.get("userGrantId", ""))
+        person.role = role
+        person.roles = [role]
+        return person
+
     async def get(self, user_id: str) -> Member:
         for member in await self.list_members():
             if member.user_id == user_id:

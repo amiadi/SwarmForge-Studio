@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { BrowserRouter, Link, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { ApiError, setSignedOutHandler } from "./lib/api";
-import { finishSignIn, getTokens, loadConfig, signIn } from "./lib/auth";
+import { finishSignIn, forgetSignInOrg, getTokens, loadConfig, rememberOrgFrom, signIn, signInOrg } from "./lib/auth";
 import type { WebConfig } from "./lib/auth";
 import { I18nProvider, useI18n } from "./lib/i18n";
 import { SessionProvider, useSession } from "./lib/session";
@@ -21,6 +21,7 @@ import { Runs } from "./pages/Runs";
 import { SwarmEdit } from "./pages/SwarmEdit";
 import { Swarms } from "./pages/Swarms";
 import { TeamView, Teams } from "./pages/Teams";
+import { OrgSignIn } from "./pages/OrgSignIn";
 import { ToolPolicy } from "./pages/ToolPolicy";
 import { Layout } from "./shell/Layout";
 
@@ -86,9 +87,22 @@ function Callback() {
       <Centered>
         <h1>{t("signInFailed")}</h1>
         <p className="muted ltr">{failed}</p>
-        <button className="btn pri" onClick={() => usable(config.data) && signIn(config.data, BASE)}>
-          {t("signInAgain")}
-        </button>
+        <div className="row">
+          <button className="btn pri" onClick={() => usable(config.data) && signIn(config.data, BASE)}>
+            {t("signInAgain")}
+          </button>
+          {signInOrg() && (
+            <button
+              className="btn"
+              onClick={() => {
+                forgetSignInOrg();
+                if (usable(config.data)) void signIn(config.data, BASE);
+              }}
+            >
+              {t("signInWithoutOrg")}
+            </button>
+          )}
+        </div>
       </Centered>
     );
   }
@@ -104,6 +118,8 @@ function SignedIn({ children }: { children: ReactNode }) {
   const { t } = useI18n();
   const config = useConfig();
   const signedIn = Boolean(getTokens());
+  // A shared "sign in as your organization" link (/app/?org=<id>).
+  rememberOrgFrom(window.location.search);
   useEffect(() => {
     if (!usable(config.data)) return;
     const again = config.data;
@@ -180,6 +196,7 @@ export function AppRoutes() {
         <Route path="teams" element={<Teams />} />
         <Route path="teams/:id" element={<TeamView />} />
         <Route path="members" element={<OrgAdmin><Members /></OrgAdmin>} />
+        <Route path="sign-in" element={<OrgAdmin><OrgSignIn /></OrgAdmin>} />
         <Route path="policy" element={<OrgAdmin><ToolPolicy /></OrgAdmin>} />
         <Route path="audit" element={<OrgAdmin><Audit /></OrgAdmin>} />
         <Route path="*" element={<NotFound />} />

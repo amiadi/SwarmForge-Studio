@@ -35,6 +35,8 @@ const TOKENS = "sf.tokens";
 const VERIFIER = "sf.pkce.verifier";
 const STATE = "sf.pkce.state";
 const RETURN_TO = "sf.return_to";
+const ORG = "sf.org";
+const ORG_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const BASE = import.meta.env.BASE_URL; // "/app/"
 
 let configPromise: Promise<WebConfig> | null = null;
@@ -100,19 +102,62 @@ export function idClaims(): IdClaims {
   return decodeJwt<IdClaims>(tokens?.id_token) ?? decodeJwt<IdClaims>(tokens?.access_token) ?? {};
 }
 
+// Signing in "as an organization": a link like /app/?org=<id> (an org
+// admin shares it from the Sign-in page) opens that organization's own
+// login page in Zitadel, with its own directory or provider and its own
+// rules. The choice is remembered in this browser; /app/?org= forgets it.
+
+/** Reads ?org= from the address and remembers (or forgets) it. */
+export function rememberOrgFrom(search: string): void {
+  const params = new URLSearchParams(search);
+  if (!params.has("org")) return;
+  const id = params.get("org") ?? "";
+  if (ORG_ID.test(id)) localStorage.setItem(ORG, id);
+  else localStorage.removeItem(ORG);
+}
+
+/** The organization this browser signs in as, if any. */
+export function signInOrg(): string | null {
+  const id = localStorage.getItem(ORG);
+  return id && ORG_ID.test(id) ? id : null;
+}
+
+export function forgetSignInOrg(): void {
+  localStorage.removeItem(ORG);
+}
+
+/** The OIDC scope that opens an organization's own login page. */
+export function orgScope(id: string): string {
+  return `urn:zitadel:iam:org:id:${id}`;
+}
+
+/** The link an org admin shares: signs in through their org's page. */
+export function orgSignInLink(id: string): string {
+  return `${homeUri()}?org=${encodeURIComponent(id)}`;
+}
+
+function withoutOrgParam(path: string): string {
+  const [pathname, query = ""] = path.split("?", 2);
+  const params = new URLSearchParams(query);
+  params.delete("org");
+  const rest = params.toString();
+  return rest ? `${pathname}?${rest}` : pathname;
+}
+
 /** Sends the browser to Zitadel's sign-in; comes back to /app/callback. */
 export async function signIn(config: WebConfig, returnTo?: string): Promise<void> {
   const verifier = randomString(32);
   const state = randomString(16);
   sessionStorage.setItem(VERIFIER, verifier);
   sessionStorage.setItem(STATE, state);
-  sessionStorage.setItem(RETURN_TO, safeReturn(returnTo ?? location.pathname + location.search));
+  sessionStorage.setItem(RETURN_TO, safeReturn(withoutOrgParam(returnTo ?? location.pathname + location.search)));
+  const org = signInOrg();
   const challenge = b64url(await sha256(verifier));
   const params = new URLSearchParams({
     client_id: config.client_id,
     response_type: "code",
     redirect_uri: callbackUri(),
-    scope: config.scopes.join(" "),
+    scope: [...config.scopes, ...(org ? [orgScope(org)] : [])].join(" "),
     code_challenge: challenge,
     code_challenge_method: "S256",
     state,

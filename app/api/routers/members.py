@@ -199,6 +199,44 @@ async def list_members(user: AuthContext = Depends(_org_admin)) -> list[MemberRe
     return [_read(m, user) for m in members]
 
 
+@router.get("/without-access", response_model=list[MemberRead])
+async def list_without_access(user: AuthContext = Depends(_org_admin)) -> list[MemberRead]:
+    """People of this org with no role yet, such as someone whose first
+    sign-in through the org's own directory created their user."""
+    client = _client(user)
+    try:
+        people = await client.without_access()
+    except (MemberConflict, ZitadelError, MembersNotConfigured) as exc:
+        status = 501 if isinstance(exc, MembersNotConfigured) else 502
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
+    return [_read(m, user) for m in people]
+
+
+@router.post("/without-access/{user_id}", response_model=MemberRead, status_code=201)
+async def give_access(
+    user_id: str,
+    data: MemberRoleUpdate,
+    request: Request,
+    user: AuthContext = Depends(_org_admin_signed_in),
+) -> MemberRead:
+    client = _client(user)
+    try:
+        member = await client.give_access(user_id, data.role)
+    except (MemberNotFound, MemberConflict, ZitadelError, MembersNotConfigured) as exc:
+        raise await _fail(
+            request, user, "member.give_access", exc, user_id, {"role": data.role}
+        ) from exc
+    await audit_user_action(
+        request,
+        user,
+        "member.give_access",
+        resource_type="member",
+        resource_id=user_id,
+        details={"email": member.email, "role": data.role},
+    )
+    return _read(member, user)
+
+
 @router.post("/invitations", response_model=MemberInvited, status_code=201)
 async def invite_member(
     data: MemberInvite,

@@ -138,6 +138,20 @@ class FakeZitadel:
                 return httpx.Response(403, json={"message": "wrong org"})
             del self.users[user_id]
             return httpx.Response(200, json={})
+        if path == "/management/v1/users/_search":
+            assert body["queries"] == [{"typeQuery": {"type": "TYPE_HUMAN"}}]
+            mine = [
+                {
+                    "id": u["userId"],
+                    "state": "USER_STATE_ACTIVE",
+                    "userName": u["email"],
+                    "details": {"resourceOwner": u["org"]},
+                    "human": {"email": {"email": u["email"]}, "profile": {"displayName": "D"}},
+                }
+                for u in self.users.values()
+                if u["org"] == org
+            ]
+            return httpx.Response(200, json={"result": mine})
         if path.startswith("/management/v1/users/") and "/grants" in path:
             parts = path.split("/")
             user_id = parts[4]
@@ -387,6 +401,47 @@ async def test_project_granted_to_the_org_uses_the_project_grant(api_client, mak
         if r.method == "POST" and r.url.path.endswith("/grants")
     ]
     assert grant_posts[0]["projectGrantId"] == "pg-1"
+
+
+async def test_people_without_a_role_are_listed_and_can_be_given_one(api_client, zitadel):
+    # Their org's own directory created them on their first sign-in.
+    zitadel.add_user("u-new", "new@example.com", ORG)
+    zitadel.add_user("u-out", "out@example.com", OTHER_ORG)
+    waiting = (await api_client.get("/v1/members/without-access")).json()
+    assert [(p["user_id"], p["role"], p["email"]) for p in waiting] == [
+        ("u-new", "none", "new@example.com")
+    ]
+    assert "u-new" not in [m["user_id"] for m in (await api_client.get("/v1/members")).json()]
+
+    resp = await api_client.post("/v1/members/without-access/u-new", json={"role": "editor"})
+    assert resp.status_code == 201
+    assert resp.json()["role"] == "editor"
+    assert zitadel.roles_of("u-new") == ["editor"]
+    assert (await api_client.get("/v1/members/without-access")).json() == []
+    events = await _audit(api_client, "member.give_access")
+    assert events[0]["details"]["role"] == "editor"
+
+
+async def test_only_people_of_this_org_without_a_role_can_be_given_one(api_client, zitadel):
+    zitadel.add_user("u-out", "out@example.com", OTHER_ORG)
+    zitadel.add_user("u-v", "v@example.com", ORG, role="viewer")
+    for user_id in ("u-out", "u-v", "nobody"):
+        resp = await api_client.post(
+            f"/v1/members/without-access/{user_id}", json={"role": "admin"}
+        )
+        assert resp.status_code == 404
+    assert zitadel.roles_of("u-out") == []
+    assert zitadel.roles_of("u-v") == ["viewer"]
+
+
+async def test_giving_a_role_needs_an_admin(api_client, make_token, zitadel):
+    zitadel.add_user("u-new", "new@example.com", ORG)
+    token = make_token(roles=["editor"])
+    resp = await api_client.post(
+        "/v1/members/without-access/u-new", json={"role": "admin"}, headers=_auth(token)
+    )
+    assert resp.status_code == 403
+    assert zitadel.roles_of("u-new") == []
 
 
 # --- changing role and removing --------------------------------------------------------

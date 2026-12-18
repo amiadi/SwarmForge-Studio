@@ -1,4 +1,15 @@
-import { clearTokens, finishSignIn, getTokens, safeReturn, signIn, SignInError } from "./auth";
+import {
+  clearTokens,
+  finishSignIn,
+  forgetSignInOrg,
+  getTokens,
+  orgSignInLink,
+  rememberOrgFrom,
+  safeReturn,
+  signIn,
+  signInOrg,
+  SignInError,
+} from "./auth";
 import type { WebConfig } from "./auth";
 
 const config: WebConfig = {
@@ -42,6 +53,34 @@ describe("signing in", () => {
     expect(url.searchParams.get("code_challenge_method")).toBe("S256");
     expect(url.searchParams.get("state")).toBe(sessionStorage.getItem("sf.pkce.state"));
     expect(sessionStorage.getItem("sf.return_to")).toBe("/app/swarms");
+  });
+
+  it("signs in as an organization from a shared link, and remembers it", async () => {
+    const assign = vi.fn();
+    vi.spyOn(window, "location", "get").mockReturnValue({
+      ...window.location,
+      origin: "https://sf.example",
+      pathname: "/app/",
+      search: "?org=3125",
+      assign,
+    } as Location);
+    rememberOrgFrom("?org=3125");
+    expect(signInOrg()).toBe("3125");
+    await signIn(config);
+    const url = new URL(assign.mock.calls[0][0] as string);
+    expect(url.searchParams.get("scope")!.split(" ")).toContain("urn:zitadel:iam:org:id:3125");
+    expect(sessionStorage.getItem("sf.return_to")).toBe("/app/");
+    expect(orgSignInLink("3125")).toBe("https://sf.example/app/?org=3125");
+    rememberOrgFrom("?org=");
+    expect(signInOrg()).toBeNull();
+  });
+
+  it("ignores an organization id that isn't one", () => {
+    forgetSignInOrg();
+    rememberOrgFrom("?org=x%20y%3Cscript");
+    expect(signInOrg()).toBeNull();
+    rememberOrgFrom("?other=1");
+    expect(signInOrg()).toBeNull();
   });
 
   it("refuses a callback whose state doesn't match", async () => {
