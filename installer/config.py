@@ -122,6 +122,15 @@ DEFAULTS: dict[str, Any] = {
         # The password is never kept here: interactively it's asked for,
         # non-interactively it comes from SWARMFORGE_SMTP_PASSWORD.
     },
+    "test_idp": {
+        # Test stand-ins for an organization's own identity provider: a
+        # Samba Active Directory domain controller (LDAP) and a Keycloak
+        # server (OIDC), run as services of the stack itself, with no host
+        # packages or host ports. For trying org sign-in, never for
+        # production. Compose only for now. See docs/deployment/test-idp.md.
+        "enabled": False,
+        "keycloak_host": None,  # default keycloak.<domain>
+    },
     "seed": True,  # run the one-time Zitadel seed (org, project, roles, admin)
     # Consent for changes to this host outside the SwarmForge stack itself
     # (installing Docker, k3s or Helm). Interactive runs ask each time.
@@ -329,6 +338,24 @@ def validate(answers: dict) -> list[str]:
             "system_tools.single_sign_on needs the seed (it signs in the platform org's "
             "system admins); turn it off or keep seed on"
         )
+    if test_idp_enabled(answers):
+        need(
+            answers.get("target") == "compose",
+            "test_idp runs only on the compose target for now",
+        )
+        host = keycloak_host(answers)
+        need(
+            bool(host) and valid_hostname(host) is None,
+            "test_idp.keycloak_host must be a host name",
+        )
+        others = (
+            dns.get("api_host"),
+            dns.get("auth_host"),
+            grafana_host(answers) if observability_enabled(answers) else None,
+            temporal_host(answers) if temporal_ui_enabled(answers) else None,
+        )
+        if host and host in others:
+            errors.append("test_idp.keycloak_host must differ from the other host names")
     admin_email = answers["admin"].get("email")
     if admin_email:
         need(valid_email(admin_email) is None, "admin.email must be an email address")
@@ -408,6 +435,23 @@ def grafana_url(answers: dict) -> str:
     return f"https://{grafana_host(answers)}{https_suffix(answers)}"
 
 
+def test_idp_enabled(answers: dict) -> bool:
+    """The test identity providers (Samba AD and Keycloak) are deployed."""
+    return bool((answers.get("test_idp") or {}).get("enabled"))
+
+
+def keycloak_host(answers: dict) -> str | None:
+    """test_idp.keycloak_host, or keycloak.<domain>."""
+    test_idp = answers.get("test_idp") or {}
+    if test_idp.get("keycloak_host"):
+        return str(test_idp["keycloak_host"]).lower().rstrip(".")
+    return _sibling_host(answers, "keycloak")
+
+
+def keycloak_url(answers: dict) -> str:
+    return f"https://{keycloak_host(answers)}{https_suffix(answers)}"
+
+
 def public_hosts(answers: dict) -> list[str]:
     """Every name the proxy or ingress answers for (and the certificate
     must cover)."""
@@ -416,6 +460,8 @@ def public_hosts(answers: dict) -> list[str]:
         hosts.append(grafana_host(answers))
     if temporal_ui_enabled(answers) and temporal_host(answers):
         hosts.append(temporal_host(answers))
+    if test_idp_enabled(answers) and keycloak_host(answers):
+        hosts.append(keycloak_host(answers))
     return hosts
 
 

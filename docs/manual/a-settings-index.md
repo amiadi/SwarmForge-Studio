@@ -5,7 +5,7 @@ index says where to look.
 
 | Area | Settings | Documented in |
 | --- | --- | --- |
-| Installer answers | `target`, `dns`, `tls`, `postgres`, `ports`, `images`, `kubernetes`, `observability`, `system_tools`, `admin`, `email`, `seed`, `allow_host_changes` | [Deploying](../deployment/README.md#the-answers-file), [`answers.example.json`](../deployment/answers.example.json) |
+| Installer answers | `target`, `dns`, `tls`, `postgres`, `ports`, `images`, `kubernetes`, `observability`, `system_tools`, `admin`, `email`, `test_idp`, `seed`, `allow_host_changes` | [Deploying](../deployment/README.md#the-answers-file), [`answers.example.json`](../deployment/answers.example.json) |
 | The work directory | `answers.json`, `secrets.json`, `state.json`, `install.log`, `certs/` | [Deploying](../deployment/README.md#the-work-directory) |
 | Sign-in and tokens | `SWARMFORGE_ZITADEL_ISSUER`, `SWARMFORGE_ZITADEL_JWKS_URL`, `SWARMFORGE_ZITADEL_EXTRA_ISSUERS`, `SWARMFORGE_PLATFORM_ORG_ID` | [Technical reference: configuration](../technical-reference.md#configuration-appapiconfigpy) |
 | Members and invitations | `SWARMFORGE_ZITADEL_API_TOKEN_PATH`, `SWARMFORGE_ZITADEL_API_URL`, `SWARMFORGE_MEMBER_INVITES`, `SWARMFORGE_ZITADEL_PUBLIC_URL`, `SWARMFORGE_ZITADEL_INVITE_URL`, `SWARMFORGE_MEMBERS_RENEW_DAYS`; Helm `members.*` | [Org members](../technical-reference.md#org-members-v1members), [the members guide](../deployment/members.md) |

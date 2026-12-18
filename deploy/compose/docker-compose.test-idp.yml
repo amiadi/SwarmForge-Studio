@@ -1,0 +1,105 @@
+# Test identity providers (answers "test_idp", off by default): stand-ins
+# for an organization's own sign-in, to try SwarmForge's org sign-in
+# without a real Active Directory or Entra ID. Not for production.
+#
+# - samba: an Active Directory domain controller (Samba), reached over
+#   LDAP at ldap://samba:389 on the stack's private network only. No host
+#   ports, so it never takes the host's 53, 88, 389 or 445. Our own small
+#   image (deploy/test-idp/samba), with Docker's default capabilities.
+# - keycloak: an OIDC provider with a test realm, reached by browsers
+#   through the stack's proxy at SWARMFORGE_KEYCLOAK_HOST.
+#
+# Zitadel reaches Keycloak by the same public name: on the private network
+# that name points at the proxy (a network alias), and Zitadel trusts the
+# system's own CA for it (SSL_CERT_DIR, on top of its usual roots).
+# See docs/deployment/test-idp.md.
+services:
+  samba:
+    build: ../test-idp/samba
+    image: swarmforge/test-samba:local
+    pull_policy: build
+    hostname: dc1
+    environment:
+      SAMBA_REALM: ${SWARMFORGE_TEST_IDP_SAMBA_REALM:?}
+      SAMBA_DOMAIN: ${SWARMFORGE_TEST_IDP_SAMBA_DOMAIN:?}
+      SAMBA_ADMIN_PASSWORD: ${SWARMFORGE_TEST_IDP_SAMBA_ADMIN_PASSWORD:?}
+      SAMBA_USERS: ${SWARMFORGE_TEST_IDP_SAMBA_USERS:?}
+      SAMBA_PASSWORD_ALICE: ${SWARMFORGE_TEST_IDP_PASSWORD_ALICE:?}
+      SAMBA_PASSWORD_BOB: ${SWARMFORGE_TEST_IDP_PASSWORD_BOB:?}
+      SAMBA_PASSWORD_CAROL: ${SWARMFORGE_TEST_IDP_PASSWORD_CAROL:?}
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - samba-data:/var/lib/samba
+      - samba-etc:/etc/samba
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/samba-ready"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 60s
+    networks: [internal]
+    restart: unless-stopped
+
+  keycloak:
+    image: ${SWARMFORGE_KEYCLOAK_IMAGE:-docker.io/keycloak/keycloak:26.8.3}
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${SWARMFORGE_TEST_IDP_KEYCLOAK_ADMIN_PASSWORD:?}
+      KC_HOSTNAME: ${SWARMFORGE_KEYCLOAK_URL:?}
+      KC_HTTP_ENABLED: "true"
+      KC_PROXY_HEADERS: xforwarded
+      KC_HEALTH_ENABLED: "true"
+      JAVA_OPTS_KC_HEAP: "-XX:MaxRAMPercentage=50 -Xmx512m"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - type: bind
+        source: ${SWARMFORGE_WORKDIR:?}/test-idp/keycloak
+        target: /opt/keycloak/data/import
+        read_only: true
+      - keycloak-data:/opt/keycloak/data
+    healthcheck:
+      # The image has no curl: ask the management port with bash.
+      test:
+        - CMD
+        - bash
+        - -c
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/9000 &&
+          printf 'GET /health/ready HTTP/1.0\r\nHost: localhost\r\n\r\n' >&3 &&
+          grep -q '"UP"' <&3
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+    networks: [internal]
+    restart: unless-stopped
+
+  proxy:
+    environment:
+      SWARMFORGE_KEYCLOAK_SITE: ${SWARMFORGE_KEYCLOAK_SITE:?}
+    networks:
+      internal:
+        aliases:
+          - ${SWARMFORGE_KEYCLOAK_HOST:?}
+    depends_on:
+      keycloak:
+        condition: service_started
+
+  zitadel:
+    environment:
+      SSL_CERT_DIR: /swarmforge-ca
+    volumes:
+      - type: bind
+        source: ${SWARMFORGE_WORKDIR:?}/test-idp/ca
+        target: /swarmforge-ca
+        read_only: true
+
+volumes:
+  samba-data:
+  samba-etc:
+  keycloak-data:

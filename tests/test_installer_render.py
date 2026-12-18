@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from installer import config, render
+from installer import config, render, testidp
 from installer.state import Workdir
 
 REPO = Path(__file__).resolve().parent.parent
@@ -131,13 +131,16 @@ def referenced_variables() -> set[str]:
         for match in re.finditer(r"\$\{([A-Z0-9_]+)([^}]*)\}", path.read_text()):
             if not match.group(2).startswith(":-"):
                 names.add(match.group(1))
-    for caddyfile in ("Caddyfile", "Caddyfile.grafana", "Caddyfile.temporal"):
+    for caddyfile in ("Caddyfile", "Caddyfile.grafana", "Caddyfile.temporal", "Caddyfile.test-idp"):
         names |= set(re.findall(r"\{\$([A-Z0-9_]+)\}", (COMPOSE / caddyfile).read_text()))
     return names
 
 
 def test_compose_env_provides_every_variable_the_files_need(tmp_path):
-    env = render.compose_env(answers(), SSO_SECRETS, SSO_STATE, tmp_path, IMAGES)
+    secrets = dict(SSO_SECRETS)
+    testidp.ensure_secrets(secrets)
+    a = answers(test_idp={"enabled": True})
+    env = render.compose_env(a, secrets, SSO_STATE, tmp_path, IMAGES)
     missing = referenced_variables() - set(env)
     assert not missing, f"compose files read variables the installer doesn't set: {missing}"
 
