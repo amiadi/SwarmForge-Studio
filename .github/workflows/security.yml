@@ -112,7 +112,7 @@ jobs:
       - name: scan the Dockerfile, Helm chart and compose files
         run: |
           docker run --rm -v "$PWD:/src" -w /src "$TRIVY" \
-            config --format sarif --output trivy-config.sarif .
+            config --ignorefile .trivyignore.yaml --format sarif --output trivy-config.sarif .
       - uses: github/codeql-action/upload-sarif@v3
         if: always() && hashFiles('trivy-config.sarif') != ''
         with:

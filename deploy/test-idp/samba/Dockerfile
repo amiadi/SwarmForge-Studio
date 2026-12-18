@@ -3,6 +3,11 @@
 # docs/deployment/test-idp.md. Runs with Docker's default capabilities
 # (no --privileged, no CAP_SYS_ADMIN): the entrypoint keeps NT ACLs in the
 # user.NTACL extended attribute instead of security.NTACL.
+# A domain controller runs as root: it serves every domain user's files and
+# tickets under their own ids, which Samba doesn't support as a non-root
+# user. It still gets only Docker's default capabilities, on the stack's
+# private network alone. The scanner's exception for this one file is in
+# .trivyignore.yaml.
 FROM ubuntu:24.04
 
 RUN apt-get update \
@@ -17,4 +22,6 @@ COPY ready.sh /usr/local/bin/samba-ready
 RUN chmod 0755 /usr/local/bin/samba-entrypoint /usr/local/bin/samba-ready
 
 EXPOSE 389
+HEALTHCHECK --interval=10s --timeout=10s --start-period=60s --retries=30 \
+    CMD ["/usr/local/bin/samba-ready"]
 ENTRYPOINT ["/usr/local/bin/samba-entrypoint"]
