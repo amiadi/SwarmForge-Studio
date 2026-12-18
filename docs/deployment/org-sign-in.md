@@ -179,7 +179,27 @@ passwords are off is refused.
 
 The org's own providers show on its login page, which a sign-in opens by
 asking for the scope in `sign_in_scope` (`urn:zitadel:iam:org:id:<org
-id>`). The web interface's "sign in as organization" will do this.
+id>`). In the web interface, the **Sign-in** page shows the org's sign-in
+link, `https://<api host>/app/?org=<org id>`. Whoever opens it gets the
+org's own login page, and the browser remembers the choice for later
+sign-ins; `/app/?org=` forgets it. If that sign-in fails, the error page
+also offers to sign in without the organization.
+
+## In the web interface
+
+An org admin finds all of this under **Organization → Sign-in**
+(`/app/sign-in`): the sign-in link to share, the org's directory and
+providers (with **Test** for a directory, which asks for one person's
+user name and password, and **Check** for an OIDC provider), forms to
+connect each kind with the redirect URI to register at an OIDC
+provider, and the sign-in rules (passwords, providers, two-step sign-in,
+back to the defaults). The lockout guard's answer shows on the page.
+
+People the directory created on their first sign-in, with no role yet,
+show under **Members → Waiting for a role** (`GET /v1/members/without-access`),
+where an admin gives each one a role (`POST /v1/members/without-access/<user id>`
+with `{"role": ...}`, audited as `member.give_access`). Until then they
+can sign in but see nothing.
 
 ## Trying it without a real directory
 

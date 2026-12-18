@@ -282,6 +282,77 @@ function MemberRow({
   );
 }
 
+/** People the org's own directory created on their first sign-in, with
+ * no role yet: an admin gives them one here. Shown only when there are
+ * some. */
+function WaitingForRole() {
+  const { t } = useI18n();
+  const client = useQueryClient();
+  const waiting = useQuery({
+    queryKey: ["members-without-access"],
+    queryFn: () => api<Member[]>("/v1/members/without-access"),
+    retry: false,
+  });
+  const [chosen, setChosen] = useState<Record<string, MemberRole>>({});
+  const [given, setGiven] = useState<Member | null>(null);
+  const give = useMutation({
+    mutationFn: ({ id, role }: { id: string; role: MemberRole }) =>
+      api<Member>(`/v1/members/without-access/${encodeURIComponent(id)}`, { method: "POST", body: { role } }),
+    onSuccess: (member) => {
+      setGiven(member);
+      void client.invalidateQueries({ queryKey: ["members"] });
+      void client.invalidateQueries({ queryKey: ["members-without-access"] });
+    },
+  });
+  if (!waiting.data?.length && !given) return null;
+  return (
+    <section className="panel">
+      <h2>{t("waitingTitle")}</h2>
+      <p className="muted">{t("waitingHint")}</p>
+      <ErrorNote error={give.error} />
+      {given && (
+        <p className="muted" role="status">
+          {t("waitingGiven", { name: memberName(given), role: t(ROLE_KEY[given.role]) })}
+        </p>
+      )}
+      <div className="list">
+        {(waiting.data ?? []).map((m) => {
+          const role = chosen[m.user_id] ?? "viewer";
+          return (
+            <div className="item" key={m.user_id}>
+              <div className="t">
+                <span>{memberName(m)}</span>
+                {m.email && m.email !== memberName(m) && <small dir="ltr">{m.email}</small>}
+              </div>
+              <div className="row">
+                <select
+                  className="in"
+                  aria-label={t("role") + ": " + memberName(m)}
+                  value={role}
+                  onChange={(e) => setChosen({ ...chosen, [m.user_id]: e.target.value as MemberRole })}
+                >
+                  {ROLES.map((r) => (
+                    <option key={r} value={r}>
+                      {t(ROLE_KEY[r])}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  className="btn sm pri"
+                  disabled={give.isPending}
+                  onClick={() => give.mutate({ id: m.user_id, role })}
+                >
+                  {t("waitingGive")}
+                </button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
 export function Members() {
   const { t } = useI18n();
   const session = useSession();
@@ -339,6 +410,7 @@ export function Members() {
           )}
         </section>
       )}
+      {!notConfigured && <WaitingForRole />}
       <OrgApiKeys />
     </div>
   );

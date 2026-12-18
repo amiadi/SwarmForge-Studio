@@ -396,3 +396,52 @@ export interface SwarmDirectoryEntry {
   sponsor_id: string | null;
   my_access: SwarmLevel | null;
 }
+
+// An organization's own sign-in (/v1/org/identity, org admins only).
+export interface OrgIdentityProvider {
+  id: string;
+  name: string;
+  kind: "ldap" | "oidc" | string;
+  state: string;
+  on_login_page: boolean;
+  auto_create_users: boolean;
+  details: Record<string, unknown>;
+}
+
+export interface SharedIdentityProvider {
+  id: string;
+  name: string;
+  kind: string;
+  on_login_page: boolean;
+}
+
+export interface OrgLoginSettings {
+  password_login: boolean;
+  external_login: boolean;
+  mfa_required: boolean;
+  own_settings: boolean;
+}
+
+export interface OrgIdentity {
+  configured: boolean;
+  org: { id: string; name: string; primary_domain: string } | null;
+  login: OrgLoginSettings | null;
+  providers: OrgIdentityProvider[] | null;
+  shared_providers: SharedIdentityProvider[] | null;
+  sign_in_scope: string | null;
+}
+
+export interface LdapTestResult {
+  ok: boolean;
+  reason: string | null;
+  username: string | null;
+  email: string | null;
+  display_name: string | null;
+  existing_user: boolean | null;
+}
+
+export interface OidcCheckResult {
+  ok: boolean;
+  reason: string | null;
+  sign_in_host: string | null;
+}

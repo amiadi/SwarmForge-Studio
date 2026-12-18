@@ -43,6 +43,10 @@ turned on, Zitadel's sign-in page asks for them as usual.
 - **Sign out** in the user menu ends the Zitadel session too.
 - If sign-in isn't set up on the server, the interface says so instead
   of showing the sign-in page (see "Deploying the interface" below).
+- **Signing in as an organization**: an org admin shares the link
+  `/app/?org=<org id>` from the **Sign-in** page. It opens that
+  organization's own sign-in page in Zitadel, with its directory or
+  provider, and the browser remembers it; `/app/?org=` forgets it.
 
 ## Spaces: personal and organizations
 
@@ -360,6 +364,29 @@ new role; removing a member revokes all of theirs. The same happens
 when the change is made in Zitadel's console instead: the key is
 revoked the next time it's used, or by the hourly check of unused keys
 (chapter 6).
+
+**Waiting for a role** (shown when there's anyone in it) lists people of
+the organization who signed in through its own directory or provider and
+have no role yet. The admin picks a role and presses **Give role**.
+
+### Sign-in
+
+How the organization's people sign in ([the guide](../deployment/org-sign-in.md)):
+
+- **The sign-in link** to share, which opens the organization's own
+  sign-in page.
+- **Directory and identity providers**: connect Active Directory or
+  another LDAP directory, or an OIDC provider (Entra ID, Okta, Keycloak,
+  Google Workspace). The OIDC form shows the redirect address to
+  register at the provider. **Test** checks a directory with one
+  person's user name and password, and says whether they already have an
+  account; **Check** checks that an OIDC provider answers. The bind
+  password and client secret are sent once and never shown again.
+- **Sign-in rules**: password sign-in, sign-in through the directory or
+  provider, and two-step sign-in for everyone. Passwords can be turned
+  off only after the admin has signed in through the organization's own
+  provider, so nobody gets locked out. **Back to the defaults** returns to
+  the installation's rules.
 
 ### Tool policy
 
