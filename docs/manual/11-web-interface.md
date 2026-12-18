@@ -376,12 +376,15 @@ How the organization's people sign in ([the guide](../deployment/org-sign-in.md)
 - **The sign-in link** to share, which opens the organization's own
   sign-in page.
 - **Directory and identity providers**: connect Active Directory or
-  another LDAP directory, or an OIDC provider (Entra ID, Okta, Keycloak,
-  Google Workspace). The OIDC form shows the redirect address to
-  register at the provider. **Test** checks a directory with one
-  person's user name and password, and says whether they already have an
-  account; **Check** checks that an OIDC provider answers. The bind
-  password and client secret are sent once and never shown again.
+  another LDAP directory, or an OIDC or SAML provider (Entra ID, ADFS,
+  Okta, Keycloak, Google Workspace). The OIDC form shows the redirect
+  address to register at the provider. A SAML provider is added from its
+  metadata address or a metadata file; its row then shows the entity id
+  and ACS address to register at the provider, with copy buttons.
+  **Test** checks a directory with one person's user name and password,
+  and says whether they already have an account; **Check** checks that a
+  sign-in through an OIDC or SAML provider starts. The bind password and
+  client secret are sent once and never shown again.
 - **Sign-in rules**: password sign-in, sign-in through the directory or
   provider, and two-step sign-in for everyone. Passwords can be turned
   off only after the admin has signed in through the organization's own

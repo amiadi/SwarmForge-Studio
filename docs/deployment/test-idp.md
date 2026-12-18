@@ -1,14 +1,14 @@
 # Test identity providers (Samba AD and Keycloak)
 
 An organization can sign in to SwarmForge with its own identity provider:
-Active Directory (LDAP), Entra ID, ADFS, Keycloak or another OIDC
-provider. To try that without a real one, the installer can run two
+Active Directory (LDAP), Entra ID, ADFS, Keycloak or another OIDC or
+SAML provider. To try that without a real one, the installer can run two
 **test stand-ins** as services of the SwarmForge stack itself:
 
 | Service | Stands in for | Reached at |
 | --- | --- | --- |
 | `samba`: a Samba Active Directory domain controller | an on-premises Active Directory, over LDAP | `ldap://samba:389`, on the stack's private network only |
-| `keycloak`: Keycloak with a test realm `acme` | an OIDC provider such as Entra ID or ADFS | `https://keycloak.<domain>`, through the stack's proxy |
+| `keycloak`: Keycloak with a test realm `acme` | an OIDC or SAML provider such as Entra ID or ADFS | `https://keycloak.<domain>`, through the stack's proxy |
 
 They are for testing only, never for production: the passwords are
 generated test passwords, Samba accepts plain LDAP binds (no TLS) on the
@@ -76,7 +76,12 @@ so a user you disabled or deleted stays that way.
 - users `dana` and `erin`, with email `<user>@acme.<domain>`;
 - a confidential client `zitadel` for SwarmForge's sign-in service, which
   redirects only back to `https://auth.<domain>`;
-- the admin console at `https://keycloak.<domain>/admin/`, user `admin`.
+- the admin console at `https://keycloak.<domain>/admin/`, user `admin`;
+- SAML metadata at
+  `https://keycloak.<domain>/realms/acme/protocol/saml/descriptor`. The
+  realm has no SAML client: a SAML client's id is SwarmForge's entity id,
+  known only once the org adds the provider, so you (or the CI check)
+  create it then ([org-sign-in.md](org-sign-in.md#trying-it-without-a-real-directory)).
 
 The realm is imported on Keycloak's first start only; changes you make in
 its console stay.

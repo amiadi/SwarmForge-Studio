@@ -10,6 +10,10 @@ already have at work:
 - **OpenID Connect (OIDC)**: Keycloak, Microsoft Entra ID, ADFS, Okta,
   Google Workspace or any OIDC provider. The person signs in on the
   provider's own page and comes back signed in.
+- **SAML 2.0**: Microsoft Entra ID, ADFS, Okta, Google Workspace,
+  OneLogin, Keycloak or any SAML identity provider. The same as OIDC for
+  the person; for providers (often ADFS and older setups) where SAML is
+  what's on offer.
 
 This is per organization: what one org connects shows only on that org's
 login page and never touches another org. The deployment's shared
@@ -33,7 +37,8 @@ curl -H "Authorization: Bearer $TOKEN" $API/v1/org/identity
 ```
 
 It shows the org (id, name, primary domain), its sign-in settings, its
-own providers (servers, base DN, issuer, client id; never a secret), the
+own providers (servers, base DN, issuer, client id, a SAML provider's
+entity id and what to register at it; never a secret), the
 deployment's shared providers, and `sign_in_scope`: the scope a sign-in
 asks for to open this org's own login page, where its providers show.
 
@@ -110,6 +115,56 @@ certificate. `POST .../providers/$ID/test` with no body checks that the
 sign-in service reaches the provider and answers where the sign-in would
 go (`sign_in_host`).
 
+## Connect a SAML provider
+
+Add the provider first, from its metadata, then register this deployment
+at the provider with the two addresses the answer gives.
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  $API/v1/org/identity/providers/saml -d '{
+    "name": "Acme ADFS",
+    "metadata_url": "https://adfs.acme.com/FederationMetadata/2007-06/FederationMetadata.xml"
+  }'
+```
+
+| Field | Meaning | Default |
+| --- | --- | --- |
+| `metadata_url` | the provider's metadata address (`https://`, up to 200 characters); the sign-in service reads it once, when the provider is added | |
+| `metadata_xml` | or the metadata document itself (up to 500 KB), for a provider whose metadata the sign-in service can't reach or that only offers a file | |
+| `binding` | how the sign-in request reaches the provider: `redirect` or `post` | `redirect` |
+| `signed_requests` | sign the sign-in requests (RSA-SHA256), for a provider that asks for it | `false` |
+| `name_id_format` | which NameID to ask for: `persistent`, `email` or `transient` | `persistent` |
+| `transient_mapping_attribute` | with `transient`: the attribute that identifies the person (a transient NameID changes every time) | |
+| `auto_create_users` | as for LDAP | `true` |
+
+Exactly one of `metadata_url` and `metadata_xml`. The answer, like
+`GET /v1/org/identity`, holds the provider's entity id (`idp_entity_id`,
+read from the metadata) and what to register at the provider:
+
+- `sp_entity_id`: this deployment's entity id (also called identifier or
+  audience), `https://auth.<domain>/idps/<id>/saml/metadata`. It is also
+  the address of this deployment's own metadata, which many providers can
+  import instead of typing the fields;
+- `sp_acs_url`: where the provider sends its answer (Assertion Consumer
+  Service, reply URL), `https://auth.<domain>/idps/<id>/saml/acs`, with
+  the POST binding.
+
+The provider should sign its answers (every provider does by default),
+send the person's `email` (and if it can, given and family names) as
+attributes, and keep a NameID that doesn't change for the person
+(`persistent`, or `email` where the email address never changes).
+
+`POST .../providers/$ID/test` with no body starts a sign-in and answers
+where it would go (`sign_in_host`), as for OIDC.
+
+The messages of a sign-in go through the person's browser, so the
+provider's sign-in page only has to be reachable from the browser. The
+sign-in service itself calls the provider only to read `metadata_url`,
+and that address follows the rule below for providers inside your
+network; with `metadata_xml` nothing is called. The artifact binding
+(where the sign-in service would call the provider back) isn't offered.
+
 ### A provider inside your network
 
 Providers on the internet (Entra ID, Okta, Google Workspace, a Keycloak
@@ -118,7 +173,9 @@ won't call private addresses for a provider (10.x, 172.16-31.x,
 192.168.x, 100.64.x, 198.18.x, fc00::/7) nor loopback and link-local
 ones, so an organization admin can't point it at the system's own
 services. A provider inside your network (Keycloak, ADFS) that the
-check above reports as "address is denied" is let in by the system
+check above reports as "address is denied" (or a SAML provider whose
+`metadata_url` is refused that way; `metadata_xml` needs no list) is let
+in by the system
 admin, at install time, for its own addresses only:
 
 ```json
@@ -190,9 +247,10 @@ also offers to sign in without the organization.
 An org admin finds all of this under **Organization → Sign-in**
 (`/app/sign-in`): the sign-in link to share, the org's directory and
 providers (with **Test** for a directory, which asks for one person's
-user name and password, and **Check** for an OIDC provider), forms to
-connect each kind with the redirect URI to register at an OIDC
-provider, and the sign-in rules (passwords, providers, two-step sign-in,
+user name and password, and **Check** for an OIDC or SAML provider),
+forms to connect each kind with the redirect URI to register at an OIDC
+provider and a SAML provider's entity id and ACS address (with copy
+buttons), and the sign-in rules (passwords, providers, two-step sign-in,
 back to the defaults). The lockout guard's answer shows on the page.
 
 People the directory created on their first sign-in, with no role yet,
@@ -214,12 +272,22 @@ realm:
 - OIDC: `issuer` `https://keycloak.<domain>/realms/acme`, `client_id`
   `zitadel`, `client_secret` `test_idp_keycloak_client_secret`; sign in
   as `dana`.
+- SAML: `metadata_url`
+  `https://keycloak.<domain>/realms/acme/protocol/saml/descriptor`. Then,
+  in Keycloak's admin console (user `admin`, password
+  `test_idp_keycloak_admin_password`), realm acme, **Clients → Create
+  client**: type SAML, client ID = the provider's `sp_entity_id`, valid
+  redirect URI and **Assertion Consumer Service POST Binding URL** =
+  `sp_acs_url`, **Client signature required** off, and a **User
+  Property** mapper for `email`. Sign in as `dana`.
 
 CI does exactly this on every change (`scripts/check_org_idp.sh`): it
-connects both, signs in through the directory as alice, signs in through
-Keycloak's own login form as dana, checks that passwords can't be turned
-off by an admin who'd be locked out, and removes both again.
+connects all three, signs in through the directory as alice, signs in
+through Keycloak's own login form as dana over OIDC and again over SAML
+(registering the SAML client through Keycloak's admin API), checks that
+passwords can't be turned off by an admin who'd be locked out, and
+removes them all again.
 
-Not covered yet: a real Active Directory or Entra ID, SAML providers,
+Not covered yet: a real Active Directory, Entra ID or ADFS,
 mapping directory groups to SwarmForge roles, and removing people who
 left the directory (planned with deprovisioning).
