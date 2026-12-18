@@ -79,8 +79,11 @@ got=$(curl -fsS $opts "$issuer/.well-known/openid-configuration" | jq -r .issuer
 echo "ok: Keycloak's test realm is served through the proxy ($issuer)"
 
 [ -s "$ca_dir/ca.crt" ] || fail "no CA for Zitadel in $ca_dir"
-got=$(docker run --rm --network "$network" -v "$ca_dir:/ca:ro" curlimages/curl:8.17.0 \
+# Zitadel reaches it on its own small network (idp-test), the one private
+# network Zitadel may call; on the stack's internal network the name
+# isn't there at all.
+got=$(docker run --rm --network swarmforge_idp-test -v "$ca_dir:/ca:ro" curlimages/curl:8.17.0 \
 	-fsS --cacert /ca/ca.crt "$issuer/.well-known/openid-configuration" | jq -r .issuer)
-[ "$got" = "$issuer" ] || fail "on the private network the issuer is '$got', not $issuer"
-echo "ok: on the private network the same name reaches Keycloak with the CA Zitadel trusts"
+[ "$got" = "$issuer" ] || fail "on the idp-test network the issuer is '$got', not $issuer"
+echo "ok: on the idp-test network the same name reaches Keycloak with the CA Zitadel trusts"
 echo "check_test_idp: all checks passed"
