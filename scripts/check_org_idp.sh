@@ -307,9 +307,23 @@ fi
 echo "dana signed in through Keycloak, and Zitadel knows her as dana@acme.$DOMAIN"
 
 # --- sign-in settings ----------------------------------------------------------
-code=$(api GET "")
-jq -e '.login.own_settings and .login.external_login and .login.password_login
-    and ([.providers[] | select(.on_login_page)] | length) == 2' "$work/out" >/dev/null
+# Zitadel's lists catch up with a change a moment later, so ask a few times.
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    code=$(api GET "")
+    expect 200 "$code" "GET /v1/org/identity"
+    if jq -e '.login.own_settings and .login.external_login and .login.password_login
+        and ([.providers[] | select(.on_login_page)] | length) == 2' "$work/out" >/dev/null; then
+        break
+    fi
+    sleep 2
+done
+if ! jq -e '([.providers[] | select(.on_login_page)] | length) == 2' "$work/out" >/dev/null ||
+    ! jq -e '.login.own_settings and .login.external_login and .login.password_login' \
+        "$work/out" >/dev/null; then
+    echo "the org's sign-in settings aren't what was set up:"
+    jq '{login, providers: [.providers[] | {name, kind, state, on_login_page}]}' "$work/out"
+    exit 1
+fi
 echo "both are on the org's own login page; passwords still work"
 code=$(api PATCH /login -d '{"password_login": false}')
 expect 409 "$code" "turning off passwords before signing in through the provider"
