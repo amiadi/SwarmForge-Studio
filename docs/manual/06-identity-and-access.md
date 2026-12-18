@@ -26,8 +26,8 @@ for another org's item by id answers 404, as if it didn't exist.
 
 | Role | Can |
 | --- | --- |
-| `viewer` | read the org's swarms, runs, connectors (without secrets), saved model keys (without keys) and tool policy |
-| `editor` | also create and edit swarms, start runs, add connectors |
+| `viewer` | read the swarms they reach and their runs, connectors (without secrets), saved model keys (without keys) and tool policy |
+| `editor` | also create swarms, edit and run the swarms they reach, add connectors |
 | `admin` | also manage members, save and delete model keys, delete connectors, set the tool policy, read and verify the audit log |
 | `system_admin` | run the deployment: `/v1/admin/*`, `/v1/deployment/*`, `/admin/deployment`, Grafana, the Temporal UI |
 
@@ -44,6 +44,108 @@ members.
 A role change reaches a person with their next token. A token they
 already hold keeps its old roles until it expires or they sign in
 again.
+
+## Teams and access to each swarm
+
+The org role says the most a person may ever do. Which swarms they
+reach, and how far, is set on each swarm.
+
+### Levels on a swarm
+
+| Level | Can |
+| --- | --- |
+| `view` | see the swarm, its schedules and its runs' results |
+| `run` | also start runs, stop their own runs, and add and change their own schedules |
+| `edit` | also change the agents, stop anyone's run, change anyone's schedule, and read every run's full trace |
+| `own` | also choose who reaches the swarm, its owner team and its sponsor, and delete it |
+
+A person's level is the highest one any of these gives them, capped by
+their role: a `viewer` goes no higher than `run`; an `editor` or an
+`admin` can reach `own`.
+
+- **A grant**: to them, to a team they're in, or to the whole org.
+  A grant can end on a date; after that it counts for nothing.
+- **The sponsor**: the person answerable for the swarm. They own it.
+- **The owner team**: its members get `edit`, its maintainers `own`.
+- **The org**: on a swarm shared with the org, everyone gets its org
+  level (`view`, `run`, `edit`, or `by_role`: `viewer` gets `view`,
+  `editor` gets `edit`, `admin` gets `own`).
+- **The admin role**: an org admin owns every swarm that isn't restricted.
+
+### Who sees a swarm
+
+| Visibility | Who reaches it |
+| --- | --- |
+| `private` | its sponsor, its owner team, grants, and org admins. New swarms start here, with their maker as sponsor |
+| `org` | everyone in the org at its org level, plus the above |
+| `restricted` | only grants and the sponsor. The owner team, the org level and the admin role don't count |
+
+An org admin can still open a restricted swarm with **Join**
+(`POST /v1/swarms/{id}/access/join`). They type a reason, they get a
+grant at `own`, and the audit log records it as
+`swarm.access.admin_join`.
+
+Someone who doesn't reach a swarm gets 404, as if it weren't there.
+Someone who reaches it at too low a level gets 403, and the audit log
+records `authz.denied` with `swarm:<level>`.
+
+Swarms made before teams keep working as before: they are shared with
+the org at `by_role`. One thing changed: deleting a swarm needs `own`,
+so on those swarms an `editor` can no longer delete; an `admin` can.
+
+In a personal space you own all your swarms. A personal API key there
+keeps the reach of its role.
+
+### Run traces
+
+A run's full trace (its timeline and step events) shows to people at
+`edit` or above and to whoever started the run. Others see the run's
+status and result only: `GET /v1/runs/{id}/timeline` answers 403, the
+live stream sends only the run's own updates, and `trace_visible` is
+false.
+
+### Schedules
+
+A schedule runs as the person who made it. Each time it fires, the
+system checks with Zitadel that this person may still run the swarm.
+If they were deactivated or removed, have no role, or no longer reach
+the swarm at `run`, the schedule is paused here and in Temporal, and
+the audit log records `schedule.pause`. If Zitadel can't be asked, or
+their account is locked, that firing is skipped and the schedule stays
+on.
+
+Someone who reaches the swarm at `run` can take a schedule over with
+`"run_as_me": true`; from then on it runs as them. Taking over someone
+else's schedule needs `edit`.
+
+### Teams
+
+Teams belong to an org. An org admin makes and deletes them, and adds
+or removes members. A team's maintainers can rename it and manage its
+members, and anyone can leave a team. Deleting a team leaves its swarms
+without an owner team and drops its grants.
+
+When a member is removed from the org, they are also taken off every
+team, their grants go, and any swarm they sponsored loses its sponsor.
+
+### The API
+
+| Endpoint | Who |
+| --- | --- |
+| `GET /v1/teams`, `GET /v1/teams/{id}` | any member |
+| `POST /v1/teams`, `DELETE /v1/teams/{id}` | admin |
+| `PATCH /v1/teams/{id}`, `POST/PATCH/DELETE /v1/teams/{id}/members[/{user}]` | admin or the team's maintainer (anyone may remove themselves) |
+| `GET /v1/swarms/{id}/access` | `view`; the grants show to `own` only |
+| `PATCH /v1/swarms/{id}/access`, `POST /v1/swarms/{id}/access/grants`, `DELETE /v1/swarms/{id}/access/grants/{grant}` | `own`; no one grants more than they hold |
+| `GET /v1/swarms/{id}/access/effective` | `own`: each named person's level and why, and what everyone else gets by role |
+| `POST /v1/swarms/{id}/access/join` | admin, restricted swarms only |
+| `GET /v1/access/me` | the caller's level on each swarm they reach |
+| `GET /v1/access/users/{user}`, `GET /v1/access/swarms` | admin |
+
+Managing teams and access takes a person signed in; a personal API key
+can't. Adding a person checks with Zitadel that they belong to the org
+when the API has a Zitadel service account.
+
 
 ## System administrators
 

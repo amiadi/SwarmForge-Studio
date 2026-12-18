@@ -104,6 +104,14 @@ meantime. If someone did, the form says so and loads their version,
 so no change is lost silently. **Delete** is refused while the swarm
 has runs that are still going.
 
+Who sees each swarm, and how far they may go with it, is set per swarm
+(chapter 6, "Teams and access to each swarm"). A swarm you make here is
+private to you and the org's admins until you share it; for now that's
+done through the API, and the pages for teams and a swarm's access come
+next. A swarm you don't reach doesn't show in the lists, and a run's
+step-by-step trace shows only to people at `edit` and to whoever
+started the run.
+
 ## Schedules
 
 A saved swarm's page has a **Schedules** section: the swarm runs by

@@ -28,6 +28,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api import api_keys
+from app.api import teams as team_store
 from app.api.auth import (
     AuthContext,
     get_current_user,
@@ -302,6 +303,21 @@ async def remove_member(
         details={"email": member.email, "role": member.role, "delete_user": delete_user},
     )
     await _revoke_keys(request, user, session, user_id, None, "member removed")
+    # Nothing left in their name: teams, grants, sponsorships.
+    forgotten = await team_store.forget_person(session, user.org_id, user_id)
+    if forgotten:
+        await audit_user_action(
+            request,
+            user,
+            "team.member.forget",
+            resource_type="member",
+            resource_id=user_id,
+            details={
+                "teams": forgotten.teams,
+                "grants": forgotten.grants,
+                "sponsor_cleared": forgotten.sponsored,
+            },
+        )
 
 
 @router.post("/{user_id}/invitation", response_model=MemberInvitationSent)

@@ -1,8 +1,9 @@
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api import service
-from app.api.auth import AuthContext, require_role_or_personal
+from app.api import access, service
+from app.api import teams as team_store
+from app.api.auth import AuthContext, is_personal, require_role_or_personal
 from app.api.db import get_session
 from app.api.model_credentials import ModelCredentialNotFoundError, NoDefaultCredentialError
 from app.api.models import SwarmDefinition
@@ -10,6 +11,7 @@ from app.api.ratelimit import limit_api_requests
 from app.api.schemas import (
     RunCreate,
     RunRead,
+    SwarmCreate,
     SwarmDefinitionCreate,
     SwarmDefinitionRead,
     SwarmDefinitionUpdate,
@@ -34,16 +36,55 @@ DEFAULT_PAGE_SIZE = 100
 MAX_PAGE_SIZE = 500
 
 
+def _read(swarm: SwarmDefinition, level: str | None) -> SwarmDefinitionRead:
+    return SwarmDefinitionRead.model_validate(swarm).model_copy(update={"my_access": level})
+
+
+async def _check_owner_team(
+    session: AsyncSession, user: AuthContext, team_id: str | None
+) -> None:
+    """A swarm's owner team must be one of the org's teams, and one the
+    caller is in, unless they're an org admin."""
+    if team_id is None:
+        return
+    if is_personal(user):
+        raise HTTPException(status_code=400, detail="a personal space has no teams")
+    try:
+        await team_store.get_team(session, user.org_id, team_id)
+    except team_store.TeamNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    if not user.has_role_at_least("admin") and (
+        await team_store.membership(session, team_id, user.user_id)
+    ) is None:
+        raise HTTPException(
+            status_code=403, detail="only an org admin can give a swarm to a team they're not in"
+        )
+
+
 @router.post("", response_model=SwarmDefinitionRead, status_code=201)
 async def create_swarm(
-    data: SwarmDefinitionCreate,
+    data: SwarmCreate,
     request: Request,
     session: AsyncSession = Depends(get_session),
     user: AuthContext = Depends(require_role_or_personal("editor")),
 ) -> SwarmDefinitionRead:
+    """A new swarm: private, unless `visibility` says otherwise, with its
+    creator as sponsor and owner (app/api/access.py)."""
     tool_names = sorted({name for agent in data.agents for name in agent.tool_names})
+    await _check_owner_team(session, user, data.owner_team_id)
+    personal = is_personal(user)
     try:
-        swarm = await service.create_swarm(session, user.org_id, data)
+        swarm = await service.create_swarm(
+            session,
+            user.org_id,
+            SwarmDefinitionCreate.model_validate(
+                data.model_dump(include={"name", "description", "agents", "max_steps"})
+            ),
+            created_by=user.user_id,
+            visibility="private" if personal else data.visibility,
+            org_level=data.org_level,
+            owner_team_id=data.owner_team_id,
+        )
     except SwarmNameTakenError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ToolPolicyRefused as exc:
@@ -62,9 +103,17 @@ async def create_swarm(
         "swarm.create",
         resource_type="swarm",
         resource_id=swarm.id,
-        details={"name": swarm.name, "tool_names": tool_names},
+        details={
+            "name": swarm.name,
+            "tool_names": tool_names,
+            "visibility": swarm.visibility,
+            "org_level": swarm.org_level,
+            "owner_team_id": swarm.owner_team_id,
+            "sponsor_id": swarm.sponsor_id,
+        },
     )
-    return SwarmDefinitionRead.model_validate(swarm)
+    found = await access.access_to(session, swarm, await access.caller(session, user))
+    return _read(swarm, found.level)
 
 
 def _etag(swarm: SwarmDefinition) -> str:
@@ -99,10 +148,7 @@ async def _update_swarm(
     user: AuthContext,
 ) -> SwarmDefinitionRead:
     expected_version = _parse_if_match(if_match)
-    try:
-        before = await service.get_swarm(session, user.org_id, swarm_id)
-    except NotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    before, found = await access.require(session, request, user, swarm_id, "edit")
     before_agents = _agent_names(list(before.agents))
     before_version = before.version
     try:
@@ -146,7 +192,7 @@ async def _update_swarm(
             },
         )
     response.headers["ETag"] = _etag(swarm)
-    return SwarmDefinitionRead.model_validate(swarm)
+    return _read(swarm, found.level)
 
 
 @router.put("/{swarm_id}", response_model=SwarmDefinitionRead)
@@ -157,9 +203,9 @@ async def replace_swarm(
     response: Response,
     if_match: str | None = Header(None, alias="If-Match"),
     session: AsyncSession = Depends(get_session),
-    user: AuthContext = Depends(require_role_or_personal("editor")),
+    user: AuthContext = Depends(require_role_or_personal("viewer")),
 ) -> SwarmDefinitionRead:
-    """Replaces the whole definition. Runs already going keep the
+    """Replaces the whole definition (`edit` access). Runs already going keep the
     agents they started with; the next run uses the new ones."""
     return await _update_swarm(swarm_id, data, if_match, request, response, session, user)
 
@@ -172,9 +218,9 @@ async def edit_swarm(
     response: Response,
     if_match: str | None = Header(None, alias="If-Match"),
     session: AsyncSession = Depends(get_session),
-    user: AuthContext = Depends(require_role_or_personal("editor")),
+    user: AuthContext = Depends(require_role_or_personal("viewer")),
 ) -> SwarmDefinitionRead:
-    """Changes only the fields sent (`agents` is always the whole list)."""
+    """Changes only the fields sent (`edit` access) (`agents` is always the whole list)."""
     return await _update_swarm(swarm_id, data, if_match, request, response, session, user)
 
 
@@ -186,24 +232,28 @@ async def list_swarms(
     session: AsyncSession = Depends(get_session),
     user: AuthContext = Depends(require_role_or_personal("viewer")),
 ) -> list[SwarmDefinitionRead]:
-    swarms = await service.list_swarms(session, user.org_id, limit=limit, offset=offset)
-    response.headers[TOTAL_COUNT_HEADER] = str(await service.count_swarms(session, user.org_id))
-    return [SwarmDefinitionRead.model_validate(swarm) for swarm in swarms]
+    """The swarms the caller has any access to (app/api/access.py)."""
+    levels = await access.levels(session, user.org_id, await access.caller(session, user))
+    swarms = await service.list_swarms(
+        session, user.org_id, limit=limit, offset=offset, ids=levels.keys()
+    )
+    response.headers[TOTAL_COUNT_HEADER] = str(
+        await service.count_swarms(session, user.org_id, ids=levels.keys())
+    )
+    return [_read(swarm, levels[swarm.id].level) for swarm in swarms]
 
 
 @router.get("/{swarm_id}", response_model=SwarmDefinitionRead)
 async def get_swarm(
     swarm_id: str,
+    request: Request,
     response: Response,
     session: AsyncSession = Depends(get_session),
     user: AuthContext = Depends(require_role_or_personal("viewer")),
 ) -> SwarmDefinitionRead:
-    try:
-        swarm = await service.get_swarm(session, user.org_id, swarm_id)
-    except NotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    swarm, found = await access.require(session, request, user, swarm_id, "view")
     response.headers["ETag"] = _etag(swarm)
-    return SwarmDefinitionRead.model_validate(swarm)
+    return _read(swarm, found.level)
 
 
 @router.delete("/{swarm_id}", status_code=204)
@@ -211,13 +261,13 @@ async def delete_swarm(
     swarm_id: str,
     request: Request,
     session: AsyncSession = Depends(get_session),
-    user: AuthContext = Depends(require_role_or_personal("editor")),
+    user: AuthContext = Depends(require_role_or_personal("viewer")),
 ) -> Response:
-    """Deletes the swarm and its run history. Refused (409) while one of
-    its runs is still going."""
+    """Deletes the swarm, its run history and the grants on it (`own`
+    access). Refused (409) while one of its runs is still going."""
+    swarm, _ = await access.require(session, request, user, swarm_id, "own")
+    name = swarm.name
     try:
-        swarm = await service.get_swarm(session, user.org_id, swarm_id)
-        name = swarm.name
         await service.delete_swarm(session, user.org_id, swarm_id)
     except NotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -240,12 +290,10 @@ async def start_run(
     data: RunCreate,
     request: Request,
     session: AsyncSession = Depends(get_session),
-    user: AuthContext = Depends(require_role_or_personal("editor")),
+    user: AuthContext = Depends(require_role_or_personal("viewer")),
 ) -> RunRead:
-    try:
-        swarm = await service.get_swarm(session, user.org_id, swarm_id)
-    except NotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    """Starts a run (`run` access), as the caller."""
+    swarm, _ = await access.require(session, request, user, swarm_id, "run")
     credential_kind = data.credential.kind if data.credential else "default"
     try:
         run = await service.start_run(
@@ -280,26 +328,31 @@ async def start_run(
             "credential_id": run.credential_id,
         },
     )
-    return RunRead.model_validate(run)
+    return RunRead.model_validate(run).model_copy(update={"trace_visible": True})
 
 
 @router.get("/{swarm_id}/runs", response_model=list[RunRead])
 async def list_runs(
     swarm_id: str,
+    request: Request,
     response: Response,
     limit: int = Query(DEFAULT_PAGE_SIZE, ge=1, le=MAX_PAGE_SIZE),
     offset: int = Query(0, ge=0),
     session: AsyncSession = Depends(get_session),
     user: AuthContext = Depends(require_role_or_personal("viewer")),
 ) -> list[RunRead]:
-    try:
-        await service.get_swarm(session, user.org_id, swarm_id)
-    except NotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    _, found = await access.require(session, request, user, swarm_id, "view")
     runs = await service.list_runs_for_swarm(
         session, user.org_id, swarm_id, limit=limit, offset=offset
     )
     response.headers[TOTAL_COUNT_HEADER] = str(
         await service.count_runs_for_swarm(session, user.org_id, swarm_id)
     )
-    return [RunRead.model_validate(run) for run in runs]
+    return [
+        RunRead.model_validate(run).model_copy(
+            update={
+                "trace_visible": access.can_see_trace(found.level, run.started_by, user.user_id)
+            }
+        )
+        for run in runs
+    ]

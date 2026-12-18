@@ -49,6 +49,84 @@ class RunStatus(str, enum.Enum):
     cancelled = "cancelled"
 
 
+class Team(Base):
+    """A named group of people in an org (migration 0013): a way to give
+    many people access at once. A team adds no power of its own; what
+    its members may do with a swarm comes from grants and from owning
+    it. See app/api/teams.py and app/api/access.py.
+    """
+
+    __tablename__ = "teams"
+    __table_args__ = (UniqueConstraint("org_id", "name", name="uq_team_org_name"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid_str)
+    org_id: Mapped[str] = mapped_column(String(255), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    description: Mapped[str | None] = mapped_column(Text, default=None)
+    created_by: Mapped[str | None] = mapped_column(String(255), default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    members: Mapped[list["TeamMember"]] = relationship(
+        back_populates="team", cascade="all, delete-orphan"
+    )
+
+
+class TeamMember(Base):
+    """One person in a team. A maintainer manages the team's members and
+    owns the swarms the team owns (within their org role)."""
+
+    __tablename__ = "team_members"
+
+    team_id: Mapped[str] = mapped_column(
+        ForeignKey("teams.id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id: Mapped[str] = mapped_column(String(255), primary_key=True, index=True)
+    maintainer: Mapped[bool] = mapped_column(Boolean, default=False)
+    added_by: Mapped[str | None] = mapped_column(String(255), default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    team: Mapped[Team] = relationship(back_populates="members")
+
+
+class ResourceGrant(Base):
+    """Access to one resource given to a person, a team or the whole org
+    (migration 0013). Only swarms for now (`resource_type` "swarm"); the
+    same table will hold "use" grants for keys and connections later.
+
+    `level` is view < run < edit < own (app/api/access.py). A grant
+    never lifts anyone above their org role's ceiling. `expires_at`,
+    when set, ends it by itself. One grant per resource and principal.
+    """
+
+    __tablename__ = "resource_grants"
+    __table_args__ = (
+        UniqueConstraint(
+            "resource_type",
+            "resource_id",
+            "principal_type",
+            "principal_id",
+            name="uq_resource_grant_principal",
+        ),
+        Index("ix_resource_grants_resource", "resource_type", "resource_id"),
+        Index("ix_resource_grants_principal", "org_id", "principal_type", "principal_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid_str)
+    org_id: Mapped[str] = mapped_column(String(255))
+    resource_type: Mapped[str] = mapped_column(String(32))
+    resource_id: Mapped[str] = mapped_column(String(36))
+    # "user" (a Zitadel user id), "team" (a team id) or "org" (the org
+    # id itself: everyone in it).
+    principal_type: Mapped[str] = mapped_column(String(16))
+    principal_id: Mapped[str] = mapped_column(String(255))
+    level: Mapped[str] = mapped_column(String(16))
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    reason: Mapped[str | None] = mapped_column(Text, default=None)
+    granted_by: Mapped[str | None] = mapped_column(String(255), default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class SwarmDefinition(Base):
     __tablename__ = "swarm_definitions"
     __table_args__ = (UniqueConstraint("org_id", "name", name="uq_swarm_org_name"),)
@@ -63,6 +141,20 @@ class SwarmDefinition(Base):
     # an edit conditional on the version it last read (If-Match), and a
     # run records which version of the swarm it ran (`Run.swarm_version`).
     version: Mapped[int] = mapped_column(Integer, default=1)
+    # Who may use it (migration 0013, app/api/access.py). `visibility`
+    # is "private" (the owner team and explicit grants), "org" (everyone
+    # in the org at `org_level`, plus grants) or "restricted" (explicit
+    # grants only, even for org admins). `org_level` is a swarm level
+    # (view, run, edit) or "by_role", which is how every swarm worked
+    # before teams: viewers see it, editors change and run it.
+    # `sponsor_id` is the person accountable for it (a Zitadel user id);
+    # `owner_team_id` the team that looks after it.
+    visibility: Mapped[str] = mapped_column(String(16), default="private")
+    org_level: Mapped[str] = mapped_column(String(16), default="view")
+    owner_team_id: Mapped[str | None] = mapped_column(
+        ForeignKey("teams.id", ondelete="SET NULL"), default=None
+    )
+    sponsor_id: Mapped[str | None] = mapped_column(String(255), default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 

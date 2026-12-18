@@ -14,7 +14,15 @@ instead of raising, because retrying wouldn't change them:
 - it's paused in the database (Temporal didn't hear in time);
 - the run it started last is still going: this firing is skipped;
 - the swarm, the saved credential or a default credential is gone, or
-  the org's tool policy now refuses one of the swarm's tools.
+  the org's tool policy now refuses one of the swarm's tools;
+- the person it runs as may no longer run the swarm (app/api/access.py):
+  they left the org, lost their role, or their access to the swarm was
+  taken away. Then the schedule is also paused, here and in Temporal,
+  and the audit log says why (`schedule.pause`); someone who may run the
+  swarm can resume it. Their role comes from Zitadel when the
+  server has its service credential; without one it's taken to be
+  editor. When Zitadel can't be reached, the firing is skipped, not
+  paused.
 
 Anything else (the database or Temporal down) raises, and the workflow's
 retry policy tries again a few times.
@@ -45,6 +53,52 @@ async def _audit(org_id: str, schedule_id: str, outcome: str, details: dict) -> 
         resource_id=schedule_id,
         details=details,
     )
+
+
+async def _audit_pause(org_id: str, schedule_id: str, owner: str | None, reason: str) -> None:
+    from app.security.audit import ACTOR_SYSTEM, record_event
+
+    await record_event(
+        org_id=org_id,
+        action="schedule.pause",
+        actor_type=ACTOR_SYSTEM,
+        actor_id=f"schedule:{schedule_id}",
+        resource_type="schedule",
+        resource_id=schedule_id,
+        details={"reason": reason, "runs_as": owner},
+    )
+
+
+async def _owner_may_run(session, schedule) -> tuple[bool | None, str]:  # type: ignore[no-untyped-def]
+    """Whether the person the schedule runs as may still run its swarm:
+    True, False (with why), or None when it can't be told right now."""
+    from app.api import access, api_key_owners
+    from app.api.models import SwarmDefinition
+
+    owner = schedule.created_by
+    swarm = await session.get(SwarmDefinition, schedule.swarm_id)
+    if owner is None or swarm is None:
+        # A schedule from before owners were kept, or a swarm that's gone
+        # (that's reported further on).
+        return True, ""
+    try:
+        found = await api_key_owners.owner(schedule.org_id, owner)
+    except api_key_owners.OwnerCheckUnavailable:
+        return None, "couldn't check with Zitadel whether its owner may still run the swarm"
+    if found is not None and found.state == "gone":
+        return False, "the person it runs as was deactivated or removed"
+    if found is not None and found.role is None:
+        return False, "the person it runs as no longer has a role in this organization"
+    if found is not None and found.state == "locked":
+        return None, "the account of the person it runs as is locked"
+    role = found.role if found is not None else "editor"
+    if schedule.org_id.startswith(access.PERSONAL_PREFIX):
+        return True, ""
+    who = await access.person(session, schedule.org_id, owner, role)
+    level = (await access.access_to(session, swarm, who)).level
+    if not access.at_least(level, "run"):
+        return False, "the person it runs as may no longer run this swarm"
+    return True, ""
 
 
 @activity.defn(name=START_SCHEDULED_RUN)
@@ -82,6 +136,20 @@ async def start_scheduled_run(data: ScheduledRunInput) -> str:
             await session.commit()
             await _audit(org_id, schedule_id, outcome, {"reason": reason})
             return f"skipped: {reason}"
+
+        allowed, why = await _owner_may_run(session, schedule)
+        if allowed is None:
+            return await refused(why, OUTCOME_FAILURE)
+        if not allowed:
+            schedule.enabled = False
+            try:
+                await (
+                    activity.client().get_schedule_handle(temporal_schedule_id(schedule_id))
+                ).pause(note=f"paused by SwarmForge: {why}")
+            except Exception:  # noqa: BLE001 - paused in the database either way
+                activity.logger.warning("couldn't pause schedule %s in Temporal", schedule_id)
+            await _audit_pause(org_id, schedule_id, schedule.created_by, why)
+            return await refused(f"paused: {why}", OUTCOME_DENIED)
 
         if schedule.last_run_id:
             try:

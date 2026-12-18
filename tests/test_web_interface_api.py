@@ -177,9 +177,10 @@ async def test_cancel_run_gone_from_temporal_still_marks_it(cls, api_client):
 @patch("app.api.service.Client")
 async def test_cancel_run_needs_editor(cls, api_client, make_token):
     _temporal(cls)
-    swarm = (await api_client.post("/v1/swarms", json=_swarm())).json()
+    body = _swarm() | {"visibility": "org", "org_level": "by_role"}
+    swarm = (await api_client.post("/v1/swarms", json=body)).json()
     run = await _start(api_client, swarm["id"])
-    viewer = {"Authorization": f"Bearer {make_token(roles=('viewer',))}"}
+    viewer = {"Authorization": f"Bearer {make_token(roles=('viewer',), user_id='v')}"}
     resp = await api_client.post(f"/v1/runs/{run['id']}/cancel", headers=viewer)
     assert resp.status_code == 403
     assert (await api_client.post("/v1/runs/nope/cancel")).status_code == 404

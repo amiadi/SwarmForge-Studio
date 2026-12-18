@@ -124,8 +124,11 @@ async def _local_credential(api_client):
     return resp.json()
 
 
-async def _new_swarm(api_client, name="sched-swarm"):
-    resp = await api_client.post("/v1/swarms", json=_swarm(name))
+async def _new_swarm(api_client, name="sched-swarm", shared=False):
+    """A swarm made by the default admin; `shared` opens it to the org the
+    way every swarm was before teams (viewers see it, editors run it)."""
+    body = _swarm(name) | ({"visibility": "org", "org_level": "by_role"} if shared else {})
+    resp = await api_client.post("/v1/swarms", json=body)
     assert resp.status_code == 201, resp.text
     return resp.json()
 
@@ -227,11 +230,14 @@ async def test_create_list_and_audit(api_client, temporal, sqlite_session_factor
 
 
 async def test_viewer_reads_but_cannot_change(api_client, temporal, make_token):
-    swarm = await _new_swarm(api_client)
-    viewer = {"Authorization": f"Bearer {make_token(roles=('viewer',))}"}
+    swarm = await _new_swarm(api_client, shared=True)
+    viewer = {"Authorization": f"Bearer {make_token(roles=('viewer',), user_id='v')}"}
     url = f"/v1/swarms/{swarm['id']}/schedules"
     assert (await api_client.get(url, headers=viewer)).status_code == 200
     assert (await api_client.post(url, json=_schedule(), headers=viewer)).status_code == 403
+    private = await _new_swarm(api_client, "private-swarm")
+    url = f"/v1/swarms/{private['id']}/schedules"
+    assert (await api_client.get(url, headers=viewer)).status_code == 404
     outsider = {"Authorization": f"Bearer {make_token(org_id='org-other')}"}
     assert (await api_client.get(url, headers=outsider)).status_code == 404
 
@@ -349,7 +355,7 @@ async def test_delete_schedule_and_swarm(api_client, temporal, sqlite_session_fa
 
 async def test_run_now(api_client, temporal, run_client, make_token):
     await _local_credential(api_client)
-    swarm = await _new_swarm(api_client)
+    swarm = await _new_swarm(api_client, shared=True)
     created = (
         await api_client.post(f"/v1/swarms/{swarm['id']}/schedules", json=_schedule())
     ).json()
@@ -485,3 +491,77 @@ async def test_firing_while_paused_does_nothing(api_client, temporal, worker_cli
     assert result == "skipped: paused"
     assert worker_client.start_workflow.await_count == 0
     assert swarm
+
+
+# --- schedules and swarm access (teams, stage 1) ---------------------------
+
+
+async def test_firing_pauses_when_the_owner_may_no_longer_run(
+    api_client, temporal, worker_client, sqlite_session_factory
+):
+    await _local_credential(api_client)
+    swarm, created = await _schedule_row(api_client, temporal, swarm_name="private-one")
+    # The swarm is private and its maker was the sponsor. Hand the
+    # sponsorship to someone else: the maker no longer reaches the swarm.
+    moved = await api_client.patch(
+        f"/v1/swarms/{swarm['id']}/access", json={"sponsor_id": "someone-else"}
+    )
+    assert moved.status_code == 200, moved.text
+
+    result = await start_scheduled_run(ScheduledRunInput(schedule_id=created["id"]))
+    assert result.startswith("skipped: paused:")
+    assert worker_client.start_workflow.await_count == 0
+    worker_client.get_schedule_handle.return_value.pause.assert_awaited_once()
+    async with sqlite_session_factory() as session:
+        schedule = await session.get(Schedule, created["id"])
+        runs = (await session.scalars(select(Run))).all()
+        events = (
+            await session.scalars(select(AuditEvent).where(AuditEvent.action == "schedule.pause"))
+        ).all()
+    assert runs == []
+    assert schedule.enabled is False
+    assert "may no longer run" in schedule.last_error
+    assert len(events) == 1 and events[0].actor_type == "system"
+
+
+async def test_firing_waits_when_zitadel_cant_say(
+    api_client, temporal, worker_client, sqlite_session_factory
+):
+    from app.api import api_key_owners
+
+    await _local_credential(api_client)
+    _, created = await _schedule_row(api_client, temporal)
+    with patch.object(
+        api_key_owners, "owner", AsyncMock(side_effect=api_key_owners.OwnerCheckUnavailable())
+    ):
+        result = await start_scheduled_run(ScheduledRunInput(schedule_id=created["id"]))
+    assert result.startswith("skipped:")
+    assert worker_client.start_workflow.await_count == 0
+    worker_client.get_schedule_handle.return_value.pause.assert_not_called()
+    async with sqlite_session_factory() as session:
+        schedule = await session.get(Schedule, created["id"])
+    assert schedule.enabled is True
+
+
+async def test_run_as_me_takes_a_schedule_over(api_client, temporal, make_token):
+    swarm = await _new_swarm(api_client, "taken-over", shared=True)
+    created = (
+        await api_client.post(f"/v1/swarms/{swarm['id']}/schedules", json=_schedule())
+    ).json()
+    editor = {"Authorization": f"Bearer {make_token(roles=('editor',), user_id='ed')}"}
+    resp = await api_client.patch(
+        f"/v1/swarms/{swarm['id']}/schedules/{created['id']}",
+        json={"run_as_me": True},
+        headers=editor,
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["created_by"] == "ed"
+
+    # A viewer can't take over someone else's schedule.
+    viewer = {"Authorization": f"Bearer {make_token(roles=('viewer',), user_id='vv')}"}
+    resp = await api_client.patch(
+        f"/v1/swarms/{swarm['id']}/schedules/{created['id']}",
+        json={"run_as_me": True},
+        headers=viewer,
+    )
+    assert resp.status_code == 403

@@ -49,6 +49,18 @@ the same pull request that tests or fixes it.
 - A swarm has at most 50 schedules. A schedule fires as the person who
   made it, a firing more than 15 minutes late is skipped, and so is a
   firing while the schedule's last run is still going (chapter 11).
+- Teams are flat (no team inside a team), the sponsor is one person, a
+  restricted swarm has no separate member role, and there are no guest
+  accounts. An org admin joining a restricted swarm is recorded but
+  needs no second person's approval (chapter 6).
+- Without the member management service account, a schedule's firing
+  can't ask Zitadel for its owner's role and takes it to be `editor`.
+  A schedule whose maker reached a private swarm only as an admin is
+  then paused at its next firing (chapter 6).
+- Deleting a swarm needs `own`. On swarms made before teams, an
+  `editor` could delete and now can't; an `admin` can (chapter 6).
+- The web interface doesn't show teams or a swarm's access yet; they
+  are managed through the API (chapter 6).
 - A personal API key's role is fixed when it's made. A change made
   directly in Zitadel's console (a lower role, a deactivated or deleted
   user) stops the key on its next use, or within about a minute when

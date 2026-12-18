@@ -21,9 +21,12 @@ and then so idle proxies don't drop the connection.
 `GET /v1/runs/{id}/timeline` returns the same agent events as a plain
 JSON list, for loading a finished run's history in one request.
 
-Who sees what: the same people who can read the run (its org's members
-with at least the viewer role, or the one user of a personal scope).
-Events never hold a credential; their content is redacted and cut to
+Who sees what (app/api/access.py): a run is seen by whoever has any
+access to its swarm, and its agent events (the full trace: what each
+tool got and returned) only by the swarm's editors and owners and by
+whoever started the run. For anyone else the stream sends only the
+`run` events, and the timeline answers 403. Events never hold a
+credential; their content is redacted and cut to
 size, and a deployment can keep only metadata (see run_events.py).
 
 There's no separate background syncer: an open stream does the same lazy
@@ -47,11 +50,11 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.api import service
+from app.api import access, service
 from app.api.auth import AuthContext, require_role_or_personal
 from app.api.config import get_settings
 from app.api.db import get_session, get_session_factory
-from app.api.models import RunStatus, SwarmDefinition
+from app.api.models import Run, RunStatus, SwarmDefinition
 from app.api.ratelimit import limit_api_requests
 from app.api.schemas import RunEventRead, RunRead
 from app.api.service import NotFoundError, RunNotActiveError
@@ -84,6 +87,8 @@ async def list_runs(
     `X-Total-Count`."""
     started_by = user.user_id if mine else None
     search = q or None
+    # Only the runs of swarms the caller has access to.
+    levels = await access.levels(session, user.org_id, await access.caller(session, user))
     runs = await service.list_runs(
         session,
         user.org_id,
@@ -91,6 +96,7 @@ async def list_runs(
         swarm_id=swarm_id,
         started_by=started_by,
         search=search,
+        swarm_ids=levels.keys(),
         limit=limit,
         offset=offset,
     )
@@ -101,6 +107,7 @@ async def list_runs(
         swarm_id=swarm_id,
         started_by=started_by,
         search=search,
+        swarm_ids=levels.keys(),
     )
     response.headers[TOTAL_COUNT_HEADER] = str(total)
     swarm_ids = {run.swarm_id for run in runs}
@@ -113,12 +120,21 @@ async def list_runs(
         )
         names = {row.id: row.name for row in rows}
     return [
-        RunRead.model_validate(run).model_copy(update={"swarm_name": names.get(run.swarm_id)})
+        RunRead.model_validate(run).model_copy(
+            update={
+                "swarm_name": names.get(run.swarm_id),
+                "trace_visible": access.can_see_trace(
+                    levels[run.swarm_id].level, run.started_by, user.user_id
+                ),
+            }
+        )
         for run in runs
     ]
 
 
-async def _named(session: AsyncSession, org_id: str, run: object) -> RunRead:
+async def _named(
+    session: AsyncSession, org_id: str, run: object, trace_visible: bool | None = None
+) -> RunRead:
     """A run as the API shows it, with its swarm's name."""
     read = RunRead.model_validate(run)
     name = await session.scalar(
@@ -126,7 +142,25 @@ async def _named(session: AsyncSession, org_id: str, run: object) -> RunRead:
             SwarmDefinition.org_id == org_id, SwarmDefinition.id == read.swarm_id
         )
     )
-    return read.model_copy(update={"swarm_name": name})
+    return read.model_copy(update={"swarm_name": name, "trace_visible": trace_visible})
+
+
+async def _run_and_access(
+    session: AsyncSession, request: Request, user: AuthContext, run_id: str
+) -> tuple[Run, access.Access]:
+    """The run and the caller's access to its swarm: 404 when they have
+    none (or there's no such run)."""
+    try:
+        run = await service.get_run(session, user.org_id, run_id)
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    try:
+        _, found = await access.require(session, request, user, run.swarm_id, "view")
+    except HTTPException as exc:
+        if exc.status_code == 404:
+            raise HTTPException(status_code=404, detail=f"no run with id {run_id!r}") from exc
+        raise
+    return run, found
 
 
 @router.post("/{run_id}/cancel", response_model=RunRead)
@@ -134,11 +168,16 @@ async def cancel_run(
     run_id: str,
     request: Request,
     session: AsyncSession = Depends(get_session),
-    user: AuthContext = Depends(require_role_or_personal("editor")),
+    user: AuthContext = Depends(require_role_or_personal("viewer")),
 ) -> RunRead:
     """Stops a run that is still going. The agent turn under way may
     finish, but no next turn starts; the run ends as `cancelled`. A run
-    that already ended answers 409."""
+    that already ended answers 409. Needs `run` access for a run the
+    caller started, `edit` for anyone else's."""
+    found_run, found = await _run_and_access(session, request, user, run_id)
+    needed = "run" if found_run.started_by == user.user_id else "edit"
+    if not access.at_least(found.level, needed):
+        await access.deny(request, user, found_run.swarm_id, needed, found.level)
     try:
         run = await service.cancel_run(session, user.org_id, run_id)
     except NotFoundError as exc:
@@ -153,20 +192,28 @@ async def cancel_run(
         resource_id=run.id,
         details={"swarm_id": run.swarm_id},
     )
-    return await _named(session, user.org_id, run)
+    return await _named(
+        session,
+        user.org_id,
+        run,
+        access.can_see_trace(found.level, run.started_by, user.user_id),
+    )
 
 
 @router.get("/{run_id}", response_model=RunRead)
 async def get_run(
     run_id: str,
+    request: Request,
     session: AsyncSession = Depends(get_session),
     user: AuthContext = Depends(require_role_or_personal("viewer")),
 ) -> RunRead:
-    try:
-        run = await service.get_run(session, user.org_id, run_id)
-    except NotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    return await _named(session, user.org_id, run)
+    run, found = await _run_and_access(session, request, user, run_id)
+    return await _named(
+        session,
+        user.org_id,
+        run,
+        access.can_see_trace(found.level, run.started_by, user.user_id),
+    )
 
 
 # Most agent events one poll of the stream sends; the rest come on the
@@ -178,15 +225,17 @@ MAX_TIMELINE_PAGE = 1000
 @router.get("/{run_id}/timeline", response_model=list[RunEventRead])
 async def get_run_timeline(
     run_id: str,
+    request: Request,
     after: int = Query(0, ge=0),
     limit: int = Query(MAX_TIMELINE_PAGE, ge=1, le=MAX_TIMELINE_PAGE),
     session: AsyncSession = Depends(get_session),
     user: AuthContext = Depends(require_role_or_personal("viewer")),
 ) -> list[RunEventRead]:
-    try:
-        await service.get_run(session, user.org_id, run_id)
-    except NotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    """The run's full trace: for the swarm's editors and owners, and for
+    whoever started the run."""
+    run, found = await _run_and_access(session, request, user, run_id)
+    if not access.can_see_trace(found.level, run.started_by, user.user_id):
+        await access.deny(request, user, run.swarm_id, "edit", found.level)
     return await service.list_run_events(session, user.org_id, run_id, after=after, limit=limit)
 
 
@@ -200,18 +249,17 @@ async def stream_run_events(
     session_factory: async_sessionmaker[AsyncSession] = Depends(get_session_factory),
     user: AuthContext = Depends(require_role_or_personal("viewer")),
 ) -> StreamingResponse:
-    try:
-        run = await service.get_run(session, user.org_id, run_id)
-    except NotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    run, found = await _run_and_access(session, request, user, run_id)
+    trace = access.can_see_trace(found.level, run.started_by, user.user_id)
     resume_after = after if after is not None else _parse_event_id(last_event_id)
     return StreamingResponse(
         _run_events(
             request,
             session_factory,
             user.org_id,
-            await _named(session, user.org_id, run),
+            await _named(session, user.org_id, run, trace),
             resume_after,
+            trace=trace,
         ),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
@@ -252,14 +300,17 @@ async def _run_events(
     org_id: str,
     initial: RunRead,
     after: int = 0,
+    *,
+    trace: bool = True,
 ) -> AsyncIterator[str]:
     yield _sse_event(initial)
     last_event_id = after
 
     async def drain() -> AsyncIterator[str]:
-        """Every agent event stored so far, in order."""
+        """Every agent event stored so far, in order: none for a caller
+        who may not see the trace."""
         nonlocal last_event_id
-        while True:
+        while trace:
             batch = await _new_agent_events(session_factory, org_id, initial.id, last_event_id)
             for event in batch:
                 last_event_id = event.id
@@ -291,7 +342,12 @@ async def _run_events(
             async with session_factory() as session:
                 current = RunRead.model_validate(
                     await service.get_run(session, org_id, initial.id)
-                ).model_copy(update={"swarm_name": initial.swarm_name})
+                ).model_copy(
+                    update={
+                        "swarm_name": initial.swarm_name,
+                        "trace_visible": initial.trace_visible,
+                    }
+                )
             if _is_finished(current):
                 # The last agent's events are written before its turn
                 # returns, so they're all stored by now.
