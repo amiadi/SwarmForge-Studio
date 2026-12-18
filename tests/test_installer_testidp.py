@@ -124,8 +124,15 @@ def test_compose_file_publishes_no_host_ports_and_adds_no_privileges():
         assert "no-new-privileges:true" in service["security_opt"]
     assert doc["services"]["keycloak"]["cap_drop"] == ["ALL"]
     proxy = doc["services"]["proxy"]
-    assert proxy["networks"]["internal"]["aliases"] == ["${SWARMFORGE_KEYCLOAK_HOST:?}"]
+    # Keycloak's name points at the proxy only on the small idp-test
+    # network, the one private network Zitadel may call.
+    assert proxy["networks"]["idp-test"]["aliases"] == ["${SWARMFORGE_KEYCLOAK_HOST:?}"]
+    assert "internal" not in proxy["networks"]
+    assert doc["networks"]["idp-test"]["ipam"]["config"] == [
+        {"subnet": "${SWARMFORGE_TEST_IDP_NETWORK:?}"}
+    ]
     zitadel = doc["services"]["zitadel"]
+    assert zitadel["networks"] == ["idp-test"]
     assert zitadel["environment"]["SSL_CERT_DIR"] == "/swarmforge-ca"
     assert zitadel["volumes"][0]["read_only"] is True
 

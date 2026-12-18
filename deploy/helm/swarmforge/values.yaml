@@ -129,6 +129,25 @@ zitadel:
   # The instance-owner token for the one-time seed step expires at this
   # time (written on the first start only).
   seedPatExpires: "2000-01-01T00:00:00Z"
+  # Addresses Zitadel never calls for an organization's sign-in provider
+  # (its HTTPClient.DenyList). This is Zitadel's own default; to let it
+  # reach a provider inside your network, leave that provider's addresses
+  # out (the installer does it from answers org_sign_in.internal_networks).
+  # Never empty it: that would let it call the cluster's own services.
+  httpClientDenyList:
+    - localhost
+    - 0.0.0.0/8
+    - 10.0.0.0/8
+    - 100.64.0.0/10
+    - 127.0.0.0/8
+    - 169.254.0.0/16
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 198.18.0.0/15
+    - ::/128
+    - ::1/128
+    - fc00::/7
+    - fe80::/10
   bootstrapStorageSize: 64Mi
   storageClass: ""
 
