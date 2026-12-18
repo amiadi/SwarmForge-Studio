@@ -204,6 +204,14 @@ invited, then links their account). Remove one with
 Google or Microsoft is your step. CI doesn't cover sign-in through the
 real Google or Microsoft services.
 
+**Test stand-ins for an org's own sign-in**: to try sign-in through
+an organization's own Active Directory (LDAP) or an OIDC provider
+without a real one, the installer can run a Samba AD domain controller
+and a Keycloak server as services of the stack itself (answers
+`test_idp.enabled`, off by default, compose only, nothing on the host).
+Test only, not for production: see [the test identity providers
+guide](../deployment/test-idp.md).
+
 Settings the API doesn't cover (for example the text of invitation
 emails) stay in Zitadel's console at `https://auth.<domain>/ui/console`.
 

@@ -192,6 +192,7 @@ its default or is asked for. The installer saves the answers it used to
 | `system_tools` | `single_sign_on` (default `true`), `temporal_ui` (default `true`), `temporal_host` (default `temporal.<domain>`); see [the single sign-on guide](sso.md) |
 | `admin` | `email`, `username` of the first SwarmForge admin (empty: the seed script's defaults) |
 | `email` | invitation emails: `mode` (`none`, `gmail`, `smtp`) and its settings; see [the email guide](email.md) |
+| `test_idp` | `enabled` (default `false`), `keycloak_host` (default `keycloak.<domain>`): test stand-ins for an org's own identity provider, compose only; see [the test identity providers guide](test-idp.md) |
 | `seed` | `true` to create the first organization and admin |
 | `allow_host_changes` | `true` lets a non-interactive run install Docker, k3s or Helm |
 

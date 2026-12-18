@@ -10,8 +10,9 @@ name: Deploy
 # sign-in through its own Zitadel app, and its account page), the system admin API (its
 # Zitadel and Grafana service accounts, checked by reading each system and
 # granting and revoking a system admin), the monitoring stack (Grafana with Prometheus, Loki and
-# Tempo, checked for real metrics, logs and traces), and a second run to
-# show re-runs change nothing.
+# Tempo, checked for real metrics, logs and traces), the test identity
+# providers on compose (Samba AD over LDAP and Keycloak, test stand-ins for
+# an org's own sign-in), and a second run to show re-runs change nothing.
 
 on:
   push:
@@ -30,6 +31,7 @@ on:
       - scripts/check_members.sh
       - scripts/check_sso.sh
       - scripts/check_web.sh
+      - scripts/check_test_idp.sh
       - web/**
       - scripts/alert_sink.py
       - scripts/grafana_dashboards.py
@@ -49,6 +51,7 @@ on:
       - scripts/check_members.sh
       - scripts/check_sso.sh
       - scripts/check_web.sh
+      - scripts/check_test_idp.sh
       - web/**
       - scripts/alert_sink.py
       - scripts/grafana_dashboards.py
@@ -71,6 +74,7 @@ jobs:
         run: |
           shellcheck install.sh deploy/compose/db-init.sh scripts/check_observability.sh scripts/check_alerts.sh \
             scripts/smtp_setup.sh scripts/check_members.sh scripts/check_sso.sh scripts/check_web.sh \
+            scripts/check_test_idp.sh deploy/test-idp/samba/entrypoint.sh deploy/test-idp/samba/ready.sh \
             deploy/helm/swarmforge/files/db-init.sh \
             deploy/helm/swarmforge/files/temporal-schema.sh \
             deploy/helm/swarmforge/files/temporal-namespace.sh
@@ -188,7 +192,8 @@ jobs:
           {"target": "compose", "host_ip": "$ip",
            "dns": {"mode": "internal", "domain": "swarmforge.internal", "bind_ip": "127.0.0.1", "port": 5354},
            "tls": {"mode": "internal"}, "postgres": {"mode": "bundled"},
-           "ports": {"http": 80, "https": 443}, "images": {"source": "build"}}
+           "ports": {"http": 80, "https": 443}, "images": {"source": "build"},
+           "test_idp": {"enabled": true}}
           JSON
       - name: install
         run: ./install.sh --answers "$RUNNER_TEMP/answers.json" --non-interactive --health-timeout 1200
@@ -209,7 +214,8 @@ jobs:
           # Without tracing, so the secrets don't land in this log either.
           set +x
           for secret in db_password grafana_admin_password zitadel_members_token \
-            zitadel_admin_api_token grafana_api_token; do
+            zitadel_admin_api_token grafana_api_token test_idp_password_alice \
+            test_idp_samba_admin_password test_idp_keycloak_client_secret; do
             if grep -qF "$(jq -r .$secret ~/.swarmforge/secrets.json)" ~/.swarmforge/install.log; then
               echo "$secret reached install.log"; exit 1
             fi
@@ -258,6 +264,15 @@ jobs:
             scripts/check_web.sh https://auth.swarmforge.internal https://api.swarmforge.internal \
             --cacert ~/.swarmforge/certs/ca.crt --resolve auth.swarmforge.internal:443:$HOST_IP \
             --resolve api.swarmforge.internal:443:$HOST_IP
+      - name: the test identity providers work
+        run: |
+          set -eu
+          dig +short @127.0.0.1 -p 5354 keycloak.swarmforge.internal | grep -x "$HOST_IP"
+          password=$(jq -r .test_idp_password_alice ~/.swarmforge/secrets.json)
+          echo "::add-mask::$password"
+          SAMBA_PASSWORD=$password SAMBA_DOMAIN=ad.swarmforge.internal \
+            scripts/check_test_idp.sh https://keycloak.swarmforge.internal ~/.swarmforge/test-idp/ca \
+            --cacert ~/.swarmforge/certs/ca.crt --resolve keycloak.swarmforge.internal:443:$HOST_IP
       - name: monitoring works
         run: |
           # Health probes aren't recorded, so send a few real (unauthenticated,
@@ -459,8 +474,9 @@ jobs:
       - name: the host's DNS settings before the install
         run: |
           sha256sum /etc/resolv.conf /etc/hosts > "$RUNNER_TEMP/host-dns.sha256"
-          resolvectl dns > "$RUNNER_TEMP/resolvectl.before" 2>/dev/null || true
-          resolvectl domain >> "$RUNNER_TEMP/resolvectl.before" 2>/dev/null || true
+          # Links with no DNS settings ("Link 9 (eth1):") are left out: the
+          # runner can add a network card of its own during the job.
+          { resolvectl dns; resolvectl domain; } 2>/dev/null | grep -v ':$' > "$RUNNER_TEMP/resolvectl.before" || true
       - name: install
         run: ./install.sh --answers "$RUNNER_TEMP/answers.json" --non-interactive --health-timeout 1200
       - name: check from outside
@@ -505,8 +521,7 @@ jobs:
           # The runner's own DNS still works, and its settings didn't change.
           getent hosts github.com
           sha256sum -c "$RUNNER_TEMP/host-dns.sha256"
-          resolvectl dns > "$RUNNER_TEMP/resolvectl.after" 2>/dev/null || true
-          resolvectl domain >> "$RUNNER_TEMP/resolvectl.after" 2>/dev/null || true
+          { resolvectl dns; resolvectl domain; } 2>/dev/null | grep -v ':$' > "$RUNNER_TEMP/resolvectl.after" || true
           diff "$RUNNER_TEMP/resolvectl.before" "$RUNNER_TEMP/resolvectl.after"
       - name: one sign-in for Grafana and the Temporal UI works
         run: |
@@ -600,6 +615,16 @@ jobs:
           kubectl -n swarmforge get deploy api -o json | jq -e --arg rev "$rev" \
             '.spec.template.metadata.annotations["swarmforge.io/members-token"] == $rev'
           kubectl -n swarmforge rollout status deploy/api --timeout=300s
+          # rollout status returns once the new pod is ready, but the old one
+          # still answers while it stops (its preStop sleep), without the
+          # members token. Wait until only the new pods are left.
+          selector=$(kubectl -n swarmforge get deploy api -o json \
+            | jq -r '.spec.selector.matchLabels | to_entries | map("\(.key)=\(.value)") | join(",")')
+          want=$(kubectl -n swarmforge get deploy api -o jsonpath='{.spec.replicas}')
+          for _ in $(seq 60); do
+            [ "$(kubectl -n swarmforge get pods -l "$selector" --no-headers | wc -l)" -le "$want" ] && break
+            sleep 2
+          done
           ZITADEL_ADMIN_TOKEN=$token LOGIN_CLIENT_TOKEN=$login ORG_ID=$(jq -r .seed.org_id ~/.swarmforge/state.json) \
             PROJECT_ID=$(jq -r .seed.project_id ~/.swarmforge/state.json) \
             scripts/check_members.sh https://auth.swarmforge.internal:8443 https://api.swarmforge.internal:8443 \

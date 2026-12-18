@@ -25,6 +25,7 @@ from installer import (
     preflight,
     questions,
     sso,
+    testidp,
 )
 from installer.detect import detect
 from installer.runner import CommandError, Runner
@@ -191,6 +192,11 @@ def plan_summary(ui: UI, answers: dict) -> None:
             "smtp": f"{mail.get('host')}, as {mail.get('sender')}",
         }.get(mail.get("mode") or "none", "none (member invitations come back as links)")
     )
+    if config.test_idp_enabled(answers):
+        ui.info(
+            f"Test IdPs: Samba AD (LDAP, private network only) and Keycloak at "
+            f"{config.keycloak_url(answers)}; test stand-ins, not for production"
+        )
     ui.info(
         "Nothing outside the SwarmForge stack is changed: it uses its own network/namespace, the "
         "ports above, and no host DNS or firewall settings."
@@ -303,6 +309,10 @@ def summary(
         )
     sso_line(ui, answers, tools)
     members_line(ui, state)
+    if config.test_idp_enabled(answers):
+        ui.heading("Test identity providers")
+        for line in testidp.summary_lines(answers):
+            ui.info(line)
     if ca:
         ui.heading("Trust the system's CA")
         ui.info(f"Certificates are signed by the system's own CA: {ca}")
@@ -400,6 +410,8 @@ def run_install(args: argparse.Namespace) -> int:
 
     config.save_answers(answers, workdir.answers_file)
     secrets = workdir.ensure_secrets(provided)
+    if config.test_idp_enabled(answers) and testidp.ensure_secrets(secrets):
+        workdir.save_secrets(secrets)
     runner.add_secrets(secrets.values())
     state = workdir.first_install_state(workdir.load_state())
     workdir.save_state(state)
@@ -722,6 +734,8 @@ def run_render(args: argparse.Namespace) -> int:
         return EXIT_ANSWERS
     config.save_answers(answers, workdir.answers_file)
     secrets = workdir.ensure_secrets(provided)
+    if config.test_idp_enabled(answers) and testidp.ensure_secrets(secrets):
+        workdir.save_secrets(secrets)
     state = workdir.first_install_state(workdir.load_state())
     workdir.save_state(state)
     images = (state.get("last_good") or {}).get("images") or {

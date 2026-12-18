@@ -1,0 +1,10 @@
+# Exceptions for `trivy config` (.github/workflows/security.yml), each for
+# one file only, with the reason.
+misconfigurations:
+  - id: DS-0002
+    paths:
+      - deploy/test-idp/samba/Dockerfile
+    statement: >-
+      Test-only Samba AD domain controller (off by default). A domain
+      controller must run as root; it keeps Docker's default capabilities
+      and is reachable only on the stack's private network.

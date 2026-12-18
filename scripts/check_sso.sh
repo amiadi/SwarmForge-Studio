@@ -104,12 +104,20 @@ login_uid=$(curl -fsS -H "@$login_header" $opts "$auth/auth/v1/users/me" | jq -r
 # user's password. Prints the URL Zitadel sends the browser back to;
 # fails when Zitadel refuses the user.
 finish() {
-    # shellcheck disable=SC2086
-    location=$(curl -sS -o /dev/null -w '%{redirect_url}' -H "x-zitadel-login-client: $login_uid" \
-        $opts "$2")
-    request_id=$(printf '%s' "$location" | sed -n 's/.*[?&]authRequest=\([^&]*\).*/\1/p')
+    # Zitadel finds a client it has just created only a moment later (its
+    # read side catches up on its own), so a fresh app gets a few tries.
+    request_id=""
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        # shellcheck disable=SC2086
+        answer=$(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' \
+            -H "x-zitadel-login-client: $login_uid" $opts "$2")
+        location=${answer#* }
+        request_id=$(printf '%s' "$location" | sed -n 's/.*[?&]authRequest=\([^&]*\).*/\1/p')
+        [ -n "$request_id" ] && break
+        sleep 2
+    done
     if [ -z "$request_id" ]; then
-        echo "Zitadel didn't start a sign-in for the login client (redirect: $location)" >&2
+        echo "Zitadel didn't start a sign-in for the login client (HTTP ${answer%% *}, redirect: $location)" >&2
         return 1
     fi
     jq -n --arg id "$1" '{checks: {user: {userId: $id},

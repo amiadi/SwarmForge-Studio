@@ -1,0 +1,11 @@
+
+# Added by the installer when the test identity providers are on
+# (docs/deployment/test-idp.md): Keycloak, a test stand-in for an org's
+# own sign-in. The site also listens on the public HTTPS port inside the
+# private network, so Zitadel reaches Keycloak at the same address
+# browsers use (SWARMFORGE_KEYCLOAK_SITE lists both when they differ).
+{$SWARMFORGE_KEYCLOAK_SITE} {
+	tls {$SWARMFORGE_CADDY_TLS}
+	encode gzip
+	reverse_proxy keycloak:8080
+}

@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from urllib.parse import quote
 
-from installer import adminapi, config, mailserver, members, sso
+from installer import adminapi, config, mailserver, members, sso, testidp
 
 INTERNAL_CERT = "/certs/tls.crt /certs/tls.key"
 
@@ -107,6 +107,8 @@ def compose_env(
             }
         )
     env.update(sso_env(answers, secrets, state))
+    if config.test_idp_enabled(answers):
+        env.update(testidp.compose_env(answers, secrets))
     if answers["dns"]["mode"] == "internal":
         env["SWARMFORGE_DNS_PORT"] = str(config.dns_port(answers))
         if answers["dns"].get("bind_ip"):
@@ -187,6 +189,8 @@ def compose_files(
         files.append(base / "docker-compose.sso-grafana.yml")
     if "temporal" in tools:
         files.append(base / "docker-compose.temporal-ui.yml")
+    if config.test_idp_enabled(answers):
+        files.append(base / "docker-compose.test-idp.yml")
     if answers["dns"]["mode"] == "internal":
         swarm = answers["target"] == "swarm"
         files.append(base / ("docker-compose.dns.swarm.yml" if swarm else "docker-compose.dns.yml"))

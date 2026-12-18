@@ -8,7 +8,7 @@ import shutil
 import time
 from pathlib import Path
 
-from installer import adminapi, config, members, render, sso
+from installer import adminapi, config, members, render, sso, testidp
 from installer.mailserver import EMAIL_SHELL
 from installer.members import MEMBERS_SHELL
 from installer.runner import CommandError
@@ -63,6 +63,9 @@ class DockerTarget(Target):
         tools = sso.ready(self.answers, self.ctx.secrets, self.ctx.state)
         if "temporal" in tools:
             caddyfile += (src / "Caddyfile.temporal").read_text()
+        if config.test_idp_enabled(self.answers):
+            caddyfile += (src / "Caddyfile.test-idp").read_text()
+            self.write_test_idp()
         (compose_dir / "Caddyfile").write_text(caddyfile)
         gateway = compose_dir / "Caddyfile.sso-gateway"
         if tools:
@@ -83,6 +86,33 @@ class DockerTarget(Target):
         self.write_members_token()
         self.write_admin_api_tokens()
         write_private(self.env_path, render.env_file_text(self.env()))
+
+    def write_test_idp(self) -> None:
+        """The test identity providers' files (installer/testidp.py):
+        Keycloak's realm to import, and the CA Zitadel trusts to reach
+        Keycloak over HTTPS through the proxy. Both directories are
+        mounted read-only; the files must be readable by the containers'
+        own users, the work directory around them stays private (0700)."""
+        base = self.ctx.workdir.path / "test-idp"
+        realm_dir, ca_dir = base / "keycloak", base / "ca"
+        for directory in (base, realm_dir, ca_dir):
+            directory.mkdir(parents=True, exist_ok=True)
+            directory.chmod(0o755)
+        realm = realm_dir / f"realm-{testidp.KEYCLOAK_REALM}.json"
+        write_private(realm, testidp.realm_json(self.answers, self.ctx.secrets))
+        realm.chmod(0o644)
+        ca = ca_dir / "ca.crt"
+        tls = self.answers["tls"]
+        source = None
+        if tls["mode"] == "internal":
+            source = self.ctx.workdir.certs / "ca.crt"
+        elif tls["mode"] == "existing" and tls.get("ca_file"):
+            source = Path(tls["ca_file"])
+        if source and source.exists():
+            shutil.copyfile(source, ca)
+            ca.chmod(0o644)
+        elif ca.exists():
+            ca.unlink()
 
     def write_members_token(self) -> None:
         """The member-management token (installer/members.py), in a
