@@ -27,12 +27,16 @@ import secrets as pysecrets
 from installer import config
 
 # The Samba domain's test users: (login, first name, last name, group).
-# carol is there to be disabled or removed when trying deprovisioning.
+# carol is there to be disabled or removed when trying deprovisioning;
+# ldapbind is the account an LDAP sign-in searches the directory with
+# (any domain user may read it), so no admin password goes to Zitadel.
 SAMBA_USERS = (
     ("alice", "Alice", "Admin", "swarmforge-admins"),
     ("bob", "Bob", "User", "swarmforge-users"),
     ("carol", "Carol", "Leaver", "swarmforge-users"),
+    ("ldapbind", "LDAP", "Bind", "swarmforge-service"),
 )
+SAMBA_BIND_USER = "ldapbind"
 # The Keycloak realm's test users: (login, first name, last name).
 KEYCLOAK_USERS = (
     ("dana", "Dana", "Admin"),
@@ -186,13 +190,14 @@ def realm_json(answers: dict, secrets: dict) -> str:
 def summary_lines(answers: dict) -> list[str]:
     """For the installer's summary: where the test IdPs are and who signs
     in, never a password."""
-    users = ", ".join(u[0] for u in SAMBA_USERS)
+    users = ", ".join(u[0] for u in SAMBA_USERS if u[0] != SAMBA_BIND_USER)
     kc_users = ", ".join(u[0] for u in KEYCLOAK_USERS)
     return [
         "These are test stand-ins, not for production.",
         f"Samba AD:  realm {samba_realm(answers)} (base DN {samba_base_dn(answers)}), "
         "LDAP at ldap://samba:389 on the stack's private network only",
-        f"           users {users}; administrator 'Administrator'",
+        f"           users {users}; '{SAMBA_BIND_USER}' to search the directory with; "
+        "administrator 'Administrator'",
         f"Keycloak:  {keycloak_issuer(answers)}   (realm '{KEYCLOAK_REALM}', users {kc_users}; "
         f"client '{KEYCLOAK_CLIENT_ID}' for Zitadel)",
         f"           admin console {config.keycloak_url(answers)}/admin/ (user 'admin')",

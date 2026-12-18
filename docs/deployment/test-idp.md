@@ -60,9 +60,12 @@ NetBIOS name `SFTEST`, base DN `DC=ad,DC=<domain parts>`:
 | `alice` | `swarmforge-admins` | an org admin |
 | `bob` | `swarmforge-users` | a member |
 | `carol` | `swarmforge-users` | removing or disabling someone (deprovisioning) |
+| `ldapbind` | `swarmforge-service` | the account an LDAP sign-in searches the directory with |
 
 Each has `mail` `<user>@ad.<domain>`. Users sign in to LDAP as
-`<user>@ad.<domain>`. The domain administrator is `Administrator`.
+`<user>@ad.<domain>`. The domain administrator is `Administrator`; an
+LDAP sign-in doesn't need it, because any domain user, such as
+`ldapbind`, may search the directory.
 The test users are created once, on the domain's first start; a later
 start only puts a test user's password back to the one in `secrets.json`,
 so a user you disabled or deleted stays that way.
@@ -85,7 +88,7 @@ never in the answers file or printed by the installer:
 
 | Key | Password of |
 | --- | --- |
-| `test_idp_password_alice`, `_bob`, `_carol` | the Samba test users |
+| `test_idp_password_alice`, `_bob`, `_carol`, `_ldapbind` | the Samba test users |
 | `test_idp_password_dana`, `_erin` | the Keycloak test users |
 | `test_idp_samba_admin_password` | Samba's `Administrator` |
 | `test_idp_keycloak_admin_password` | Keycloak's console user `admin` |

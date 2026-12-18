@@ -82,6 +82,7 @@ def test_compose_env(tmp_path):
         "alice:Alice:Admin:swarmforge-admins",
         "bob:Bob:User:swarmforge-users",
         "carol:Carol:Leaver:swarmforge-users",
+        "ldapbind:LDAP:Bind:swarmforge-service",
     ]
     assert env["SWARMFORGE_TEST_IDP_PASSWORD_BOB"] == secrets["test_idp_password_bob"]
     assert "SWARMFORGE_KEYCLOAK_HOST" not in render.compose_env(
