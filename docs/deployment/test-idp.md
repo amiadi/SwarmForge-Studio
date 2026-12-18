@@ -121,7 +121,7 @@ Setting an organization's identity provider in SwarmForge and signing in
 healthy and publish no host port; `alice` binds over LDAP on the private
 network and a wrong password is refused; her mail and group are in the
 directory; Keycloak's realm is served through the proxy, and on the
-private network at the same name with the CA Zitadel is given. CI runs it
+idp-test network at the same name with the CA Zitadel is given. CI runs it
 on every compose install (`.github/workflows/deploy.yml`).
 
 ```bash
