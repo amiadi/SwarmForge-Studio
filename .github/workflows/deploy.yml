@@ -474,8 +474,9 @@ jobs:
       - name: the host's DNS settings before the install
         run: |
           sha256sum /etc/resolv.conf /etc/hosts > "$RUNNER_TEMP/host-dns.sha256"
-          resolvectl dns > "$RUNNER_TEMP/resolvectl.before" 2>/dev/null || true
-          resolvectl domain >> "$RUNNER_TEMP/resolvectl.before" 2>/dev/null || true
+          # Links with no DNS settings ("Link 9 (eth1):") are left out: the
+          # runner can add a network card of its own during the job.
+          { resolvectl dns; resolvectl domain; } 2>/dev/null | grep -v ':$' > "$RUNNER_TEMP/resolvectl.before" || true
       - name: install
         run: ./install.sh --answers "$RUNNER_TEMP/answers.json" --non-interactive --health-timeout 1200
       - name: check from outside
@@ -520,8 +521,7 @@ jobs:
           # The runner's own DNS still works, and its settings didn't change.
           getent hosts github.com
           sha256sum -c "$RUNNER_TEMP/host-dns.sha256"
-          resolvectl dns > "$RUNNER_TEMP/resolvectl.after" 2>/dev/null || true
-          resolvectl domain >> "$RUNNER_TEMP/resolvectl.after" 2>/dev/null || true
+          { resolvectl dns; resolvectl domain; } 2>/dev/null | grep -v ':$' > "$RUNNER_TEMP/resolvectl.after" || true
           diff "$RUNNER_TEMP/resolvectl.before" "$RUNNER_TEMP/resolvectl.after"
       - name: one sign-in for Grafana and the Temporal UI works
         run: |
