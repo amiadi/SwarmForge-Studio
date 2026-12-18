@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { resetConfigForTests } from "../lib/auth";
 import type { OrgIdentity } from "../lib/types";
 import { SIGNED_IN, mockApi, renderAt } from "../test-utils";
-import { EMPTY_LDAP, EMPTY_OIDC, toLdapBody, toOidcBody } from "./OrgSignIn";
+import { EMPTY_LDAP, EMPTY_OIDC, EMPTY_SAML, toLdapBody, toOidcBody, toSamlBody } from "./OrgSignIn";
 
 const AD = {
   id: "idp-1",
@@ -53,6 +53,16 @@ describe("form helpers", () => {
     expect(sent.root_ca_pem).toBeNull();
     expect(toOidcBody({ ...EMPTY_OIDC, scopes: "openid  profile,email" }).scopes).toEqual(["openid", "profile", "email"]);
   });
+
+  it("sends only the SAML metadata source that was picked", () => {
+    const byUrl = toSamlBody({ ...EMPTY_SAML, name: " ADFS ", metadata_url: " https://adfs/md ", metadata_xml: "<x/>" });
+    expect(byUrl).toMatchObject({ name: "ADFS", metadata_url: "https://adfs/md", binding: "redirect", name_id_format: "persistent" });
+    expect(byUrl).not.toHaveProperty("metadata_xml");
+    expect(byUrl).not.toHaveProperty("transient_mapping_attribute");
+    const byXml = toSamlBody({ ...EMPTY_SAML, source: "xml", metadata_xml: "<md/>", name_id_format: "transient", transient_mapping_attribute: " uid " });
+    expect(byXml).toMatchObject({ metadata_xml: "<md/>", transient_mapping_attribute: "uid" });
+    expect(byXml).not.toHaveProperty("metadata_url");
+  });
 });
 
 describe("sign-in page", () => {
@@ -77,6 +87,72 @@ describe("sign-in page", () => {
     });
     renderAt("/sign-in");
     await userEvent.click(await screen.findByRole("button", { name: "Check" }));
+    expect(await screen.findByText(/org_sign_in\.internal_networks/)).toBeInTheDocument();
+  });
+
+  it("shows what to register at a SAML provider", async () => {
+    const SAML = {
+      ...AD,
+      id: "idp-3",
+      name: "Uni SAML",
+      kind: "saml",
+      details: {
+        idp_entity_id: "https://idp.uni.example/idp/shibboleth",
+        sp_entity_id: "https://auth.example/idps/idp-3/saml/metadata",
+        sp_acs_url: "https://auth.example/idps/idp-3/saml/acs",
+      },
+    };
+    mockApi({ ...SIGNED_IN, "/v1/org/identity": { ...IDENTITY, providers: [SAML] } });
+    renderAt("/sign-in");
+    expect(await screen.findByText("Uni SAML")).toBeInTheDocument();
+    expect(screen.getByText("SAML")).toBeInTheDocument();
+    expect(screen.getByText("https://idp.uni.example/idp/shibboleth")).toBeInTheDocument();
+    expect(screen.getByText("https://auth.example/idps/idp-3/saml/metadata")).toBeInTheDocument();
+    expect(screen.getByText("https://auth.example/idps/idp-3/saml/acs")).toBeInTheDocument();
+  });
+
+  it("connects a SAML provider from its metadata address", async () => {
+    const added = vi.fn();
+    mockApi({
+      ...SIGNED_IN,
+      "/v1/org/identity": { ...IDENTITY, providers: [] },
+      "/v1/org/identity/providers/saml": (_p: string, init?: RequestInit) => {
+        added(body(init));
+        return { ...AD, kind: "saml", details: {} };
+      },
+    });
+    renderAt("/sign-in");
+    await userEvent.click(await screen.findByRole("button", { name: "Connect a SAML provider" }));
+    await userEvent.type(screen.getByLabelText("Name"), "ADFS");
+    await userEvent.type(screen.getByLabelText("Metadata address"), "https://adfs.acme.example/md.xml");
+    await userEvent.selectOptions(screen.getByLabelText("Binding"), "post");
+    await userEvent.click(screen.getByRole("button", { name: "Add" }));
+    await waitFor(() => expect(added).toHaveBeenCalled());
+    expect(added.mock.calls[0][0]).toEqual({
+      name: "ADFS",
+      metadata_url: "https://adfs.acme.example/md.xml",
+      binding: "post",
+      signed_requests: false,
+      name_id_format: "persistent",
+      auto_create_users: true,
+    });
+  });
+
+  it("says when a SAML metadata address inside the network isn't allowed yet", async () => {
+    mockApi({
+      ...SIGNED_IN,
+      "/v1/org/identity": { ...IDENTITY, providers: [] },
+      "/v1/org/identity/providers/saml": () =>
+        new Response(
+          JSON.stringify({ detail: "Zitadel: Get \"https://10.20.0.15/md\": dial tcp 10.20.0.15:443: address is denied by '10.0.0.0/8'" }),
+          { status: 502 },
+        ),
+    });
+    renderAt("/sign-in");
+    await userEvent.click(await screen.findByRole("button", { name: "Connect a SAML provider" }));
+    await userEvent.type(screen.getByLabelText("Name"), "ADFS");
+    await userEvent.type(screen.getByLabelText("Metadata address"), "https://10.20.0.15/md");
+    await userEvent.click(screen.getByRole("button", { name: "Add" }));
     expect(await screen.findByText(/org_sign_in\.internal_networks/)).toBeInTheDocument();
   });
 

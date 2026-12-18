@@ -286,7 +286,7 @@ jobs:
           echo "::add-mask::$login"
           s=~/.swarmforge/secrets.json
           for key in test_idp_password_ldapbind test_idp_password_alice test_idp_password_dana \
-            test_idp_keycloak_client_secret; do
+            test_idp_keycloak_client_secret test_idp_keycloak_admin_password; do
             echo "::add-mask::$(jq -r ".$key" "$s")"
           done
           ZITADEL_ADMIN_TOKEN=$token LOGIN_CLIENT_TOKEN=$login ORG_ID=$(jq -r .seed.org_id ~/.swarmforge/state.json) \
@@ -295,6 +295,7 @@ jobs:
             ALICE_PASSWORD=$(jq -r .test_idp_password_alice "$s") \
             DANA_PASSWORD=$(jq -r .test_idp_password_dana "$s") \
             KEYCLOAK_CLIENT_SECRET=$(jq -r .test_idp_keycloak_client_secret "$s") \
+            KEYCLOAK_ADMIN_PASSWORD=$(jq -r .test_idp_keycloak_admin_password "$s") \
             DOMAIN=swarmforge.internal \
             scripts/check_org_idp.sh https://auth.swarmforge.internal https://api.swarmforge.internal \
             https://keycloak.swarmforge.internal \

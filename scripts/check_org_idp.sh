@@ -9,12 +9,17 @@
 #   checks that Zitadel reaches it, then signs in through it as dana the
 #   way a browser does (Keycloak's own login form), which proves Zitadel
 #   trusts the install's CA and Keycloak sends people back to Zitadel;
+# - adds the same Keycloak realm as the org's SAML provider (from its
+#   metadata address), registers Zitadel's entity id and ACS address as a
+#   SAML client in Keycloak (through Keycloak's admin API), checks the
+#   provider and signs in through it as dana the same way;
 # - checks that password sign-in can't be turned off by an admin who
 #   never signed in through the org's provider;
-# - removes both providers and puts the org back on the default settings.
+# - removes the three providers (and the Keycloak SAML client) and puts the org back on the default settings.
 #
 #   ZITADEL_ADMIN_TOKEN=... LOGIN_CLIENT_TOKEN=... ORG_ID=... PROJECT_ID=... \
 #   BIND_PASSWORD=... ALICE_PASSWORD=... DANA_PASSWORD=... KEYCLOAK_CLIENT_SECRET=... \
+#   KEYCLOAK_ADMIN_PASSWORD=... \
 #   DOMAIN=swarmforge.internal \
 #     scripts/check_org_idp.sh AUTH_URL API_URL KEYCLOAK_URL [curl options...]
 #
@@ -37,24 +42,28 @@ shift 3
 : "${ALICE_PASSWORD:?set ALICE_PASSWORD to the password of the test user alice}"
 : "${DANA_PASSWORD:?set DANA_PASSWORD to the password of the Keycloak test user dana}"
 : "${KEYCLOAK_CLIENT_SECRET:?set KEYCLOAK_CLIENT_SECRET to the secret of the Keycloak client zitadel}"
+: "${KEYCLOAK_ADMIN_PASSWORD:?set KEYCLOAK_ADMIN_PASSWORD to the password of the Keycloak admin user}"
 : "${DOMAIN:?set DOMAIN to the domain of the install}"
 opts="$*"
-export BIND_PASSWORD ALICE_PASSWORD DANA_PASSWORD KEYCLOAK_CLIENT_SECRET
+export BIND_PASSWORD ALICE_PASSWORD DANA_PASSWORD KEYCLOAK_CLIENT_SECRET KEYCLOAK_ADMIN_PASSWORD
 
 work=$(mktemp -d)
 chmod 700 "$work"
 admin_header="$work/admin"
 user_header="$work/user"
 login_header="$work/login"
+kc_header="$work/keycloak"
 printf 'Authorization: Bearer %s\n' "$ZITADEL_ADMIN_TOKEN" >"$admin_header"
 printf 'Authorization: Bearer %s\n' "$LOGIN_CLIENT_TOKEN" >"$login_header"
 user_id=""
 app_id=""
 ldap_id=""
 oidc_id=""
+saml_id=""
+kc_client=""
 cleanup() {
     # shellcheck disable=SC2086
-    for idp in $ldap_id $oidc_id; do
+    for idp in $ldap_id $oidc_id $saml_id; do
         curl -sS -o /dev/null -X DELETE -H "@$user_header" $opts \
             "$api_url/v1/org/identity/providers/$idp" || true
     done
@@ -72,6 +81,11 @@ cleanup() {
     if [ -n "$app_id" ]; then
         curl -fsS -X DELETE -H "@$admin_header" -H "x-zitadel-orgid: $ORG_ID" $opts \
             "$auth/management/v1/projects/$PROJECT_ID/apps/$app_id" >/dev/null || true
+    fi
+    # shellcheck disable=SC2086
+    if [ -n "$kc_client" ]; then
+        curl -sS -o /dev/null -X DELETE -H "@$kc_header" $opts \
+            "$keycloak/admin/realms/acme/clients/$kc_client" || true
     fi
     rm -rf "$work"
 }
@@ -306,41 +320,147 @@ if ! jq -e --arg mail "dana@acme.$DOMAIN" '.idpInformation.rawInformation.email 
 fi
 echo "dana signed in through Keycloak, and Zitadel knows her as dana@acme.$DOMAIN"
 
+# --- the SAML provider (the same Keycloak realm) --------------------------------
+jq -n --arg url "$keycloak/realms/acme/protocol/saml/descriptor" \
+    '{name: "CI Keycloak SAML", metadata_url: $url, binding: "redirect"}' >"$work/saml.json"
+code=$(api POST /providers/saml -d "@$work/saml.json")
+expect 201 "$code" "POST /v1/org/identity/providers/saml"
+saml_id=$(jq -r .id "$work/out")
+sp_entity_id=$(jq -r .details.sp_entity_id "$work/out")
+sp_acs_url=$(jq -r .details.sp_acs_url "$work/out")
+if ! jq -e --arg idp "$keycloak/realms/acme" '.kind == "saml" and .on_login_page
+    and .details.idp_entity_id == $idp and .details.binding == "redirect"' "$work/out" >/dev/null; then
+    echo "the SAML provider isn't what was added:"; cat "$work/out"; echo; exit 1
+fi
+case "$sp_acs_url" in
+    "$auth"/idps/*/saml/acs) ;;
+    *) echo "the ACS address isn't Zitadel's: $sp_acs_url"; exit 1 ;;
+esac
+echo "added Keycloak as a SAML provider (Zitadel read its metadata)"
+
+# What an org admin registers at its SAML provider: a client whose id is
+# Zitadel's entity id, sending its answers to Zitadel's ACS address. Here
+# through Keycloak's admin API, with a mapper so the answer carries email.
+# shellcheck disable=SC2086
+curl -fsS $opts --data-urlencode grant_type=password --data-urlencode client_id=admin-cli \
+    --data-urlencode username=admin --data-urlencode "password=$KEYCLOAK_ADMIN_PASSWORD" \
+    "$keycloak/realms/master/protocol/openid-connect/token" |
+    jq -r '"Authorization: Bearer " + .access_token' >"$kc_header"
+jq -n --arg id "$sp_entity_id" --arg acs "$sp_acs_url" '{
+    clientId: $id, name: "SwarmForge CI (SAML)", protocol: "saml", enabled: true,
+    redirectUris: [$acs], frontchannelLogout: false,
+    attributes: {"saml.client.signature": "false", "saml.server.signature": "true",
+        "saml.assertion.signature": "true", "saml_force_name_id_format": "true",
+        "saml_name_id_format": "persistent", "saml.force.post.binding": "true",
+        "saml_assertion_consumer_url_post": $acs},
+    protocolMappers: [{name: "email", protocol: "saml", protocolMapper: "saml-user-property-mapper",
+        config: {"user.attribute": "email", "attribute.name": "email",
+            "attribute.nameformat": "Basic", "friendly.name": "email"}}]}' >"$work/kc-client.json"
+# shellcheck disable=SC2086
+curl -fsS -o /dev/null -X POST -H "@$kc_header" -H 'Content-Type: application/json' $opts \
+    -d "@$work/kc-client.json" "$keycloak/admin/realms/acme/clients"
+# shellcheck disable=SC2086
+kc_client=$(curl -fsS -H "@$kc_header" $opts -G --data-urlencode "clientId=$sp_entity_id" \
+    "$keycloak/admin/realms/acme/clients" | jq -r '.[0].id // empty')
+if [ -z "$kc_client" ]; then echo "Keycloak didn't create the SAML client"; exit 1; fi
+echo "registered Zitadel's entity id and ACS address at Keycloak"
+
+code=$(api POST "/providers/$saml_id/test")
+expect 200 "$code" "POST .../test (Keycloak SAML)"
+if ! jq -e --arg host "$kc_host" '.ok and .sign_in_host == $host' "$work/out" >/dev/null; then
+    echo "a SAML sign-in doesn't start at Keycloak:"; cat "$work/out"; echo; exit 1
+fi
+echo "a SAML sign-in starts at Keycloak"
+
+# The whole sign-in as a browser does: Zitadel sends the request to
+# Keycloak (redirect binding), dana fills in Keycloak's form, Keycloak's
+# page posts the signed answer to Zitadel's ACS address.
+started=$(zitadel POST /v2/idp_intents \
+    "{\"idpId\": \"$saml_id\", \"urls\": {\"successUrl\": \"$back\", \"failureUrl\": \"$back\"}}")
+auth_url=$(printf '%s' "$started" | jq -r '.authUrl // empty')
+case "$auth_url" in
+    "$keycloak"/*) ;;
+    *) echo "Zitadel didn't send the SAML sign-in to Keycloak: $(printf '%s' "$started" | jq -c 'keys')"; exit 1 ;;
+esac
+jar="$work/saml-cookies"
+# shellcheck disable=SC2086
+curl -fsS -c "$jar" -b "$jar" $opts "$auth_url" >"$work/saml-form.html"
+action=$(tr '\n' ' ' <"$work/saml-form.html" |
+    sed -n 's/.*id="kc-form-login"[^>]*action="\([^"]*\)".*/\1/p' | sed 's/&amp;/\&/g')
+case "$action" in
+    "$keycloak"/*) ;;
+    *) echo "Keycloak didn't show its login form for the SAML sign-in (form action: $action)"; exit 1 ;;
+esac
+# shellcheck disable=SC2086
+curl -fsS -c "$jar" -b "$jar" $opts --data "@$work/dana.form" "$action" >"$work/saml-post.html"
+flat=$(tr '\n' ' ' <"$work/saml-post.html")
+acs=$(printf '%s' "$flat" | sed -n 's/.*<form[^>]*action="\([^"]*\)".*/\1/Ip' | sed 's/&amp;/\&/g')
+printf '%s' "$flat" | sed -n 's/.*name="SAMLResponse"[^>]*value="\([^"]*\)".*/\1/Ip' >"$work/saml-response"
+printf '%s' "$flat" | sed -n 's/.*name="RelayState"[^>]*value="\([^"]*\)".*/\1/Ip' | sed 's/&amp;/\&/g' \
+    >"$work/relay-state"
+if [ "$acs" != "$sp_acs_url" ] || [ ! -s "$work/saml-response" ]; then
+    echo "Keycloak didn't post an answer to Zitadel's ACS address (form action: ${acs%%\?*})"; exit 1
+fi
+# shellcheck disable=SC2086
+done_url=$(curl -sS -o /dev/null -w '%{redirect_url}' $opts \
+    --data-urlencode "SAMLResponse@$work/saml-response" \
+    --data-urlencode "RelayState@$work/relay-state" "$acs")
+intent=$(printf '%s' "$done_url" | sed -n 's/.*[?&]id=\([^&]*\).*/\1/p')
+token=$(printf '%s' "$done_url" | sed -n 's/.*[?&]token=\([^&]*\).*/\1/p')
+if [ -z "$intent" ] || [ -z "$token" ]; then
+    echo "Zitadel didn't finish the SAML sign-in (it went to: ${done_url%%\?*})"; exit 1
+fi
+zitadel POST "/v2/idp_intents/$intent" "{\"idpIntentToken\": \"$token\"}" >"$work/saml-intent.json"
+if ! jq -e --arg idp "$saml_id" --arg mail "dana@acme.$DOMAIN" '.idpInformation.idpId == $idp
+    and (.idpInformation.userId | length) > 0
+    and (.idpInformation.rawInformation | tostring | ascii_downcase | contains($mail))' \
+    "$work/saml-intent.json" >/dev/null; then
+    echo "Zitadel didn't learn who signed in through SAML:"
+    jq '{idp: .idpInformation.idpId, user: .idpInformation.userName,
+        raw: (.idpInformation.rawInformation // {} | keys)}' "$work/saml-intent.json"
+    exit 1
+fi
+echo "dana signed in through Keycloak over SAML, and Zitadel knows her as dana@acme.$DOMAIN"
+
 # --- sign-in settings ----------------------------------------------------------
 # Zitadel's lists catch up with a change a moment later, so ask a few times.
 for _ in 1 2 3 4 5 6 7 8 9 10; do
     code=$(api GET "")
     expect 200 "$code" "GET /v1/org/identity"
     if jq -e '.login.own_settings and .login.external_login and .login.password_login
-        and ([.providers[] | select(.on_login_page)] | length) == 2' "$work/out" >/dev/null; then
+        and ([.providers[] | select(.on_login_page)] | length) == 3' "$work/out" >/dev/null; then
         break
     fi
     sleep 2
 done
-if ! jq -e '([.providers[] | select(.on_login_page)] | length) == 2' "$work/out" >/dev/null ||
+if ! jq -e '([.providers[] | select(.on_login_page)] | length) == 3' "$work/out" >/dev/null ||
     ! jq -e '.login.own_settings and .login.external_login and .login.password_login' \
         "$work/out" >/dev/null; then
     echo "the org's sign-in settings aren't what was set up:"
     jq '{login, providers: [.providers[] | {name, kind, state, on_login_page}]}' "$work/out"
     exit 1
 fi
-echo "both are on the org's own login page; passwords still work"
+echo "all three are on the org's own login page; passwords still work"
 code=$(api PATCH /login -d '{"password_login": false}')
 expect 409 "$code" "turning off passwords before signing in through the provider"
 jq -e '.detail | test("lock you out")' "$work/out" >/dev/null
 echo "passwords can't be turned off by an admin who'd be locked out"
 
 # --- clean up ------------------------------------------------------------------------
-for idp in $ldap_id $oidc_id; do
+for idp in $ldap_id $oidc_id $saml_id; do
     code=$(api DELETE "/providers/$idp")
     expect 204 "$code" "DELETE /v1/org/identity/providers/$idp"
 done
 ldap_id=""
 oidc_id=""
+saml_id=""
+# shellcheck disable=SC2086
+curl -fsS -X DELETE -H "@$kc_header" $opts "$keycloak/admin/realms/acme/clients/$kc_client"
+kc_client=""
 code=$(api DELETE /login)
 expect 200 "$code" "DELETE /v1/org/identity/login"
 jq -e '.own_settings == false' "$work/out" >/dev/null
 code=$(api GET "")
 jq -e '.providers == []' "$work/out" >/dev/null
-echo "removed both; the org is back on the default sign-in settings"
+echo "removed all three and the Keycloak SAML client; the org is back on the default sign-in settings"
 echo "organization sign-in works"

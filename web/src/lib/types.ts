@@ -401,7 +401,7 @@ export interface SwarmDirectoryEntry {
 export interface OrgIdentityProvider {
   id: string;
   name: string;
-  kind: "ldap" | "oidc" | string;
+  kind: "ldap" | "oidc" | "saml" | string;
   state: string;
   on_login_page: boolean;
   auto_create_users: boolean;

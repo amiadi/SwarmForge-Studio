@@ -206,11 +206,13 @@ real Google or Microsoft services.
 
 **An organization's own sign-in**: an org admin can connect the
 organization's own directory (LDAP, such as Active Directory) or its own
-OpenID Connect provider (Keycloak, Entra ID, ADFS, Okta) with
-`/v1/org/identity`. It shows only on that org's login page. Each provider
+OpenID Connect or SAML 2.0 provider (Keycloak, Entra ID, ADFS, Okta,
+Google Workspace) with `/v1/org/identity`. A SAML provider is added from
+its metadata (address or document), and the answer gives this
+deployment's entity id and ACS address to register at the provider. It shows only on that org's login page. Each provider
 can be tried before anyone relies on it (an LDAP sign-in as a person from
-the directory, or a check that the sign-in service reaches the OIDC
-provider), and the org can then turn off passwords, which is refused
+the directory, or a check that a sign-in through the OIDC or SAML
+provider starts), and the org can then turn off passwords, which is refused
 while it would lock the admin out. People who come in through the org's
 provider start with no role until an org admin gives them one (Members →
 Waiting for a role). In the web interface it's all on Organization →
@@ -222,8 +224,8 @@ service at the system's own services. See
 [an organization's own sign-in](../deployment/org-sign-in.md).
 
 **Test stand-ins for an org's own sign-in**: to try sign-in through
-an organization's own Active Directory (LDAP) or an OIDC provider
-without a real one, the installer can run a Samba AD domain controller
+an organization's own Active Directory (LDAP) or an OIDC or SAML
+provider without a real one, the installer can run a Samba AD domain controller
 and a Keycloak server as services of the stack itself (answers
 `test_idp.enabled`, off by default, compose only, nothing on the host).
 Test only, not for production: see [the test identity providers
