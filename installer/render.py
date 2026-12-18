@@ -96,6 +96,9 @@ def compose_env(
         # system admin there too (installer/adminapi.py).
         "SWARMFORGE_SYSTEM_PROJECT_ID": adminapi.system_project_id(state),
         "SWARMFORGE_NETWORK_DRIVER": "overlay" if answers["target"] == "swarm" else "bridge",
+        # What Zitadel never calls for an org's sign-in provider: its own
+        # default list, minus the internal networks you allowed.
+        "SWARMFORGE_ZITADEL_DENYLIST": ",".join(config.zitadel_denylist(answers)),
     }
     if config.observability_enabled(answers):
         env.update(
@@ -279,7 +282,10 @@ def helm_values(
             "webClientId": sso.web_client_id(answers, state),
             "memberInvites": mailserver.member_invites(state),
         },
-        "zitadel": {"seedPatExpires": state["seed_pat_expires"]},
+        "zitadel": {
+            "seedPatExpires": state["seed_pat_expires"],
+            "httpClientDenyList": config.zitadel_denylist(answers),
+        },
         # The installer sets up member management itself (installer/members.py)
         # and puts the token in the Secret; its id (not secret) rolls the
         # api pods when it changes.

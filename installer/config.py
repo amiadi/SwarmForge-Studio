@@ -130,6 +130,20 @@ DEFAULTS: dict[str, Any] = {
         # production. Compose only for now. See docs/deployment/test-idp.md.
         "enabled": False,
         "keycloak_host": None,  # default keycloak.<domain>
+        # A small Docker network of its own between Zitadel and the proxy,
+        # so Zitadel can reach the test Keycloak while every other private
+        # address stays closed to it (org_sign_in below).
+        "network": "172.31.250.0/28",
+    },
+    "org_sign_in": {
+        # Zitadel won't call private addresses (10.x, 172.16-31.x,
+        # 192.168.x and the like) on behalf of an organization's sign-in
+        # provider, so an org admin can't point it at the system's own
+        # services. A provider inside your network (Keycloak, ADFS) is
+        # reached only at the addresses listed here, e.g. "10.20.0.15/32".
+        # Providers on the internet (Entra ID, Okta, Google) need nothing.
+        # LDAP isn't affected. See docs/deployment/org-sign-in.md.
+        "internal_networks": [],
     },
     "seed": True,  # run the one-time Zitadel seed (org, project, roles, admin)
     # Consent for changes to this host outside the SwarmForge stack itself
@@ -356,6 +370,17 @@ def validate(answers: dict) -> list[str]:
         )
         if host and host in others:
             errors.append("test_idp.keycloak_host must differ from the other host names")
+        net_error = _openable_network(test_idp_network(answers), max_prefix=29)
+        if net_error:
+            errors.append(f"test_idp.network: {net_error}")
+    nets = (answers.get("org_sign_in") or {}).get("internal_networks") or []
+    if not isinstance(nets, list):
+        errors.append("org_sign_in.internal_networks must be a list of addresses")
+    else:
+        for net in nets:
+            net_error = _openable_network(net)
+            if net_error:
+                errors.append(f"org_sign_in.internal_networks: {net_error}")
     admin_email = answers["admin"].get("email")
     if admin_email:
         need(valid_email(admin_email) is None, "admin.email must be an email address")
@@ -450,6 +475,102 @@ def keycloak_host(answers: dict) -> str | None:
 
 def keycloak_url(answers: dict) -> str:
     return f"https://{keycloak_host(answers)}{https_suffix(answers)}"
+
+
+# -- what Zitadel may call -----------------------------------------------
+# Zitadel's own default HTTPClient.DenyList (v4.22, cmd/defaults.yaml):
+# the addresses it never calls for an identity provider, action or
+# webhook. We hand Zitadel this same list minus the internal networks
+# you allow (org_sign_in.internal_networks, and the test Keycloak's own
+# network), so it can't reach the system's own services.
+ZITADEL_DENYLIST: tuple[str, ...] = (
+    "localhost",
+    "0.0.0.0/8",
+    "10.0.0.0/8",
+    "100.64.0.0/10",
+    "127.0.0.0/8",
+    "169.254.0.0/16",
+    "172.16.0.0/12",
+    "192.168.0.0/16",
+    "198.18.0.0/15",
+    "::/128",
+    "::1/128",
+    "fc00::/7",
+    "fe80::/10",
+)
+# The ranges a part of which may be opened: private networks, never
+# loopback, link-local (cloud metadata) or unspecified addresses.
+OPENABLE_RANGES = tuple(
+    ipaddress.ip_network(net)
+    for net in (
+        "10.0.0.0/8",
+        "100.64.0.0/10",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+        "198.18.0.0/15",
+        "fc00::/7",
+    )
+)
+# The widest network that may be opened: a provider's own addresses, not
+# a whole private range (which would hold the system's own services too).
+OPEN_MIN_PREFIX = {4: 16, 6: 48}
+
+
+def _openable_network(value: object, max_prefix: int | None = None) -> str | None:
+    """Why `value` can't be opened to Zitadel, or None."""
+    try:
+        net = ipaddress.ip_network(str(value), strict=True)
+    except ValueError:
+        return f"{value!r} isn't an address or network like 10.20.0.15/32"
+    if not any(net.version == r.version and net.subnet_of(r) for r in OPENABLE_RANGES):  # type: ignore[arg-type]
+        return (
+            f"{net} isn't inside a private range (10.0.0.0/8, 172.16.0.0/12, "
+            "192.168.0.0/16, 100.64.0.0/10, 198.18.0.0/15, fc00::/7); addresses on the "
+            "internet need no entry"
+        )
+    if net.prefixlen < OPEN_MIN_PREFIX[net.version]:
+        return (
+            f"{net} is too wide: list the provider's own addresses "
+            f"(/{OPEN_MIN_PREFIX[net.version]} or narrower)"
+        )
+    if max_prefix is not None and net.prefixlen > max_prefix:
+        return f"{net} is too small for a Docker network (/{max_prefix} or wider)"
+    return None
+
+
+def test_idp_network(answers: dict) -> str:
+    return str((answers.get("test_idp") or {}).get("network") or "172.31.250.0/28")
+
+
+def zitadel_allowed_networks(answers: dict) -> list[str]:
+    """The internal networks Zitadel may call for an org's sign-in."""
+    nets = [str(n) for n in (answers.get("org_sign_in") or {}).get("internal_networks") or []]
+    if test_idp_enabled(answers):
+        nets.append(test_idp_network(answers))
+    return nets
+
+
+def zitadel_denylist(answers: dict) -> list[str]:
+    """Zitadel's default deny list without the allowed networks."""
+    allowed = [ipaddress.ip_network(n) for n in zitadel_allowed_networks(answers)]
+    out: list[str] = []
+    for entry in ZITADEL_DENYLIST:
+        if "/" not in entry:
+            out.append(entry)
+            continue
+        parts = [ipaddress.ip_network(entry)]
+        for hole in allowed:
+            next_parts = []
+            for part in parts:
+                if part.version != hole.version or not part.overlaps(hole):
+                    next_parts.append(part)
+                elif part.subnet_of(hole):  # type: ignore[arg-type]
+                    continue
+                else:
+                    next_parts.extend(part.address_exclude(hole))  # type: ignore[arg-type]
+            parts = next_parts
+        out.extend(str(p) for p in sorted(parts))  # type: ignore[type-var]
+    return out
 
 
 def public_hosts(answers: dict) -> list[str]:

@@ -131,6 +131,9 @@ spec:
               value: SwarmForge installer (one-time seed)
             - name: ZITADEL_FIRSTINSTANCE_ORG_MACHINE_PAT_EXPIRATIONDATE
               value: {{ .Values.zitadel.seedPatExpires | quote }}
+            # Addresses Zitadel never calls for an org's sign-in provider.
+            - name: ZITADEL_HTTPCLIENT_DENYLIST
+              value: {{ required "zitadel.httpClientDenyList can't be empty" .Values.zitadel.httpClientDenyList | join "," | quote }}
           ports:
             - containerPort: 8080
           readinessProbe:

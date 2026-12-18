@@ -212,7 +212,11 @@ can be tried before anyone relies on it (an LDAP sign-in as a person from
 the directory, or a check that the sign-in service reaches the OIDC
 provider), and the org can then turn off passwords, which is refused
 while it would lock the admin out. People who come in through the org's
-provider start with no role until an org admin gives them one. See
+provider start with no role until an org admin gives them one. A
+provider on the internet works as is; one inside the network is reached
+only at addresses the system admin lists at install
+(`org_sign_in.internal_networks`), so no org admin can point the sign-in
+service at the system's own services. See
 [an organization's own sign-in](../deployment/org-sign-in.md).
 
 **Test stand-ins for an org's own sign-in**: to try sign-in through

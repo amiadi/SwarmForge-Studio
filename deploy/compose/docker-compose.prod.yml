@@ -147,6 +147,10 @@ services:
       ZITADEL_OIDC_DEFAULTLOGINURLV2: ${SWARMFORGE_AUTH_URL:?}/ui/v2/login/login?authRequest=
       ZITADEL_OIDC_DEFAULTLOGOUTURLV2: ${SWARMFORGE_AUTH_URL:?}/ui/v2/login/logout?post_logout_redirect=
       ZITADEL_SAML_DEFAULTLOGINURLV2: ${SWARMFORGE_AUTH_URL:?}/ui/v2/login/login?samlRequest=
+      # Addresses Zitadel never calls for an org's sign-in provider:
+      # Zitadel's own default list minus the internal networks the
+      # installer was told to allow (answers org_sign_in.internal_networks).
+      ZITADEL_HTTPCLIENT_DENYLIST: ${SWARMFORGE_ZITADEL_DENYLIST:?}
       # First start only (Zitadel ignores ZITADEL_FIRSTINSTANCE_* later):
       # the console admin gets a generated password instead of the
       # well-known default, ...
