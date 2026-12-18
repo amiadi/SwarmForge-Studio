@@ -332,3 +332,118 @@ class WorkflowPage(BaseModel):
 
 class WorkflowTerminate(_Strict):
     reason: str = Field(min_length=1, max_length=500)
+
+
+# --- an organization's own sign-in (app/api/routers/org_identity.py) ---------------
+
+_LDAP_NAME = r"^[A-Za-z0-9_.;-]{1,100}$"
+
+
+class OrgInfo(BaseModel):
+    id: str
+    name: str
+    primary_domain: str
+
+
+class OrgIdentityProvider(BaseModel):
+    id: str
+    name: str
+    kind: str
+    state: str
+    on_login_page: bool
+    auto_create_users: bool
+    # Settings that aren't secret (servers, base DN, issuer, client id).
+    details: dict
+
+
+class SharedIdentityProvider(BaseModel):
+    id: str
+    name: str
+    kind: str
+    on_login_page: bool
+
+
+class OrgLoginSettings(BaseModel):
+    password_login: bool
+    external_login: bool
+    mfa_required: bool
+    # False: the deployment's default settings apply to this org.
+    own_settings: bool
+
+
+class OrgLoginSettingsUpdate(_Strict):
+    password_login: bool | None = None
+    external_login: bool | None = None
+    mfa_required: bool | None = None
+
+
+class OrgIdentityRead(BaseModel):
+    # False when the Zitadel admin token isn't set up; then the rest is null.
+    configured: bool
+    org: OrgInfo | None = None
+    login: OrgLoginSettings | None = None
+    providers: list[OrgIdentityProvider] | None = None
+    shared_providers: list[SharedIdentityProvider] | None = None
+    # The OIDC scope that opens this org's own login page ("sign in as
+    # this organization").
+    sign_in_scope: str | None = None
+
+
+class LdapProviderCreate(_Strict):
+    name: str = Field(min_length=1, max_length=200)
+    servers: list[str] = Field(min_length=1, max_length=5)
+    start_tls: bool = False
+    base_dn: str = Field(min_length=1, max_length=500)
+    bind_dn: str = Field(min_length=1, max_length=500)
+    bind_password: str = Field(min_length=1, max_length=500)
+    user_object_classes: list[Annotated[str, Field(pattern=_LDAP_NAME)]] = Field(
+        default_factory=lambda: ["user"], min_length=1, max_length=10
+    )
+    user_filters: list[Annotated[str, Field(pattern=_LDAP_NAME)]] = Field(
+        default_factory=lambda: ["sAMAccountName", "mail"], min_length=1, max_length=10
+    )
+    timeout_seconds: int = Field(default=10, ge=1, le=60)
+    id_attribute: str = Field(default="objectGUID", pattern=_LDAP_NAME)
+    first_name_attribute: str = Field(default="givenName", pattern=_LDAP_NAME)
+    last_name_attribute: str = Field(default="sn", pattern=_LDAP_NAME)
+    display_name_attribute: str = Field(default="displayName", pattern=_LDAP_NAME)
+    email_attribute: str = Field(default="mail", pattern=_LDAP_NAME)
+    username_attribute: str = Field(default="sAMAccountName", pattern=_LDAP_NAME)
+    root_ca_pem: str | None = Field(default=None, max_length=20000)
+    # Make a SwarmForge user in this org on someone's first sign-in. They
+    # start with no role; an org admin gives them one under Members.
+    auto_create_users: bool = True
+
+
+class OidcProviderCreate(_Strict):
+    name: str = Field(min_length=1, max_length=200)
+    issuer: str = Field(min_length=1, max_length=500)
+    client_id: str = Field(min_length=1, max_length=500)
+    client_secret: str = Field(min_length=1, max_length=2000)
+    scopes: list[Annotated[str, Field(pattern=r"^[A-Za-z0-9_.:/-]{1,100}$")]] = Field(
+        default_factory=lambda: ["openid", "profile", "email"], min_length=1, max_length=20
+    )
+    id_token_mapping: bool = False
+    auto_create_users: bool = True
+
+
+class LdapTest(_Strict):
+    username: str = Field(min_length=1, max_length=200)
+    password: str = Field(min_length=1, max_length=500)
+
+
+class LdapTestResult(BaseModel):
+    ok: bool
+    reason: str | None = None
+    username: str | None = None
+    email: str | None = None
+    display_name: str | None = None
+    # Whether that person already has a SwarmForge account linked to it.
+    existing_user: bool | None = None
+
+
+class OidcCheckResult(BaseModel):
+    ok: bool
+    reason: str | None = None
+    # The host the sign-in goes to (the provider's own login page).
+    sign_in_host: str | None = None

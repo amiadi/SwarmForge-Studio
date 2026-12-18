@@ -35,7 +35,7 @@ stores.
 | Who | What they do | How, today |
 | --- | --- | --- |
 | **User** | Builds swarms, starts runs or schedules them, follows them live, connects their own Slack or Confluence | The web interface at `/app` (chapter 11), or the REST API (`/v1/swarms`, `/v1/runs`, `/v1/me/...`) |
-| **Org admin** (`admin` role in their organization) | Everything a user does, plus members and roles, the org's model keys, connectors, tool policy and audit log | The web interface at `/app`, or the REST API (`/v1/members`, `/v1/model-credentials`, `/v1/connections`, `/v1/security/...`, `/v1/audit/...`) |
+| **Org admin** (`admin` role in their organization) | Everything a user does, plus members and roles, the org's own sign-in (directory or OIDC provider), the org's model keys, connectors, tool policy and audit log | The web interface at `/app`, or the REST API (`/v1/members`, `/v1/org/identity`, `/v1/model-credentials`, `/v1/connections`, `/v1/security/...`, `/v1/audit/...`) |
 | **System administrator** (`system_admin` role in the platform org) | Runs the deployment: sign-in methods, email, who else is a system administrator, alerts, Temporal and its workflows | The system admin API (`/v1/admin/*`), `/admin/deployment`, Grafana, the Temporal UI |
 
 Org roles are `admin` > `editor` > `viewer`; each includes the ones

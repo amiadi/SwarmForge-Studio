@@ -549,6 +549,25 @@ granted to it.
 Still only in Zitadel's console: the invitation mail's text,
 sign-in methods and MFA rules, and creating a new org.
 
+### An organization's own sign-in (`/v1/org/identity`)
+
+| Endpoint | What it does |
+| --- | --- |
+| `GET /v1/org/identity` | The org (id, name, primary domain), its sign-in settings, its own providers (no secrets), the deployment's shared ones, and `sign_in_scope` (`urn:zitadel:iam:org:id:<org id>`) |
+| `POST /v1/org/identity/providers/ldap` | Adds an LDAP directory (servers, base DN, bind account, filters, attributes, optional CA) and puts it on the org's login page |
+| `POST /v1/org/identity/providers/oidc` | Adds an OpenID Connect provider (issuer, client id and secret, scopes; PKCE on) the same way |
+| `POST /v1/org/identity/providers/{id}/test` | LDAP with `{username, password}`: signs in as that person through the directory without creating anything. OIDC with no body: checks that Zitadel reaches the provider |
+| `DELETE /v1/org/identity/providers/{id}` | Removes one of the org's own providers (never a shared one or another org's) |
+| `PATCH /v1/org/identity/login` `{password_login?, external_login?, mfa_required?}` | Changes the org's own sign-in settings (the first change copies the deployment's). Turning off passwords needs a provider on the page and the caller's account linked to one (else 409) |
+| `DELETE /v1/org/identity/login` | Back to the deployment's settings |
+
+All need `admin` in the caller's own org, signed in (an admin API key
+may only read), and use the Zitadel admin service account
+(`SWARMFORGE_ZITADEL_ADMIN_TOKEN_PATH`; 501 without it). Every call is
+scoped to the caller's org (`x-zitadel-orgid`). Providers don't link
+existing accounts automatically; new people start with no role. Audit
+actions: `org.identity.*`. Guide: [deployment/org-sign-in.md](deployment/org-sign-in.md).
+
 ### Configuration (`app/api/config.py`)
 
 - `SWARMFORGE_ZITADEL_ISSUER` — Zitadel's externally-visible URL; must
