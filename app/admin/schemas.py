@@ -427,6 +427,29 @@ class OidcProviderCreate(_Strict):
     auto_create_users: bool = True
 
 
+class SamlProviderCreate(_Strict):
+    name: str = Field(min_length=1, max_length=200)
+    # One of the two: the address of the provider's metadata (read once
+    # when the provider is added), or the metadata document itself.
+    metadata_url: str | None = Field(default=None, min_length=1, max_length=200)
+    metadata_xml: str | None = Field(default=None, min_length=1, max_length=500_000)
+    binding: Literal["redirect", "post"] = "redirect"
+    signed_requests: bool = False
+    name_id_format: Literal["persistent", "email", "transient"] = "persistent"
+    transient_mapping_attribute: str | None = Field(
+        default=None, min_length=1, max_length=200, pattern=r"^[A-Za-z0-9_.:/-]+$"
+    )
+    auto_create_users: bool = True
+
+    @model_validator(mode="after")
+    def _one_source(self) -> SamlProviderCreate:
+        if (self.metadata_url is None) == (self.metadata_xml is None):
+            raise ValueError("give either metadata_url or metadata_xml")
+        if self.name_id_format == "transient" and not self.transient_mapping_attribute:
+            raise ValueError("transient name ids need transient_mapping_attribute")
+        return self
+
+
 class LdapTest(_Strict):
     username: str = Field(min_length=1, max_length=200)
     password: str = Field(min_length=1, max_length=500)

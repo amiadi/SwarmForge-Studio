@@ -1,17 +1,20 @@
 """An organization's own sign-in: `/v1/org/identity`. Where an org admin
-connects the org's directory (LDAP, such as Active Directory) or its own
-OpenID Connect provider (Keycloak, Entra ID, Okta, ADFS, ...), tries it,
+connects the org's directory (LDAP, such as Active Directory), its own
+OpenID Connect provider (Keycloak, Entra ID, Okta, ADFS, ...) or SAML
+provider (ADFS, Shibboleth, PingFederate, ...), tries it,
 and decides whether people may still sign in with a password. Done in
 Zitadel (app/admin/org_identity.py), always for the caller's own org.
 
 - `GET /v1/org/identity`: the org, its providers (no secrets), the
   deployment's shared ones, its sign-in settings, and the OIDC scope that
   opens the org's own login page.
-- `POST /v1/org/identity/providers/ldap` and `.../oidc`: add one; it goes
-  on the org's login page.
+- `POST /v1/org/identity/providers/ldap`, `.../oidc` and `.../saml`: add
+  one; it goes on the org's login page. A SAML provider's listing gives
+  what to register at the provider (entity id, assertion consumer
+  service).
 - `POST /v1/org/identity/providers/{id}/test`: LDAP, sign in as a
-  person from the directory (nothing is created); OIDC, check that the
-  sign-in service can reach the provider.
+  person from the directory (nothing is created); OIDC and SAML, check
+  that the sign-in service can start a sign-in there.
 - `DELETE /v1/org/identity/providers/{id}`.
 - `PATCH /v1/org/identity/login`: password sign-in, external sign-in,
   required second factor. `DELETE /v1/org/identity/login`: back to the
@@ -32,7 +35,7 @@ import re
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from app.admin.org_identity import LdapSettings, OidcSettings, OrgIdentity
+from app.admin.org_identity import LdapSettings, OidcSettings, OrgIdentity, SamlSettings
 from app.admin.schemas import (
     LdapProviderCreate,
     LdapTest,
@@ -44,6 +47,7 @@ from app.admin.schemas import (
     OrgInfo,
     OrgLoginSettings,
     OrgLoginSettingsUpdate,
+    SamlProviderCreate,
     SharedIdentityProvider,
 )
 from app.admin.zitadel import admin_configured
@@ -175,6 +179,35 @@ async def add_oidc_provider(
     return await _added(identity, idp_id)
 
 
+@router.post("/providers/saml", response_model=OrgIdentityProvider, status_code=201)
+async def add_saml_provider(
+    body: SamlProviderCreate,
+    request: Request,
+    user: AuthContext = Depends(_org_admin_signed_in),
+) -> OrgIdentityProvider:
+    identity = org_identity(user.org_id)
+    saml = SamlSettings(**body.model_dump())
+    idp_id = await _change(
+        request,
+        user,
+        "org.identity.provider_add",
+        lambda: identity.add_saml(saml),
+        resource_type="identity_provider",
+        details={
+            "kind": "saml",
+            "name": body.name,
+            # The address, or only that a document was given (it can be
+            # large, and the provider's listing shows its entity id).
+            "metadata_url": body.metadata_url,
+            "metadata_document": body.metadata_xml is not None,
+            "binding": body.binding,
+            "signed_requests": body.signed_requests,
+            "name_id_format": body.name_id_format,
+        },
+    )
+    return await _added(identity, idp_id)
+
+
 @router.post("/providers/{idp_id}/test")
 async def test_provider(
     request: Request,
@@ -199,10 +232,10 @@ async def test_provider(
         request,
         user,
         "org.identity.provider_test",
-        lambda: identity.check_oidc(idp_id, return_url),
+        lambda: identity.check_redirect(idp_id, return_url),
         resource_type="identity_provider",
         resource_id=idp_id,
-        details={"kind": "oidc"},
+        details={"kind": "redirect"},
     )
     return OidcCheckResult(**checked)
 

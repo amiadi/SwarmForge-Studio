@@ -4,14 +4,15 @@ app/api/routers/org_identity.py (`/v1/org/identity`) with a fake of it."""
 
 from __future__ import annotations
 
+import base64
 import json
 
 import httpx
 import pytest
 from sqlalchemy import select
 
-from app.admin.common import AdminConflict, AdminNotFound
-from app.admin.org_identity import LdapSettings, OidcSettings, OrgIdentity
+from app.admin.common import AdminConflict, AdminNotFound, UpstreamError
+from app.admin.org_identity import LdapSettings, OidcSettings, OrgIdentity, SamlSettings
 from app.admin.zitadel import ZitadelAdmin
 from app.api.config import Settings
 from app.api.routers import org_identity as org_identity_router
@@ -52,6 +53,25 @@ def _oidc(name: str = "Acme Keycloak") -> OidcSettings:
     )
 
 
+SAML_METADATA = """<?xml version="1.0"?>
+<md:EntityDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata"
+    entityID="https://keycloak.example.com/realms/acme">
+  <md:IDPSSODescriptor protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol">
+    <md:SingleSignOnService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect"
+        Location="https://keycloak.example.com/realms/acme/protocol/saml"/>
+  </md:IDPSSODescriptor>
+</md:EntityDescriptor>
+"""
+
+
+def _saml(name: str = "Acme SAML", **kw) -> SamlSettings:
+    if "metadata_xml" not in kw:
+        kw.setdefault(
+            "metadata_url", "https://keycloak.example.com/realms/acme/protocol/saml/descriptor"
+        )
+    return SamlSettings(name=name, **kw)
+
+
 class FakeZitadel:
     """The management API as one org sees it, plus the v2 intents."""
 
@@ -81,6 +101,7 @@ class FakeZitadel:
         self.directory = {"alice": ("alice-pw", "alice@ad.example.com", "Alice Admin")}
         self.intents: dict[str, dict] = {}
         self.oidc_reachable = True
+        self.saml_metadata_reachable = True
         self.calls: list[tuple[str, str, dict]] = []
         self._next = 0
 
@@ -119,14 +140,26 @@ class FakeZitadel:
                 if idp["owner"] == owner and (idp["org"] in (None, org))
             ]
             return httpx.Response(200, json={"result": result})
-        if path in ("/management/v1/idps/ldap", "/management/v1/idps/generic_oidc"):
+        if path == "/management/v1/idps/saml" and "metadataUrl" in body:
+            if not self.saml_metadata_reachable:
+                missing = "Errors.Project.App.SAMLMetadataMissing"
+                return httpx.Response(400, json={"message": missing})
+            # Zitadel reads the document at the address and keeps it.
+            url = body.pop("metadataUrl")
+            assert url.startswith("https://")
+            body["metadataXml"] = base64.b64encode(SAML_METADATA.encode()).decode()
+        if path in (
+            "/management/v1/idps/ldap",
+            "/management/v1/idps/generic_oidc",
+            "/management/v1/idps/saml",
+        ):
             idp_id = self._id("idp")
-            kind = "ldap" if path.endswith("ldap") else "oidc"
+            kind = path.rsplit("/", 1)[1].replace("generic_", "")
             config = {k: v for k, v in body.items() if k not in ("name", "providerOptions")}
             self.idps[idp_id] = {
                 "id": idp_id,
                 "name": body["name"],
-                "type": "PROVIDER_TYPE_LDAP" if kind == "ldap" else "PROVIDER_TYPE_OIDC",
+                "type": f"PROVIDER_TYPE_{kind.upper()}",
                 "owner": "IDP_OWNER_TYPE_ORG",
                 "org": org,
                 "config": {kind: config, "options": body["providerOptions"]},
@@ -199,6 +232,23 @@ class FakeZitadel:
                 )
             if not self.oidc_reachable:
                 return httpx.Response(500, json={"message": "Errors.IDP.Discovery"})
+            if idp["type"] == "PROVIDER_TYPE_SAML":
+                if idp["config"]["saml"]["binding"] == "SAML_BINDING_POST":
+                    return httpx.Response(
+                        200,
+                        json={
+                            "formData": {
+                                "url": "https://keycloak.example.com/realms/acme/protocol/saml",
+                                "fields": {"SAMLRequest": "x"},
+                            }
+                        },
+                    )
+                return httpx.Response(
+                    200,
+                    json={
+                        "authUrl": "https://keycloak.example.com/realms/acme/protocol/saml?SAMLRequest=x"
+                    },
+                )
             return httpx.Response(
                 200, json={"authUrl": "https://keycloak.example.com/realms/acme/auth?x=1"}
             )
@@ -220,6 +270,7 @@ def identity(fake, tmp_path):
     token.write_text("admin-pat\n")
     settings = Settings(
         zitadel_issuer="http://zitadel.test",
+        zitadel_public_url="https://auth.example.com",
         zitadel_admin_token_path=str(token),
     )
     admin = ZitadelAdmin(settings, transport=httpx.MockTransport(fake.handler))
@@ -387,17 +438,88 @@ async def test_ldap_test_sign_in(identity, fake):
     bad = await identity.test_ldap(idp_id, "alice", "wrong")
     assert bad["ok"] is False and "LoginFailed" in bad["reason"]
     with pytest.raises(ValueError):
-        await identity.check_oidc(idp_id, "https://api.example.com/app/")
+        await identity.check_redirect(idp_id, "https://api.example.com/app/")
 
 
 @pytest.mark.asyncio
 async def test_oidc_check(identity, fake):
     idp_id = await identity.add_oidc(_oidc())
-    ok = await identity.check_oidc(idp_id, "https://api.example.com/app/")
+    ok = await identity.check_redirect(idp_id, "https://api.example.com/app/")
     assert ok == {"ok": True, "sign_in_host": "keycloak.example.com"}
     fake.oidc_reachable = False
-    bad = await identity.check_oidc(idp_id, "https://api.example.com/app/")
+    bad = await identity.check_redirect(idp_id, "https://api.example.com/app/")
     assert bad["ok"] is False and "Discovery" in bad["reason"]
+
+
+@pytest.mark.asyncio
+async def test_saml_from_a_metadata_address(identity, fake):
+    idp_id = await identity.add_saml(_saml())
+    sent = next(b for m, p, b in fake.calls if p == "/management/v1/idps/saml")
+    assert sent["binding"] == "SAML_BINDING_REDIRECT"
+    assert sent["nameIdFormat"] == "SAML_NAME_ID_FORMAT_PERSISTENT"
+    assert sent["withSignedRequest"] is False and "signatureAlgorithm" not in sent
+    assert sent["providerOptions"]["isAutoCreation"] is True
+    [provider] = await identity.providers()
+    assert provider["kind"] == "saml" and provider["on_login_page"] is True
+    assert provider["details"] == {
+        "idp_entity_id": "https://keycloak.example.com/realms/acme",
+        "binding": "redirect",
+        "signed_requests": False,
+        "name_id_format": "persistent",
+        "transient_mapping_attribute": "",
+        "sp_entity_id": f"https://auth.example.com/idps/{idp_id}/saml/metadata",
+        "sp_acs_url": f"https://auth.example.com/idps/{idp_id}/saml/acs",
+    }
+    assert (await identity.login())["external_login"] is True
+
+
+@pytest.mark.asyncio
+async def test_saml_from_a_document_with_post_binding(identity, fake):
+    idp_id = await identity.add_saml(
+        _saml(metadata_xml=SAML_METADATA, binding="post", signed_requests=True)
+    )
+    sent = next(b for m, p, b in fake.calls if p == "/management/v1/idps/saml")
+    assert base64.b64decode(sent["metadataXml"]).decode() == SAML_METADATA
+    assert "metadataUrl" not in sent
+    assert sent["signatureAlgorithm"] == "SAML_SIGNATURE_RSA_SHA256"
+    checked = await identity.check_redirect(idp_id, "https://api.example.com/app/")
+    assert checked == {"ok": True, "sign_in_host": "keycloak.example.com"}
+
+
+@pytest.mark.asyncio
+async def test_saml_metadata_that_cant_be_read(identity, fake):
+    fake.saml_metadata_reachable = False
+    with pytest.raises(UpstreamError):
+        await identity.add_saml(_saml())
+    assert await identity.providers() == []
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"metadata_url": None}, "either the metadata address or the metadata document"),
+        ({"metadata_xml": SAML_METADATA}, "either the metadata address or the metadata document"),
+        ({"metadata_url": "http://idp.example.com/md"}, "https://"),
+        ({"metadata_url": "https://idp.example.com/" + "m" * 200}, "at most 200"),
+        ({"metadata_url": None, "metadata_xml": "<html/>"}, "IDPSSODescriptor"),
+        ({"binding": "artifact"}, "binding"),
+        ({"name_id_format": "kerberos"}, "name id format"),
+        ({"name_id_format": "transient"}, "transient"),
+    ],
+)
+def test_saml_settings_are_checked(change, message):
+    saml = _saml()
+    for key, value in change.items():
+        setattr(saml, key, value)
+    with pytest.raises(ValueError, match=message):
+        saml.validate()
+
+
+@pytest.mark.asyncio
+async def test_an_ldap_provider_cant_be_checked_as_a_redirect(identity):
+    idp_id = await identity.add_ldap(_ldap())
+    with pytest.raises(ValueError, match="OpenID Connect or SAML"):
+        await identity.check_redirect(idp_id, "https://api.example.com/app/")
 
 
 # --- the API ------------------------------------------------------------------------
@@ -454,7 +576,11 @@ class FakeOrgIdentity:
     async def test_ldap(self, idp_id, username, password):
         return {"ok": True, "username": username, "email": None, "display_name": None}
 
-    async def check_oidc(self, idp_id, return_url):
+    async def add_saml(self, saml):
+        self.added.append(saml)
+        return "idp1"
+
+    async def check_redirect(self, idp_id, return_url):
         self.return_url = return_url
         return {"ok": True, "sign_in_host": "idp.example.com"}
 
@@ -565,6 +691,35 @@ async def test_adding_oidc_never_logs_the_secret(api_client, backend, sqlite_ses
     assert resp.status_code == 201
     [event] = await _audit(sqlite_session_factory, "org.identity.provider_add")
     assert "kc-client-secret" not in json.dumps(event.details)
+
+
+@pytest.mark.asyncio
+async def test_adding_saml_is_audited_without_the_document(
+    api_client, backend, sqlite_session_factory
+):
+    body = {"name": "Uni SAML", "metadata_xml": SAML_METADATA, "binding": "post"}
+    resp = await api_client.post("/v1/org/identity/providers/saml", json=body)
+    assert resp.status_code == 201
+    [added] = backend[DEFAULT_TEST_ORG].added
+    assert added.metadata_xml == SAML_METADATA and added.binding == "post"
+    [event] = await _audit(sqlite_session_factory, "org.identity.provider_add")
+    assert event.details["kind"] == "saml" and event.details["metadata_document"] is True
+    assert "IDPSSODescriptor" not in json.dumps(event.details)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"name": "x"},
+        {"name": "x", "metadata_url": "https://a", "metadata_xml": SAML_METADATA},
+        {"name": "x", "metadata_url": "https://a", "binding": "artifact"},
+        {"name": "x", "metadata_url": "https://a", "name_id_format": "transient"},
+    ],
+)
+async def test_bad_saml_settings_are_422(api_client, backend, body):
+    resp = await api_client.post("/v1/org/identity/providers/saml", json=body)
+    assert resp.status_code == 422
 
 
 @pytest.mark.asyncio

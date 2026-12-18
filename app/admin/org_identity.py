@@ -1,6 +1,7 @@
 """An organization's own sign-in, in Zitadel: its directory (LDAP, such
-as Active Directory) or its own OpenID Connect provider (Keycloak, Entra
-ID, Okta, ADFS, ...), and its sign-in settings. What an org admin sets
+as Active Directory), its own OpenID Connect provider (Keycloak, Entra
+ID, Okta, ADFS, ...) or SAML provider (ADFS, Shibboleth, PingFederate,
+Keycloak, ...), and its sign-in settings. What an org admin sets
 up from SwarmForge's UI (app/api/routers/org_identity.py) instead of
 opening Zitadel's console.
 
@@ -59,6 +60,18 @@ ORG_LOGIN_SWITCHES = {
 # _LOGIN_POLICY_FIELDS because the instance update doesn't take them.
 _COPIED_LISTS = ("secondFactors", "multiFactors")
 _LDAP_URL = re.compile(r"^ldaps?://[A-Za-z0-9.\-\[\]:]+(:\d{1,5})?/?$")
+# SAML: Zitadel's names. No artifact binding: it has Zitadel call the
+# provider back, which the browser bindings don't need.
+SAML_BINDINGS = {"redirect": "SAML_BINDING_REDIRECT", "post": "SAML_BINDING_POST"}
+SAML_NAME_ID_FORMATS = {
+    "persistent": "SAML_NAME_ID_FORMAT_PERSISTENT",
+    "email": "SAML_NAME_ID_FORMAT_EMAIL_ADDRESS",
+    "transient": "SAML_NAME_ID_FORMAT_TRANSIENT",
+}
+# Zitadel's own limits on the metadata.
+SAML_METADATA_URL_MAX = 200
+SAML_METADATA_XML_MAX = 500_000
+_ENTITY_ID = re.compile(r"""\bentityID\s*=\s*["']([^"'<>]{1,1000})["']""")
 
 
 @dataclass
@@ -176,6 +189,90 @@ class OidcSettings:
         }
 
 
+@dataclass
+class SamlSettings:
+    """A SAML 2.0 provider: its metadata, either at an https:// address
+    that the sign-in service reads once when the provider is added, or
+    the metadata document itself. The provider then needs this
+    deployment registered as a service provider (see `sp_endpoints`)."""
+
+    name: str
+    metadata_url: str | None = None
+    metadata_xml: str | None = None
+    # How the browser carries the request to the provider.
+    binding: str = "redirect"
+    # Sign the requests sent to the provider (some require it).
+    signed_requests: bool = False
+    # Which name id to ask for: what identifies the person from then on.
+    name_id_format: str = "persistent"
+    # With transient name ids, the attribute that identifies the person.
+    transient_mapping_attribute: str | None = None
+    auto_create_users: bool = True
+
+    def validate(self) -> None:
+        if (self.metadata_url is None) == (self.metadata_xml is None):
+            raise ValueError("give either the metadata address or the metadata document")
+        if self.metadata_url is not None:
+            parts = urlsplit(self.metadata_url)
+            if parts.scheme != "https" or not parts.hostname:
+                raise ValueError("the metadata address must be an https:// address")
+            if parts.fragment:
+                raise ValueError("the metadata address can't have a fragment")
+            if len(self.metadata_url) > SAML_METADATA_URL_MAX:
+                raise ValueError(
+                    f"the metadata address can be at most {SAML_METADATA_URL_MAX} characters; "
+                    "download the document and give it instead"
+                )
+        if self.metadata_xml is not None:
+            size = len(self.metadata_xml.encode())
+            if size > SAML_METADATA_XML_MAX:
+                raise ValueError(
+                    f"the metadata document can be at most {SAML_METADATA_XML_MAX} bytes"
+                )
+            if not self.metadata_xml.lstrip().startswith("<") or "IDPSSODescriptor" not in (
+                self.metadata_xml
+            ):
+                raise ValueError(
+                    "that isn't a SAML provider's metadata (no IDPSSODescriptor in it)"
+                )
+        if self.binding not in SAML_BINDINGS:
+            raise ValueError(f"the binding must be one of: {', '.join(SAML_BINDINGS)}")
+        if self.name_id_format not in SAML_NAME_ID_FORMATS:
+            raise ValueError(
+                f"the name id format must be one of: {', '.join(SAML_NAME_ID_FORMATS)}"
+            )
+        if self.name_id_format == "transient" and not self.transient_mapping_attribute:
+            raise ValueError(
+                "with transient name ids, name the attribute that identifies the person"
+            )
+
+    def body(self) -> dict[str, Any]:
+        body: dict[str, Any] = {
+            "name": self.name,
+            "binding": SAML_BINDINGS[self.binding],
+            "withSignedRequest": self.signed_requests,
+            "nameIdFormat": SAML_NAME_ID_FORMATS[self.name_id_format],
+            "providerOptions": _options(self.auto_create_users),
+        }
+        if self.signed_requests:
+            body["signatureAlgorithm"] = "SAML_SIGNATURE_RSA_SHA256"
+        if self.metadata_url is not None:
+            body["metadataUrl"] = self.metadata_url
+        else:
+            body["metadataXml"] = base64.b64encode((self.metadata_xml or "").encode()).decode()
+        if self.transient_mapping_attribute:
+            body["transientMappingAttributeName"] = self.transient_mapping_attribute
+        return body
+
+
+def sp_endpoints(sign_in_url: str, idp_id: str) -> dict[str, str]:
+    """What the org registers at its SAML provider for this deployment:
+    the entity id (also where Zitadel serves its service-provider
+    metadata) and the assertion consumer service."""
+    base = f"{sign_in_url.rstrip('/')}/idps/{idp_id}/saml"
+    return {"sp_entity_id": f"{base}/metadata", "sp_acs_url": f"{base}/acs"}
+
+
 def _options(auto_create: bool) -> dict[str, Any]:
     # No automatic linking to an existing account by email or user name:
     # an org's provider must not be able to claim someone else's account.
@@ -187,7 +284,7 @@ def _options(auto_create: bool) -> dict[str, Any]:
     }
 
 
-def _summary(provider: dict) -> dict[str, Any]:
+def _summary(provider: dict, sign_in_url: str = "") -> dict[str, Any]:
     """What may be shown about a provider: never a secret."""
     config = provider.get("config") or {}
     kind = _KINDS.get(str(provider.get("type", "")), "other")
@@ -211,6 +308,21 @@ def _summary(provider: dict) -> dict[str, Any]:
             "scopes": list(oidc.get("scopes") or []),
             "id_token_mapping": bool(oidc.get("isIdTokenMapping")),
         }
+    elif kind == "saml":
+        saml = config.get("saml") or {}
+        binding = {v: k for k, v in SAML_BINDINGS.items()}.get(str(saml.get("binding")), "")
+        name_id = {v: k for k, v in SAML_NAME_ID_FORMATS.items()}.get(
+            str(saml.get("nameIdFormat")), ""
+        )
+        details = {
+            "idp_entity_id": _entity_id(saml.get("metadataXml")),
+            "binding": binding,
+            "signed_requests": bool(saml.get("withSignedRequest")),
+            "name_id_format": name_id,
+            "transient_mapping_attribute": saml.get("transientMappingAttributeName") or "",
+        }
+        if sign_in_url:
+            details.update(sp_endpoints(sign_in_url, str(provider.get("id", ""))))
     options = config.get("options") or {}
     return {
         "id": str(provider.get("id", "")),
@@ -222,6 +334,19 @@ def _summary(provider: dict) -> dict[str, Any]:
     }
 
 
+def _entity_id(metadata_b64: Any) -> str:
+    """The provider's entity id, read from its metadata without parsing
+    the XML (it comes from the provider, so it isn't parsed here)."""
+    if not isinstance(metadata_b64, str) or not metadata_b64:
+        return ""
+    try:
+        text = base64.b64decode(metadata_b64, validate=False)[:SAML_METADATA_XML_MAX]
+    except ValueError:
+        return ""
+    found = _ENTITY_ID.search(text.decode("utf-8", errors="replace"))
+    return found.group(1) if found else ""
+
+
 class OrgIdentity:
     """One org's sign-in. `admin` is for tests."""
 
@@ -230,6 +355,9 @@ class OrgIdentity:
             raise ValueError("an org id is needed")
         self.org_id = org_id
         self._zitadel = admin or ZitadelAdmin(settings)
+        # Where people's browsers reach the sign-in service: what a SAML
+        # provider sends them back to.
+        self.sign_in_url = (settings.zitadel_public_url or settings.zitadel_issuer).rstrip("/")
 
     async def _call(
         self, method: str, path: str, body: dict | None = None, *, ok: tuple[int, ...] = ()
@@ -275,7 +403,10 @@ class OrgIdentity:
         """The org's own providers, each with `on_login_page`."""
         own = await self._providers(ORG_OWNER)
         on_page = await self._on_login_page()
-        return [{**_summary(p), "on_login_page": str(p.get("id")) in on_page} for p in own]
+        return [
+            {**_summary(p, self.sign_in_url), "on_login_page": str(p.get("id")) in on_page}
+            for p in own
+        ]
 
     async def shared_providers(self) -> list[dict[str, Any]]:
         """The deployment's providers (set by a system admin): listed
@@ -305,6 +436,10 @@ class OrgIdentity:
     async def add_oidc(self, oidc: OidcSettings) -> str:
         oidc.validate()
         return await self._add("/management/v1/idps/generic_oidc", oidc.name, oidc.body())
+
+    async def add_saml(self, saml: SamlSettings) -> str:
+        saml.validate()
+        return await self._add("/management/v1/idps/saml", saml.name, saml.body())
 
     async def _add(self, path: str, name: str, body: dict) -> str:
         """Adds the provider, puts it on the org's login page and turns on
@@ -372,23 +507,27 @@ class OrgIdentity:
             "existing_user": bool(found.get("userId") or intent.get("userId")),
         }
 
-    async def check_oidc(self, idp_id: str, return_url: str) -> dict[str, Any]:
-        """Starts a sign-in through the org's OIDC provider, which makes
-        Zitadel read the provider's discovery document. Returns where the
-        sign-in would go (the provider's own page), or why it can't."""
+    async def check_redirect(self, idp_id: str, return_url: str) -> dict[str, Any]:
+        """Starts a sign-in through the org's OIDC or SAML provider, which
+        makes Zitadel use what it knows of the provider (OIDC: it reads
+        the discovery document). Returns where the sign-in would go (the
+        provider's own page), or why it can't."""
         provider = await self._own_provider(idp_id)
-        if _KINDS.get(str(provider.get("type", ""))) != "oidc":
-            raise ValueError("only an OpenID Connect provider can be checked this way")
+        kind = _KINDS.get(str(provider.get("type", "")))
+        if kind not in ("oidc", "saml"):
+            raise ValueError("only an OpenID Connect or SAML provider can be checked this way")
         status, started = await self._call(
             "POST",
             "/v2/idp_intents",
             {"idpId": idp_id, "urls": {"successUrl": return_url, "failureUrl": return_url}},
             ok=(400, 412, 500, 502, 503),
         )
-        auth_url = started.get("authUrl") or ""
-        if status >= 400 or not auth_url:
+        # OIDC and SAML's redirect binding answer with an address; SAML's
+        # POST binding with a form for the browser to send.
+        next_url = started.get("authUrl") or (started.get("formData") or {}).get("url") or ""
+        if status >= 400 or not next_url:
             return {"ok": False, "reason": _short(started) or "Zitadel couldn't reach it"}
-        return {"ok": True, "sign_in_host": urlsplit(auth_url).hostname or ""}
+        return {"ok": True, "sign_in_host": urlsplit(next_url).hostname or ""}
 
     # --- sign-in settings ------------------------------------------------------------
 

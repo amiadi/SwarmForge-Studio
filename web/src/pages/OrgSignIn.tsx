@@ -1,6 +1,6 @@
 // Sign-in: how people of this organization sign in (/v1/org/identity,
 // app/api/routers/org_identity.py). An org admin connects the
-// organization's own directory (LDAP / Active Directory) or OIDC
+// organization's own directory (LDAP / Active Directory), OIDC or SAML
 // provider, tests it with a real person, shares the "sign in as this
 // organization" link, and can turn password sign-in off once the
 // directory works. Secrets (the bind password, the client secret) are
@@ -121,6 +121,55 @@ export function toOidcBody(form: OidcForm) {
   };
 }
 
+export interface SamlForm {
+  name: string;
+  source: "url" | "xml";
+  metadata_url: string;
+  metadata_xml: string;
+  binding: "redirect" | "post";
+  signed_requests: boolean;
+  name_id_format: "persistent" | "email" | "transient";
+  transient_mapping_attribute: string;
+  auto_create_users: boolean;
+}
+
+export const EMPTY_SAML: SamlForm = {
+  name: "",
+  source: "url",
+  metadata_url: "",
+  metadata_xml: "",
+  binding: "redirect",
+  signed_requests: false,
+  name_id_format: "persistent",
+  transient_mapping_attribute: "",
+  auto_create_users: true,
+};
+
+export function toSamlBody(form: SamlForm) {
+  return {
+    name: form.name.trim(),
+    ...(form.source === "url" ? { metadata_url: form.metadata_url.trim() } : { metadata_xml: form.metadata_xml }),
+    binding: form.binding,
+    signed_requests: form.signed_requests,
+    name_id_format: form.name_id_format,
+    ...(form.name_id_format === "transient"
+      ? { transient_mapping_attribute: form.transient_mapping_attribute.trim() }
+      : {}),
+    auto_create_users: form.auto_create_users,
+  };
+}
+
+/** The sign-in service can't reach a provider at a private address the install didn't list. */
+function deniedAddress(text: string | null | undefined): boolean {
+  return /address is denied/.test(text ?? "");
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : "";
+}
+
+const KIND_LABELS = { ldap: "idpLdap", oidc: "idpOidc", saml: "idpSaml" } as const;
+
 function Field({
   id,
   label,
@@ -150,6 +199,7 @@ function providerSummary(p: OrgIdentityProvider): string {
     return [servers, String(d.base_dn ?? "")].filter(Boolean).join(" · ");
   }
   if (p.kind === "oidc") return String(d.issuer ?? "");
+  if (p.kind === "saml") return String(d.idp_entity_id ?? "");
   return "";
 }
 
@@ -167,17 +217,37 @@ function ProviderRow({ provider, onChanged }: { provider: OrgIdentityProvider; o
   const remove = useMutation({ mutationFn: () => api<void>(path, { method: "DELETE" }), onSuccess: onChanged });
   const isLdap = provider.kind === "ldap";
   const result = ldapTest.data;
+  const d = provider.details as Record<string, unknown>;
+  const spEntityId = provider.kind === "saml" ? String(d.sp_entity_id ?? "") : "";
+  const spAcs = provider.kind === "saml" ? String(d.sp_acs_url ?? "") : "";
   return (
     <li className="item">
       <div className="t">
         <span>
-          {provider.name} <span className="badge">{isLdap ? t("idpLdap") : provider.kind === "oidc" ? t("idpOidc") : provider.kind}</span>
+          {provider.name} <span className="badge">{provider.kind in KIND_LABELS ? t(KIND_LABELS[provider.kind as keyof typeof KIND_LABELS]) : provider.kind}</span>
           {!provider.on_login_page && <span className="badge need"> {t("idpNotOnPage")}</span>}
         </span>
         <small className="ltr" dir="ltr">
           {providerSummary(provider)}
         </small>
         <small>{provider.auto_create_users ? t("idpAutoCreateOn") : t("idpAutoCreateOff")}</small>
+        {spEntityId && (
+          <>
+            <small className="muted">{t("idpSamlRegister")}</small>
+            <div className="row">
+              <small>{t("idpSamlEntityId")}</small>
+              <code dir="ltr">{spEntityId}</code>
+              <CopyButton text={spEntityId} />
+            </div>
+            {spAcs && (
+              <div className="row">
+                <small>{t("idpSamlAcs")}</small>
+                <code dir="ltr">{spAcs}</code>
+                <CopyButton text={spAcs} />
+              </div>
+            )}
+          </>
+        )}
         <ErrorNote error={remove.error ?? ldapTest.error ?? oidcCheck.error} />
         {isLdap && testing && (
           <form
@@ -229,7 +299,7 @@ function ProviderRow({ provider, onChanged }: { provider: OrgIdentityProvider; o
             {oidcCheck.data.ok
               ? t("idpCheckOk", { host: oidcCheck.data.sign_in_host ?? "" })
               : t("checkFail", { error: oidcCheck.data.reason ?? "" }) +
-                (/address is denied/.test(oidcCheck.data.reason ?? "") ? ` ${t("idpCheckInternal")}` : "")}
+                (deniedAddress(oidcCheck.data.reason) ? ` ${t("idpCheckInternal")}` : "")}
           </small>
         )}
       </div>
@@ -405,6 +475,130 @@ function AddOidc({ onAdded, callback }: { onAdded: () => void; callback: string 
   );
 }
 
+function AddSaml({ onAdded }: { onAdded: () => void }) {
+  const { t } = useI18n();
+  const [form, setForm] = useState<SamlForm>(EMPTY_SAML);
+  const set = (patch: Partial<SamlForm>) => setForm((f) => ({ ...f, ...patch }));
+  const add = useMutation({
+    mutationFn: () => api<OrgIdentityProvider>("/v1/org/identity/providers/saml", { method: "POST", body: toSamlBody(form) }),
+    onSuccess: () => {
+      setForm(EMPTY_SAML);
+      onAdded();
+    },
+  });
+  return (
+    <form
+      className="panel"
+      onSubmit={(e) => {
+        e.preventDefault();
+        add.mutate();
+      }}
+    >
+      <h2>{t("idpAddSaml")}</h2>
+      <p className="muted">{t("idpSamlHint")}</p>
+      <ErrorNote error={add.error} />
+      {deniedAddress(errorText(add.error)) && <small className="bad">{t("idpCheckInternal")}</small>}
+      <Field id="s-name" label={t("name")}>
+        <input id="s-name" className="in" dir="auto" required maxLength={200} placeholder="ADFS" value={form.name} onChange={(e) => set({ name: e.target.value })} />
+      </Field>
+      <div className="row" role="radiogroup" aria-label={t("idpSamlMetadata")}>
+        <label className="chip">
+          <input type="radio" name="s-source" checked={form.source === "url"} onChange={() => set({ source: "url" })} />
+          {t("idpSamlFromUrl")}
+        </label>
+        <label className="chip">
+          <input type="radio" name="s-source" checked={form.source === "xml"} onChange={() => set({ source: "xml" })} />
+          {t("idpSamlFromXml")}
+        </label>
+      </div>
+      {form.source === "url" ? (
+        <Field id="s-url" label={t("idpSamlMetadataUrl")} hint={t("idpSamlMetadataUrlHint")}>
+          <input
+            id="s-url"
+            className="in ltr"
+            dir="ltr"
+            type="url"
+            required
+            maxLength={200}
+            placeholder="https://adfs.example.com/FederationMetadata/2007-06/FederationMetadata.xml"
+            value={form.metadata_url}
+            onChange={(e) => set({ metadata_url: e.target.value })}
+          />
+        </Field>
+      ) : (
+        <Field id="s-xml" label={t("idpSamlMetadataXml")} hint={t("idpSamlMetadataXmlHint")}>
+          <input
+            type="file"
+            accept=".xml,application/xml,text/xml,application/samlmetadata+xml"
+            aria-label={t("idpSamlMetadataFile")}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) void file.text().then((text) => set({ metadata_xml: text }));
+            }}
+          />
+          <textarea
+            id="s-xml"
+            className="in ltr"
+            dir="ltr"
+            rows={6}
+            required
+            maxLength={500000}
+            value={form.metadata_xml}
+            onChange={(e) => set({ metadata_xml: e.target.value })}
+          />
+        </Field>
+      )}
+      <div className="f2">
+        <Field id="s-binding" label={t("idpSamlBinding")}>
+          <select id="s-binding" className="in" value={form.binding} onChange={(e) => set({ binding: e.target.value as SamlForm["binding"] })}>
+            <option value="redirect">HTTP-Redirect</option>
+            <option value="post">HTTP-POST</option>
+          </select>
+        </Field>
+        <Field id="s-nameid" label={t("idpSamlNameId")}>
+          <select
+            id="s-nameid"
+            className="in"
+            value={form.name_id_format}
+            onChange={(e) => set({ name_id_format: e.target.value as SamlForm["name_id_format"] })}
+          >
+            <option value="persistent">{t("idpSamlNameIdPersistent")}</option>
+            <option value="email">{t("idpSamlNameIdEmail")}</option>
+            <option value="transient">{t("idpSamlNameIdTransient")}</option>
+          </select>
+        </Field>
+        {form.name_id_format === "transient" && (
+          <Field id="s-transient" label={t("idpSamlTransientAttr")}>
+            <input
+              id="s-transient"
+              className="in ltr"
+              dir="ltr"
+              required
+              maxLength={200}
+              value={form.transient_mapping_attribute}
+              onChange={(e) => set({ transient_mapping_attribute: e.target.value })}
+            />
+          </Field>
+        )}
+      </div>
+      <label className="chip">
+        <input type="checkbox" checked={form.signed_requests} onChange={(e) => set({ signed_requests: e.target.checked })} />
+        {t("idpSamlSigned")}
+      </label>
+      <label className="chip">
+        <input type="checkbox" checked={form.auto_create_users} onChange={(e) => set({ auto_create_users: e.target.checked })} />
+        {t("idpAutoCreate")}
+      </label>
+      <div className="row">
+        <span className="grow" />
+        <button type="submit" className="btn pri" disabled={add.isPending}>
+          {t("add")}
+        </button>
+      </div>
+    </form>
+  );
+}
+
 function LoginSettings({ login, hasProviders }: { login: OrgLoginSettings; hasProviders: boolean }) {
   const { t } = useI18n();
   const client = useQueryClient();
@@ -483,7 +677,7 @@ export function OrgSignIn() {
   const client = useQueryClient();
   const identity = useQuery({ queryKey: KEY, queryFn: () => api<OrgIdentity>("/v1/org/identity") });
   const config = useQuery({ queryKey: ["config"], queryFn: () => loadConfig(), staleTime: Infinity, retry: 1 });
-  const [adding, setAdding] = useState<"ldap" | "oidc" | null>(null);
+  const [adding, setAdding] = useState<"ldap" | "oidc" | "saml" | null>(null);
   const refresh = () => {
     setAdding(null);
     void client.invalidateQueries({ queryKey: KEY });
@@ -554,10 +748,14 @@ export function OrgSignIn() {
               <button type="button" className={`btn${adding === "oidc" ? " pri" : ""}`} onClick={() => setAdding(adding === "oidc" ? null : "oidc")}>
                 {t("idpAddOidc")}
               </button>
+              <button type="button" className={`btn${adding === "saml" ? " pri" : ""}`} onClick={() => setAdding(adding === "saml" ? null : "saml")}>
+                {t("idpAddSaml")}
+              </button>
             </div>
           </section>
           {adding === "ldap" && <AddLdap onAdded={refresh} />}
           {adding === "oidc" && <AddOidc onAdded={refresh} callback={callback} />}
+          {adding === "saml" && <AddSaml onAdded={refresh} />}
 
           {data.login && (
             <LoginSettings
