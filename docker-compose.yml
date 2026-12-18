@@ -120,6 +120,15 @@ services:
       ZITADEL_EXTERNALPORT: 8081
       ZITADEL_EXTERNALSECURE: "false"
       ZITADEL_TLS_ENABLED: "false"
+      # Development and testing only, for now (approved 2026-12-18): Zitadel
+      # may call identity providers at any private address (a Keycloak or
+      # ADFS on the LAN, test stand-ins), so every org sign-in can be tried
+      # here. Loopback, link-local (cloud metadata) and unspecified
+      # addresses stay closed. An installed system allows only the
+      # addresses in answers org_sign_in.internal_networks
+      # (docs/deployment/org-sign-in.md). Set SWARMFORGE_DEV_ZITADEL_DENYLIST
+      # to Zitadel's full default list to try it the installed way.
+      ZITADEL_HTTPCLIENT_DENYLIST: ${SWARMFORGE_DEV_ZITADEL_DENYLIST:-localhost,0.0.0.0/8,127.0.0.0/8,169.254.0.0/16,::/128,::1/128,fe80::/10}
       # Deliberately NOT setting ZITADEL_DEFAULTINSTANCE_FEATURES_LOGINV2_BASEURI
       # / ZITADEL_OIDC_DEFAULTLOGINURLV2 / ZITADEL_OIDC_DEFAULTLOGOUTURLV2
       # here. Those would force every login redirect to an absolute,

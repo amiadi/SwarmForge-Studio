@@ -106,3 +106,13 @@ def test_helm_values():
     assert not denied(deny, "10.20.0.15") and denied(deny, "10.42.0.5")
     chart = yaml.safe_load((COMPOSE.parent / "helm/swarmforge/values.yaml").read_text())
     assert chart["zitadel"]["httpClientDenyList"] == list(config.ZITADEL_DENYLIST)
+
+
+def test_dev_stack_opens_private_addresses_but_never_local_ones():
+    doc = yaml.safe_load((COMPOSE.parent.parent / "docker-compose.yml").read_text())
+    value = doc["services"]["zitadel"]["environment"]["ZITADEL_HTTPCLIENT_DENYLIST"]
+    default = value.split(":-", 1)[1].rstrip("}").split(",")
+    for closed in ("127.0.0.1", "169.254.169.254", "::1", "fe80::1", "0.0.0.1"):
+        assert denied(default, closed), closed
+    for open_ in ("192.168.1.159", "10.20.0.15", "172.18.0.17"):
+        assert not denied(default, open_), open_
