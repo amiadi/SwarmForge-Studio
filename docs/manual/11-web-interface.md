@@ -25,7 +25,23 @@ and the sign-in service).
 The interface is in Hebrew (right to left) or English, with light, dark
 or the system's theme. Both are in the user menu and are remembered in
 the browser. It works on a phone: the menu becomes a drawer, with the
-four main pages on a bar at the bottom.
+four main pages on a bar at the bottom and search apart at its end.
+
+On a computer the side menu floats beside the page as a panel. Between
+901 and 1200 pixels wide it shrinks to a strip of icons (each one's name
+shows when you point at it), so the page keeps its room. The button
+under the menu pins it open or closed on any width, and the choice is
+remembered in the browser.
+
+Floating surfaces, such as the phone's bottom bar and the search box,
+are slightly see-through ("glass"). They turn solid when the browser
+can't blur what is behind them, when the device asks for less
+transparency or more contrast, or when the user sets **Transparency:
+Off** in the user menu (Safari and Firefox don't pass the device's
+setting to pages, so the switch is the way there). Every text color
+meets WCAG AA contrast (4.5:1) in light and dark, also on glass, and the
+borders of fields and buttons meet 3:1; `web/src/contrast.test.ts`
+checks this in CI.
 
 ## Signing in
 
