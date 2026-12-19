@@ -6,6 +6,7 @@ import { useSession } from "../lib/session";
 import type { ModelKey, Run, Swarm } from "../lib/types";
 import { spaceLabel } from "../shell/Layout";
 import { ErrorNote, Loading, PageHead } from "./common";
+import { NeedsYou } from "./NeedsYou";
 import { RunRows } from "./Runs";
 
 async function count(path: string): Promise<number> {
@@ -50,6 +51,7 @@ export function Home() {
           </Link>
         )}
       </PageHead>
+      <NeedsYou />
       <ErrorNote error={stats.error} onRetry={() => stats.refetch()} />
       <div className="stats">
         <Link className="panel stat card" to="/runs?status=running">

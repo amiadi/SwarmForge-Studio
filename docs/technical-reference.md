@@ -277,6 +277,23 @@ chapter 6 of the manual lists them. Removing an org member calls
 `teams.forget_person`, which takes them off teams, drops their grants
 and clears them as sponsor (`team.member.forget`).
 
+### The home page's "needs you" list (`/v1/attention`)
+
+`app/api/attention.py` gathers, for the caller in their current space:
+failed runs of the last 7 days (theirs, or of swarms where they have
+`edit`), schedules paused by the owner check (`last_error` starting
+`paused:`) or whose last firing started no run (`edit` on the swarm or
+the schedule's maker), their own API keys expiring within 14 days or
+expired in the last 7, and non-legacy swarms with no sponsor (org admins
+and `own`). Each item has a key built from what it's about and, for
+schedules and keys, the firing or expiry time, so a new failure isn't
+hidden by an old clearing. `GET /v1/attention` returns `items` (most
+pressing first) and how many were cleared; `POST
+/v1/attention/dismissals {key}` clears one for the caller,
+`DELETE /v1/attention/dismissals` brings them back (table
+`attention_dismissals`, migration 0017; clearings older than 30 days are
+forgotten).
+
 ### Live agent events
 
 Each agent turn runs as one Temporal activity, so the activity itself

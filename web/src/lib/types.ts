@@ -473,3 +473,29 @@ export interface SignupInfo {
   terms_version: string;
   captcha?: SignupCaptcha | null;
 }
+
+// GET /v1/attention: what needs the person in this space (the home page).
+export type AttentionKind =
+  | "run_failed"
+  | "schedule_paused"
+  | "schedule_failing"
+  | "api_key_expiring"
+  | "swarm_no_sponsor";
+
+export interface AttentionItem {
+  key: string;
+  kind: AttentionKind;
+  severity: "high" | "medium" | "low";
+  at: string;
+  target_id: string;
+  name: string | null;
+  swarm_id: string | null;
+  swarm_name: string | null;
+  detail: string | null;
+  extra: Record<string, string>;
+}
+
+export interface AttentionList {
+  items: AttentionItem[];
+  dismissed: number;
+}

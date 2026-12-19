@@ -1092,3 +1092,30 @@ class SignupAccepted(BaseModel):
     account: the page tells them to look in their mailbox."""
 
     status: Literal["check_email"] = "check_email"
+
+
+class AttentionItemRead(BaseModel):
+    """One thing on the home page's "needs you" list (app/api/attention.py)."""
+
+    key: str
+    kind: Literal[
+        "run_failed", "schedule_paused", "schedule_failing", "api_key_expiring", "swarm_no_sponsor"
+    ]
+    severity: Literal["high", "medium", "low"]
+    at: datetime
+    target_id: str
+    name: str | None = None
+    swarm_id: str | None = None
+    swarm_name: str | None = None
+    detail: str | None = None
+    extra: dict[str, str] = Field(default_factory=dict)
+
+
+class AttentionRead(BaseModel):
+    items: list[AttentionItemRead]
+    # How many the person cleared in this space (they can bring them back).
+    dismissed: int
+
+
+class AttentionDismiss(BaseModel):
+    key: str = Field(min_length=3, max_length=200, pattern=r"^[a-z_]+:[A-Za-z0-9:_.-]+$")
