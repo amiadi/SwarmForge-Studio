@@ -107,7 +107,7 @@ async def test_a_puzzle_is_spent_once(small, sqlite_session_factory):
 
 
 def test_throwaway_mail_domains_are_refused(small):
-    assert "mailinator.com" in signup_guard._disposable()
+    assert len(signup_guard._disposable()) > 10_000
     for email in ("bot@mailinator.com", "bot@x.mailinator.com", "Bot@MAILINATOR.COM"):
         with pytest.raises(signup_guard.SignupRefused) as refused:
             signup_guard.check_domain(small, email)

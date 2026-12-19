@@ -44,7 +44,7 @@ from pathlib import Path
 from urllib.parse import parse_qs
 
 import httpx
-from sqlalchemy import delete, func, select
+from sqlalchemy import ColumnElement, delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -221,7 +221,7 @@ async def check_limits(
     hour = now - timedelta(hours=1)
     day = now - timedelta(days=1)
 
-    async def count(*where: object, since: datetime) -> int:
+    async def count(*where: ColumnElement[bool], since: datetime) -> int:
         value = await session.scalar(
             select(func.count(SignupAttempt.id)).where(
                 SignupAttempt.created_at >= since, SignupAttempt.outcome != REFUSED, *where
