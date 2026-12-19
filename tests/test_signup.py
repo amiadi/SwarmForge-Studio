@@ -108,6 +108,21 @@ class FakeZitadel:
 
 
 @pytest.fixture
+def stable_key():
+    """One secrets key for the whole test: the default test settings make
+    a new key on every read, and sign-up's hashes and puzzle signatures
+    need the same one each time (as in a real deployment)."""
+    from cryptography.fernet import Fernet
+
+    from app.api import secrets
+
+    key = Fernet.generate_key().decode()
+    secrets.set_key_provider(lambda: [key])
+    yield key
+    secrets.set_key_provider(None)
+
+
+@pytest.fixture
 def zitadel():
     return FakeZitadel()
 
@@ -300,7 +315,7 @@ async def test_terms_must_be_accepted(api_client):
 
 
 async def test_a_sign_up_is_accepted_and_logged(
-    api_client, monkeypatch, sqlite_session_factory, settings
+    api_client, monkeypatch, sqlite_session_factory, settings, stable_key
 ):
     async def fake_sign_up(settings, **kwargs):
         return signup.SignupResult(kind="org", user_id="u-9", org_id="org-9")
