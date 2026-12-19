@@ -397,3 +397,14 @@ async def test_the_limits_answer_429(api_client, open_api, monkeypatch, small):
     assert first.status_code == 202
     second = await api_client.post("/v1/signup", json=_form(proof=await solved_proof(api_client)))
     assert second.status_code == 429 and len(open_api) == 1
+
+
+def test_the_pages_allow_the_outside_check_only_when_it_is_on():
+    from app.api.routers.web import content_security_policy
+
+    plain = content_security_policy("https://auth.example.org")
+    assert "frame-src" not in plain and "cloudflare" not in plain
+    on = content_security_policy("https://auth.example.org", "turnstile")
+    assert "script-src 'self' https://challenges.cloudflare.com;" in on
+    assert "frame-src https://challenges.cloudflare.com;" in on
+    assert "google" in content_security_policy("https://auth.example.org", "recaptcha")

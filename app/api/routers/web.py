@@ -17,7 +17,9 @@ any other API client; nothing here handles a password or a token.
 
 Its Content-Security-Policy allows scripts and styles from this origin
 only (Vite puts none inline), and network calls to this origin and to
-Zitadel's.
+Zitadel's. When the system admin turns on an outside check for sign-up
+(Turnstile or reCAPTCHA), that service's script and frame are allowed
+too.
 """
 
 from __future__ import annotations
@@ -30,6 +32,7 @@ from urllib.parse import urlsplit, urlunsplit
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 
+from app.api import signup_guard
 from app.api.auth import ROLE_SCOPES
 from app.api.config import Settings, get_settings
 
@@ -58,11 +61,25 @@ def authority(settings: Settings, request: Request) -> str:
     return base
 
 
-def content_security_policy(zitadel: str) -> str:
+# The outside sign-up check's script and frame (app/api/signup_guard.py),
+# allowed only when the system admin turned one on.
+CAPTCHA_SOURCES = {
+    "turnstile": ("https://challenges.cloudflare.com", "https://challenges.cloudflare.com"),
+    "recaptcha": (
+        "https://www.google.com/recaptcha/ https://www.gstatic.com/recaptcha/",
+        "https://www.google.com/recaptcha/ https://recaptcha.google.com/recaptcha/",
+    ),
+}
+
+
+def content_security_policy(zitadel: str, captcha: str | None = None) -> str:
     origin = "{0.scheme}://{0.netloc}".format(urlsplit(zitadel))
+    scripts, frames = CAPTCHA_SOURCES.get(captcha or "", ("", ""))
+    frame_src = f"frame-src {frames}; " if frames else ""
     return (
-        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
-        f"font-src 'self'; connect-src 'self' {origin}; manifest-src 'self'; "
+        f"default-src 'none'; script-src 'self' {scripts}".rstrip()
+        + "; style-src 'self'; img-src 'self' data:; "
+        f"font-src 'self'; connect-src 'self' {origin}; manifest-src 'self'; {frame_src}"
         "base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
     )
 
@@ -73,8 +90,12 @@ def _dist() -> Path | None:
 
 
 def _headers(request: Request, cache: str) -> dict[str, str]:
+    settings = get_settings()
+    offered = signup_guard.captcha_offered(settings) if settings.signup_enabled else None
     return {
-        "content-security-policy": content_security_policy(authority(get_settings(), request)),
+        "content-security-policy": content_security_policy(
+            authority(settings, request), offered[0] if offered else None
+        ),
         "cache-control": cache,
     }
 

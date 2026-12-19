@@ -455,3 +455,21 @@ export interface OidcCheckResult {
   reason: string | null;
   sign_in_host: string | null;
 }
+
+export type SignupKind = "individual" | "org";
+
+// An outside check the system admin turned on for sign-up.
+export interface SignupCaptcha {
+  provider: "turnstile" | "recaptcha";
+  site_key: string;
+}
+
+// GET /v1/signup: what the sign-up page offers. No kinds: closed.
+export interface SignupInfo {
+  open: boolean;
+  kinds: SignupKind[];
+  terms_url: string | null;
+  privacy_url: string | null;
+  terms_version: string;
+  captcha?: SignupCaptcha | null;
+}
