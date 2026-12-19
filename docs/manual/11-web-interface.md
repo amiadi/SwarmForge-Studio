@@ -6,8 +6,8 @@ schedules, runs, model keys, connections, the account security
 page, and the organization pages (members and invitations, handing
 over the admin role, tool policy, audit log, and adding and removing
 the organization's connections). Email tools for agents, teams and permissions, personal API
-keys, an organization's own identity system and sign-up come in the
-next parts of stage 3. Until a page exists, the same task is done
+keys and an organization's own identity system come in the next parts
+of stage 3. Until a page exists, the same task is done
 through the API (chapter 10).
 
 The goal: one interface where a user or an organization sets up and
@@ -63,6 +63,29 @@ turned on, Zitadel's sign-in page asks for them as usual.
   `/app/?org=<org id>` from the **Sign-in** page. It opens that
   organization's own sign-in page in Zitadel, with its directory or
   provider, and the browser remembers it; `/app/?org=` forgets it.
+
+## Creating an account
+
+When the system admin turns sign-up on ([the sign-up
+guide](../deployment/signup.md)), a signed-out visitor to `/app/` sees a
+welcome with two ways in: **Sign in** and **Create an account**. With
+sign-up off, `/app/` goes straight to Zitadel's sign-in page as before.
+
+`/app/signup` asks whether the account is for the person alone or for a
+new organization, their first and last name, their email address, the
+organization's name (for an organization), and that they accept the
+terms of use and the privacy notice (each opens in a new tab). On
+**Create the account** the page first solves a small puzzle from the
+server, about a second of work, which keeps bots from using the form;
+the button reads **Checking…** meanwhile. Where the system admin turned
+on an outside check (Cloudflare Turnstile or Google reCAPTCHA), it shows
+above the button and has to be completed first.
+
+The page then only says to look in the mailbox, whether or not the
+address already had an account. The invitation's link sets the
+password. A taken organization name is shown under the name field. If
+the terms changed while the page was open, the boxes are cleared and the
+new ones are shown.
 
 ## Spaces: personal and organizations
 

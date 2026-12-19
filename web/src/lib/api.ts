@@ -84,6 +84,25 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
   return (await apiFull<T>(path, options)).data;
 }
 
+/** A call that needs no sign-in (sign-up): no token, and a 401 doesn't
+ * sign anyone out. */
+export async function publicApi<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const headers = new Headers(options.headers);
+  let body: BodyInit | undefined;
+  if (options.body !== undefined) {
+    headers.set("Content-Type", "application/json");
+    body = JSON.stringify(options.body);
+  }
+  const response = await fetch(path, {
+    method: options.method ?? (body ? "POST" : "GET"),
+    headers,
+    body,
+    signal: options.signal,
+  });
+  if (!response.ok) throw new ApiError(response.status, await detailOf(response));
+  return (await response.json()) as T;
+}
+
 async function detailOf(response: Response): Promise<string> {
   try {
     const body = await response.json();

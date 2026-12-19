@@ -22,6 +22,7 @@ import { SwarmEdit } from "./pages/SwarmEdit";
 import { Swarms } from "./pages/Swarms";
 import { TeamView, Teams } from "./pages/Teams";
 import { OrgSignIn } from "./pages/OrgSignIn";
+import { SignUp, useSignupInfo } from "./pages/SignUp";
 import { ToolPolicy } from "./pages/ToolPolicy";
 import { Layout } from "./shell/Layout";
 
@@ -113,20 +114,44 @@ function Callback() {
   );
 }
 
-/** Everything else needs a signed-in user. */
+/** Everything else needs a signed-in user. Someone who isn't signed in
+ * goes straight to sign-in, or, when sign-up is open, first sees a
+ * welcome with both ways in (unless they came by an organization's
+ * sign-in link). */
 function SignedIn({ children }: { children: ReactNode }) {
   const { t } = useI18n();
   const config = useConfig();
   const signedIn = Boolean(getTokens());
   // A shared "sign in as your organization" link (/app/?org=<id>).
   rememberOrgFrom(window.location.search);
+  const viaOrgLink = Boolean(signInOrg());
+  const signup = useSignupInfoWhen(!signedIn && !viaOrgLink);
+  const welcome = !signedIn && !viaOrgLink && Boolean(signup.data?.open);
+  const waiting = !signedIn && !viaOrgLink && signup.isLoading;
   useEffect(() => {
     if (!usable(config.data)) return;
     const again = config.data;
     setSignedOutHandler(() => void signIn(again));
-    if (!signedIn) void signIn(again);
-  }, [config.data, signedIn]);
+    if (!signedIn && !welcome && !waiting) void signIn(again);
+  }, [config.data, signedIn, welcome, waiting]);
   if (config.isError || (config.data && !usable(config.data))) return <NotSetUp />;
+  if (welcome && usable(config.data)) {
+    const ready = config.data;
+    return (
+      <Centered>
+        <h1>{t("welcomeTitle")}</h1>
+        <p>{t("welcomeText")}</p>
+        <div className="row center-row">
+          <button className="btn pri" onClick={() => void signIn(ready)}>
+            {t("signIn")}
+          </button>
+          <Link className="btn" to="/signup">
+            {t("signupStart")}
+          </Link>
+        </div>
+      </Centered>
+    );
+  }
   if (!signedIn || !config.data) {
     return (
       <Centered>
@@ -135,6 +160,18 @@ function SignedIn({ children }: { children: ReactNode }) {
     );
   }
   return <SessionProvider>{children}</SessionProvider>;
+}
+
+/** Sign-up's offer, asked only for someone not signed in. */
+function useSignupInfoWhen(wanted: boolean) {
+  const info = useSignupInfo(wanted);
+  return wanted ? info : { data: undefined, isLoading: false };
+}
+
+/** /app/signup: needs no sign-in. */
+function SignUpPage() {
+  const config = useConfig();
+  return <SignUp onSignIn={() => usable(config.data) && void signIn(config.data, BASE)} />;
 }
 
 /** The organization pages: an admin of an org space, else a plain note
@@ -175,6 +212,7 @@ export function AppRoutes() {
   return (
     <Routes>
       <Route path="/callback" element={<Callback />} />
+      <Route path="/signup" element={<SignUpPage />} />
       <Route
         element={
           <SignedIn>
