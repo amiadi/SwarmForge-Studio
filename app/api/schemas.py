@@ -209,6 +209,20 @@ class RunCreate(BaseModel):
     credential: CredentialIn | None = None
 
 
+class RunUsageRead(BaseModel):
+    """A run's model calls added up (table `run_usage`). `cost_usd` adds
+    up the calls with a known price; `priced_calls` says how many of
+    `model_calls` that was, so "$0.02 of 5 calls, 2 unpriced" can be
+    told apart from a full total. An estimate from list prices
+    (app/providers/costs.py)."""
+
+    model_calls: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cost_usd: float = 0.0
+    priced_calls: int = 0
+
+
 class RunRead(BaseModel):
     id: str
     org_id: str
@@ -232,6 +246,8 @@ class RunRead(BaseModel):
     # call's input and output): editors and owners of the swarm, and
     # whoever started the run. Filled in by the run endpoints.
     trace_visible: bool | None = None
+    # Its model calls added up: filled in by GET /v1/runs/{id} only.
+    usage: RunUsageRead | None = None
     created_at: datetime
     updated_at: datetime
 

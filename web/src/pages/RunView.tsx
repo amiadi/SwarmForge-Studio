@@ -11,6 +11,15 @@ import { useSession } from "../lib/session";
 import type { Run, RunEvent, Swarm } from "../lib/types";
 import { ErrorNote, isActive, Loading, PageHead, StatusBadge } from "./common";
 import { CopyButton } from "./CopyButton";
+import {
+  callUsage,
+  formatCost,
+  formatDuration,
+  stepRows,
+  summarize,
+  visibleEvents,
+} from "./runSummary";
+import type { StepRow, Usage } from "./runSummary";
 
 function str(value: unknown): string {
   if (value === null || value === undefined) return "";
@@ -95,7 +104,11 @@ function useRunStream(runId: string, initial: Run | undefined) {
             (message) => {
               const data = JSON.parse(message.data);
               if (message.event === "run") {
-                client.setQueryData(["run", runId], data as Run);
+                // The stream's run updates carry no totals: keep the last ones.
+                client.setQueryData<Run>(["run", runId], (old) => ({
+                  ...(data as Run),
+                  usage: (data as Run).usage ?? old?.usage,
+                }));
               } else {
                 apply([data as RunEvent]);
               }
@@ -122,6 +135,109 @@ function useRunStream(runId: string, initial: Run | undefined) {
   return { events, streaming };
 }
 
+function Num({ value }: { value: number }) {
+  const { lang } = useI18n();
+  return <>{new Intl.NumberFormat(lang === "he" ? "he-IL" : "en-GB").format(value)}</>;
+}
+
+function CostText({ usage }: { usage: Usage }) {
+  const { t } = useI18n();
+  if (usage.calls > 0 && usage.priced === 0) return <>{t("costNone")}</>;
+  const unpriced = usage.calls - usage.priced;
+  return (
+    <>
+      {formatCost(usage.cost)}
+      {unpriced > 0 && <small> · {t("costUnpriced", { n: unpriced })}</small>}
+    </>
+  );
+}
+
+/** The run's numbers at a glance, kept in view while the steps scroll. */
+function SummaryBar({ run, events, active }: { run: Run; events: RunEvent[]; active: boolean }) {
+  const { t } = useI18n();
+  const s = summarize(run, events, active);
+  return (
+    <section className="sumbar glass" aria-label={t("sumLabel")}>
+      <dl>
+        <div>
+          <dt>{t("sumFailures")}</dt>
+          <dd className={s.failures > 0 ? "bad" : undefined}>
+            <Num value={s.failures} />
+          </dd>
+        </div>
+        <div>
+          <dt>{t("sumTokens")}</dt>
+          <dd>
+            {s.usage ? (
+              <>
+                <Num value={s.usage.input + s.usage.output} />
+                <small>
+                  {" "}
+                  · {t("tokensInOut", { in: s.usage.input.toLocaleString(), out: s.usage.output.toLocaleString() })}
+                </small>
+              </>
+            ) : (
+              "—"
+            )}
+          </dd>
+        </div>
+        <div>
+          <dt title={t("costHint")}>{t("sumCost")}</dt>
+          <dd>{s.usage ? <CostText usage={s.usage} /> : "—"}</dd>
+        </div>
+        <div>
+          <dt>{t("sumTime")}</dt>
+          <dd>{s.durationMs === null ? "—" : formatDuration(s.durationMs)}</dd>
+        </div>
+      </dl>
+    </section>
+  );
+}
+
+const STEP_BADGE: Record<StepRow["state"], [string, "stepRunning" | "stepDone" | "stepFailed"]> = {
+  running: ["badge part", "stepRunning"],
+  done: ["badge ok", "stepDone"],
+  failed: ["badge need", "stepFailed"],
+};
+
+/** Each agent turn as a row: who, how it ended, and a bar as long as its
+ * last try took, next to the others'. */
+function StepTimeline({ rows }: { rows: StepRow[] }) {
+  const { t } = useI18n();
+  const longest = Math.max(1, ...rows.map((r) => r.durationMs ?? 0));
+  return (
+    <section className="panel">
+      <h2>{t("timeline")}</h2>
+      <ol className="steps">
+        {rows.map((row) => {
+          const [badge, label] = STEP_BADGE[row.state];
+          const width = row.durationMs === null ? 0 : Math.max(2, (row.durationMs / longest) * 100);
+          return (
+            <li key={row.step}>
+              <span className="n">{row.step}</span>
+              <div className="who">
+                <strong>{row.agent}</strong> <span className={badge}>{t(label)}</span>
+                {row.attempts > 1 && <small> · {t("stepTries", { n: row.attempts })}</small>}
+                <svg className="track" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true">
+                  <rect className={`bar ${row.state}`} width={width} height="6" rx="3" />
+                </svg>
+              </div>
+              <small className="nums">
+                {row.durationMs !== null && <span>{formatDuration(row.durationMs)}</span>}
+                {row.usage.calls > 0 && (
+                  <span>
+                    <Num value={row.usage.input + row.usage.output} /> · <CostText usage={row.usage} />
+                  </span>
+                )}
+              </small>
+            </li>
+          );
+        })}
+      </ol>
+    </section>
+  );
+}
+
 export function RunView() {
   const { id = "" } = useParams();
   const { t, dateTime, relative, lang } = useI18n();
@@ -130,6 +246,8 @@ export function RunView() {
   const client = useQueryClient();
   const run = useQuery({ queryKey: ["run", id], queryFn: () => api<Run>(`/v1/runs/${id}`) });
   const { events, streaming } = useRunStream(id, run.data);
+  const [failuresOnly, setFailuresOnly] = useState(false);
+  const [showRetries, setShowRetries] = useState(false);
   const swarmId = run.data?.swarm_id;
   const swarm = useQuery({
     queryKey: ["swarm-of-run", swarmId],
@@ -152,6 +270,8 @@ export function RunView() {
   // Stopping your own run needs run on the swarm; anyone's needs edit.
   const level = levelOf(swarm.data, swarm.isError ? null : roleLevel(session.canEdit, session.isAdmin));
   const canStop = atLeast(level, mineRun ? "run" : "edit");
+  const rows = stepRows(events);
+  const { shown, foldedRetries } = visibleEvents(events, { failuresOnly, showRetries });
   return (
     <div className="wrap">
       <PageHead
@@ -181,6 +301,7 @@ export function RunView() {
         )}
       </PageHead>
       <ErrorNote error={stop.error} />
+      <SummaryBar run={r} events={events} active={isActive(r.status)} />
       {r.result && (
         <section className="panel result" aria-labelledby="run-result">
           <div className="row">
@@ -191,42 +312,67 @@ export function RunView() {
         </section>
       )}
       <div className="cols">
-        <section className="panel">
-          <div className="row">
-            <h2 className="grow">{t("steps")}</h2>
-            {streaming && <span className="badge ok live">{t("live")}</span>}
-          </div>
-          {r.trace_visible === false ? (
-            <div className="note">{t("traceHidden")}</div>
-          ) : (
-            events.length === 0 && <p className="empty">{t("noEvents")}</p>
-          )}
-          <ol className="list" aria-live="polite">
-            {events.map((event) => {
-              const body = eventBody(event);
-              return (
-                <li className="ev" key={event.id}>
-                  <span className="n">{event.step ?? "·"}</span>
-                  <div>
-                    <strong>{eventTitle(event, t)}</strong>
-                    {event.attempt > 1 && <small> · {t("attempt", { n: event.attempt })}</small>}
-                    {body.text &&
-                      (body.rich ? (
-                        <div className="evbody">
-                          <RichText text={body.text} fallback={uiDir} />
-                        </div>
-                      ) : (
-                        <pre>{body.text}</pre>
-                      ))}
-                  </div>
-                  <small title={dateTime(event.created_at)}>
-                    {typeof event.data.duration_ms === "number" ? `${Math.round(event.data.duration_ms)} ms` : ""}
-                  </small>
-                </li>
-              );
-            })}
-          </ol>
-        </section>
+        <div className="stack">
+          {rows.length > 0 && <StepTimeline rows={rows} />}
+          <section className="panel">
+            <div className="row">
+              <h2 className="grow">{t("steps")}</h2>
+              {streaming && <span className="badge ok live">{t("live")}</span>}
+              {events.length > 0 && (
+                <label className="chip">
+                  <input type="checkbox" checked={failuresOnly} onChange={(e) => setFailuresOnly(e.target.checked)} />
+                  {t("onlyFailures")}
+                </label>
+              )}
+            </div>
+            {r.trace_visible === false ? (
+              <div className="note">{t("traceHidden")}</div>
+            ) : (
+              events.length === 0 && <p className="empty">{t("noEvents")}</p>
+            )}
+            {failuresOnly && events.length > 0 && shown.length === 0 && foldedRetries === 0 && (
+              <p className="empty">{t("noFailures")}</p>
+            )}
+            {(foldedRetries > 0 || showRetries) && (
+              <button className="btn sm" onClick={() => setShowRetries((v) => !v)}>
+                {showRetries ? t("hideRetries") : t("showRetries", { n: foldedRetries })}
+              </button>
+            )}
+            <ol className="list" aria-live="polite">
+              {shown.map((event) => {
+                const body = eventBody(event);
+                const usage = callUsage(event);
+                return (
+                  <li className="ev" key={event.id}>
+                    <span className="n">{event.step ?? "·"}</span>
+                    <div>
+                      <strong>{eventTitle(event, t)}</strong>
+                      {event.attempt > 1 && <small> · {t("attempt", { n: event.attempt })}</small>}
+                      {body.text &&
+                        (body.rich ? (
+                          <div className="evbody">
+                            <RichText text={body.text} fallback={uiDir} />
+                          </div>
+                        ) : (
+                          <pre>{body.text}</pre>
+                        ))}
+                    </div>
+                    <small title={dateTime(event.created_at)}>
+                      {typeof event.data.duration_ms === "number"
+                        ? formatDuration(event.data.duration_ms)
+                        : usage && usage.input + usage.output > 0
+                          ? t("callUsage", {
+                              tokens: (usage.input + usage.output).toLocaleString(),
+                              cost: usage.priced ? formatCost(usage.cost) : "—",
+                            })
+                          : ""}
+                    </small>
+                  </li>
+                );
+              })}
+            </ol>
+          </section>
+        </div>
         <aside className="stack">
           <section className="panel">
             <h2>{t("task")}</h2>

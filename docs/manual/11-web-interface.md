@@ -232,6 +232,20 @@ the page reconnects and carries on from the last event it saw. A
 finished run shows the same steps from its history. **Stop run** stops a
 run that is still going, after asking.
 
+A bar at the top of a run's page stays in view while you scroll: how
+many agent turns failed, the tokens the model calls used (in and out),
+their estimated cost and how long the run took (or has taken so far).
+The cost is an estimate from the provider's list prices: a local server
+(Ollama, vLLM) costs nothing, a subscription isn't priced per call, and
+a model with no known price is counted as "without a price" rather than
+guessed. Under it, **Timeline by step** has a row per agent turn: who
+ran it, how it ended, how many tries it took, a bar as long as its last
+try took next to the others, and its tokens and cost. In the list of
+events, **Failures only** keeps just the failed turns and the tool calls
+that didn't succeed, and the events of a turn's earlier tries are folded
+away until you ask to see them. Someone who can see a run's result but
+not its steps still sees the totals.
+
 The result sits at the top of the page, with a **Copy** button. It and
 the model's answers are shown formatted: headings, lists, bold, code
 blocks, quotes, tables and links (only `http`/`https`, opened in a new
