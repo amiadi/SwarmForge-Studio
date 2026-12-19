@@ -67,7 +67,8 @@ button { cursor: pointer; }
 .lg { width: 28px; height: 28px; border-radius: 8px; background: var(--acc); color: var(--acci); display: grid; place-items: center; font-size: 13px; font-weight: 700; flex: none; }
 .find { display: flex; align-items: center; gap: 8px; width: 100%; border: 1px solid var(--edge); background: var(--panel); border-radius: var(--r); padding: 0 10px; min-height: 38px; color: var(--mut); margin: 6px 0 10px; font-size: 14px; }
 .find kbd { margin-inline-start: auto; font-family: var(--font); font-size: 12px; border: 1px solid var(--line); border-radius: 5px; padding: 0 5px; }
-.grp { font-size: 12px; font-weight: 600; padding: 12px 10px 4px; color: var(--sink); opacity: 0.85; }
+/* Group names at full strength: a faded colour would fall below 4.5:1. */
+.grp { font-size: 12px; font-weight: 600; padding: 12px 10px 4px; color: var(--mut); }
 .side a { display: flex; align-items: center; gap: 10px; color: var(--sink); text-decoration: none; padding: 0 10px; border-radius: var(--r); min-height: 36px; font-size: 14px; }
 .side a:hover { background: var(--son); color: var(--ink); }
 .side a.active { background: var(--son); color: var(--ink); font-weight: 600; }
