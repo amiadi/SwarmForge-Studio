@@ -57,7 +57,7 @@ describe("sign-up page", () => {
     mockApi({
       "/app/config.json": CONFIG,
       "/v1/signup/challenge": await puzzle(),
-      "/v1/signup": (_path, init) => {
+      "/v1/signup": (_path: string, init?: RequestInit) => {
         if (init?.method === "POST") {
           sent = body(init);
           return new Response(JSON.stringify({ status: "check_email" }), { status: 202 });
@@ -91,7 +91,7 @@ describe("sign-up page", () => {
     mockApi({
       "/app/config.json": CONFIG,
       "/v1/signup/challenge": await puzzle(),
-      "/v1/signup": (_path, init) =>
+      "/v1/signup": (_path: string, init?: RequestInit) =>
         init?.method === "POST"
           ? new Response(JSON.stringify({ detail: "taken" }), { status: 409 })
           : OPEN,
