@@ -277,6 +277,19 @@ chapter 6 of the manual lists them. Removing an org member calls
 `teams.forget_person`, which takes them off teams, drops their grants
 and clears them as sponsor (`team.member.forget`).
 
+### Can this swarm run? (`/v1/swarms/{id}/readiness`)
+
+`app/api/readiness.py` runs, without starting anything, the checks a run
+would hit in `service.start_run`: the caller's level (`run` or more),
+agents, a saved model key (the one `?credential_id=` names, or the
+space's default), and the org's tool policy for every agent's tools. It
+needs `view` and returns `ready`, the caller's `level` and `missing`:
+each with a `code` (`no_access`, `no_agents`, `no_model_key`,
+`no_default_key`, `key_not_found`, `tool_refused`), `detail`, the
+interface page that fixes it (`fix`) and whether the caller can
+(`can_fix`). The run form uses it to turn **Start run** off with the
+reasons.
+
 ### The home page's "needs you" list (`/v1/attention`)
 
 `app/api/attention.py` gathers, for the caller in their current space:

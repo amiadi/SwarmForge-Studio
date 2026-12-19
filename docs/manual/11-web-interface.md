@@ -271,6 +271,15 @@ sent.
 **New run** (or **Run** on a swarm) asks for the swarm, the task, and
 which saved model key to use (the space's default if none is chosen).
 
+Before you press **Start run**, the form checks what the run would hit.
+If something is missing, the button is off and **What's missing before
+this can run** lists each reason: you may only view this swarm, there's
+no saved model key, none is the default, the chosen key is gone, or the
+organization's tool policy refuses one of the swarm's tools. Each reason
+has **Fix it** when you can fix it yourself, or says whom to ask (the
+swarm's sponsor, an editor, an organization admin). Every swarm you can
+see is in the list, so a swarm you can't run still says why.
+
 A run's page follows it live: each agent starting, the model's answers,
 each tool call with its arguments, result and how long it took, hand-offs
 between agents, and the result or the error. If the connection drops,

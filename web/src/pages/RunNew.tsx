@@ -5,8 +5,9 @@ import { atLeast, levelOf, roleLevel } from "../lib/access";
 import { api } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { useSession } from "../lib/session";
-import type { ModelKey, Run, Swarm } from "../lib/types";
+import type { ModelKey, Readiness, Run, Swarm } from "../lib/types";
 import { ErrorNote, Loading, PageHead } from "./common";
+import { MissingList } from "./MissingList";
 
 export function RunNew() {
   const { t } = useI18n();
@@ -22,7 +23,18 @@ export function RunNew() {
   const [swarmId, setSwarmId] = useState(params.get("swarm") ?? "");
   const [task, setTask] = useState("");
   const [keyId, setKeyId] = useState("");
-  const chosen = swarmId || runnable[0]?.id || "";
+  // Every swarm the caller can see is listed; one they can't run says why.
+  const all = swarms.data ?? [];
+  const chosen = swarmId || runnable[0]?.id || all[0]?.id || "";
+  const ready = useQuery({
+    queryKey: ["readiness", chosen, keyId],
+    queryFn: () =>
+      api<Readiness>(
+        `/v1/swarms/${chosen}/readiness${keyId ? `?credential_id=${encodeURIComponent(keyId)}` : ""}`,
+      ),
+    enabled: Boolean(chosen),
+  });
+  const blocked = ready.data ? !ready.data.ready : false;
 
   const start = useMutation({
     mutationFn: () =>
@@ -58,7 +70,7 @@ export function RunNew() {
             <div className="field">
               <label className="l" htmlFor="run-swarm">{t("swarm")}</label>
               <select id="run-swarm" className="in" value={chosen} onChange={(e) => setSwarmId(e.target.value)}>
-                {runnable.map((s) => (
+                {all.map((s) => (
                   <option key={s.id} value={s.id}>{s.name}</option>
                 ))}
               </select>
@@ -86,7 +98,13 @@ export function RunNew() {
               onChange={(e) => setTask(e.target.value)}
             />
           </div>
-          <button className="btn pri" type="submit" disabled={runnable.length === 0 || !task.trim() || !chosen || start.isPending}>
+          {ready.data && !ready.data.ready && <MissingList missing={ready.data.missing} />}
+          <button
+            className="btn pri"
+            type="submit"
+            disabled={blocked || !task.trim() || !chosen || start.isPending}
+            aria-describedby={blocked ? "run-missing" : undefined}
+          >
             {t("startRun")}
           </button>
         </form>

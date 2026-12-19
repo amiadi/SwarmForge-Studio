@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api import access, service
+from app.api import access, readiness, service
 from app.api import teams as team_store
 from app.api.auth import AuthContext, is_personal, require_role_or_personal
 from app.api.db import get_session
@@ -9,6 +9,8 @@ from app.api.model_credentials import ModelCredentialNotFoundError, NoDefaultCre
 from app.api.models import SwarmDefinition
 from app.api.ratelimit import limit_api_requests
 from app.api.schemas import (
+    ReadinessMissing,
+    ReadinessRead,
     RunCreate,
     RunRead,
     SwarmCreate,
@@ -254,6 +256,26 @@ async def get_swarm(
     swarm, found = await access.require(session, request, user, swarm_id, "view")
     response.headers["ETag"] = _etag(swarm)
     return _read(swarm, found.level)
+
+
+@router.get("/{swarm_id}/readiness", response_model=ReadinessRead)
+async def swarm_readiness(
+    swarm_id: str,
+    request: Request,
+    credential_id: str | None = Query(None, max_length=36),
+    session: AsyncSession = Depends(get_session),
+    user: AuthContext = Depends(require_role_or_personal("viewer")),
+) -> ReadinessRead:
+    """Whether the caller can run this swarm now (with the saved model
+    key `credential_id`, or the space's default), and if not, every
+    reason and where it's fixed (app/api/readiness.py). Needs `view`."""
+    swarm, found = await access.require(session, request, user, swarm_id, "view")
+    result = await readiness.check(session, user, swarm, found.level, credential_id)
+    return ReadinessRead(
+        ready=result.ready,
+        level=result.level,
+        missing=[ReadinessMissing.model_validate(m, from_attributes=True) for m in result.missing],
+    )
 
 
 @router.delete("/{swarm_id}", status_code=204)
