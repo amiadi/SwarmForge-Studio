@@ -40,11 +40,8 @@ export const S = {
   transparency: ["שקיפות", "Transparency"],
   transparencyAuto: ["לפי המכשיר", "Device"],
   transparencyOff: ["כבויה", "Off"],
-<<<<<<< HEAD
   navCollapse: ["כיווץ התפריט לסמלים", "Collapse the menu to icons"],
   navExpand: ["הרחבת התפריט", "Expand the menu"],
-=======
->>>>>>> origin/main
   language: ["שפה", "Language"],
   signOut: ["יציאה", "Sign out"],
   systemAdmin: ["מנהל מערכת", "System admin"],

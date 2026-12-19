@@ -11,13 +11,8 @@ import { Icon } from "./icons";
 import { GROUPS, visibleNav } from "./nav";
 import { PageBoundary } from "./PageBoundary";
 import { Palette } from "./Palette";
-<<<<<<< HEAD
 import { applyTheme, applyTransparency, loadNavMode, loadTheme, loadTransparency, saveNavMode } from "./theme";
 import type { NavMode, Theme, Transparency } from "./theme";
-=======
-import { applyTheme, applyTransparency, loadTheme, loadTransparency } from "./theme";
-import type { Theme, Transparency } from "./theme";
->>>>>>> origin/main
 
 function initials(text: string): string {
   const words = text.trim().split(/\s+/).filter(Boolean);

@@ -43,16 +43,6 @@ meets WCAG AA contrast (4.5:1) in light and dark, also on glass, and the
 borders of fields and buttons meet 3:1; `web/src/contrast.test.ts`
 checks this in CI.
 
-Floating surfaces, such as the phone's bottom bar and the search box,
-are slightly see-through ("glass"). They turn solid when the browser
-can't blur what is behind them, when the device asks for less
-transparency or more contrast, or when the user sets **Transparency:
-Off** in the user menu (Safari and Firefox don't pass the device's
-setting to pages, so the switch is the way there). Every text color
-meets WCAG AA contrast (4.5:1) in light and dark, also on glass, and the
-borders of fields and buttons meet 3:1; `web/src/contrast.test.ts`
-checks this in CI.
-
 ## Signing in
 
 The interface signs in through the deployment's Zitadel, with the same
