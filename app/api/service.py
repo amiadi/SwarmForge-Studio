@@ -38,12 +38,14 @@ from app.api.models import (
     Run,
     RunEvent,
     RunStatus,
+    RunUsage,
     SwarmDefinition,
 )
 from app.api.schemas import (
     ConnectionCreate,
     CredentialIn,
     RunEventRead,
+    RunUsageRead,
     SwarmDefinitionCreate,
     SwarmDefinitionUpdate,
 )
@@ -614,6 +616,29 @@ async def list_run_events(
         )
         for row in rows.all()
     ]
+
+
+async def run_usage(session: AsyncSession, org_id: str, run_id: str) -> RunUsageRead:
+    """A run's model calls added up, from `run_usage` (written by the
+    worker next to each `model_response` event)."""
+    row = (
+        await session.execute(
+            select(
+                func.count(RunUsage.id),
+                func.coalesce(func.sum(RunUsage.input_tokens), 0),
+                func.coalesce(func.sum(RunUsage.output_tokens), 0),
+                func.coalesce(func.sum(RunUsage.cost_usd), 0.0),
+                func.count(RunUsage.cost_usd),
+            ).where(RunUsage.run_id == run_id, RunUsage.org_id == org_id)
+        )
+    ).one()
+    return RunUsageRead(
+        model_calls=int(row[0]),
+        input_tokens=int(row[1]),
+        output_tokens=int(row[2]),
+        cost_usd=round(float(row[3]), 8),
+        priced_calls=int(row[4]),
+    )
 
 
 async def _sync_run_from_temporal(session: AsyncSession, run: Run) -> None:

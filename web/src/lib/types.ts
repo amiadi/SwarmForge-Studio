@@ -45,6 +45,15 @@ export interface Swarm {
 
 export type RunStatus = "pending" | "running" | "succeeded" | "failed" | "cancelled";
 
+// A run's model calls added up by the server (GET /v1/runs/{id} only).
+export interface RunUsage {
+  model_calls: number;
+  input_tokens: number;
+  output_tokens: number;
+  cost_usd: number;
+  priced_calls: number;
+}
+
 export interface Run {
   id: string;
   org_id: string;
@@ -61,6 +70,7 @@ export interface Run {
   swarm_name?: string | null;
   // False when the caller may see the result but not the steps.
   trace_visible?: boolean | null;
+  usage?: RunUsage | null;
   created_at: string;
   updated_at: string;
 }

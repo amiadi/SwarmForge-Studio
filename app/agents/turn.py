@@ -17,6 +17,7 @@ from opentelemetry.trace import Status, StatusCode
 from app.agents.spec import AgentSpec
 from app.observability import metrics as m
 from app.providers import Credential, LLMMessage, LLMProvider, LLMResponse, ToolCall
+from app.providers.costs import estimate_cost_usd
 from app.security.sandbox import ExecutionLimits, execute_tool
 from app.tools import to_openai_schema
 
@@ -219,11 +220,13 @@ def _run_turn(
                 "model_response",
                 {
                     "round": round_number,
+                    "model": agent.model,
                     "content": response.content,
                     "tool_calls": [
                         {"id": call.id, "name": call.name, "arguments": call.arguments}
                         for call in response.tool_calls
                     ],
+                    "usage": call_usage(agent.model, credential, response),
                 },
             )
             if not response.tool_calls:
@@ -286,6 +289,20 @@ def unanswered_calls(messages: list[LLMMessage]) -> tuple[ToolCall, ...]:
         }
         return tuple(call for call in message.tool_calls if call.id not in answered)
     return ()
+
+
+def call_usage(model: str, credential: Credential, response: LLMResponse) -> dict[str, Any]:
+    """One model call's tokens in (`input`) and out (`output`) and its
+    estimated cost (app/providers/costs.py), each None when the provider
+    didn't report it or it has no price. The key names hold no "token",
+    which the run events' redaction (app/security/redaction.py) would
+    take for a secret."""
+    tokens_in, tokens_out = _usage(response.raw)
+    return {
+        "input": tokens_in,
+        "output": tokens_out,
+        "cost_usd": estimate_cost_usd(model, credential, tokens_in, tokens_out),
+    }
 
 
 def _usage(raw: dict) -> tuple[int | None, int | None]:

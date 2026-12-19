@@ -208,12 +208,14 @@ async def get_run(
     user: AuthContext = Depends(require_role_or_personal("viewer")),
 ) -> RunRead:
     run, found = await _run_and_access(session, request, user, run_id)
-    return await _named(
+    read = await _named(
         session,
         user.org_id,
         run,
         access.can_see_trace(found.level, run.started_by, user.user_id),
     )
+    usage = await service.run_usage(session, user.org_id, run_id)
+    return read.model_copy(update={"usage": usage})
 
 
 # Most agent events one poll of the stream sends; the rest come on the

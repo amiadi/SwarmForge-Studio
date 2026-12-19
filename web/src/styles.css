@@ -281,6 +281,22 @@ tr.open > td { background: var(--soft); }
 .rich th { background: var(--soft); font-weight: 600; }
 .panel.result { border-color: var(--acc); margin-bottom: 12px; }
 .panel.result .rich { font-size: 16px; }
+/* Run page: the summary bar stays in view while the steps scroll under
+   it (one of the few glass surfaces), and each step's bar. */
+.sumbar { position: sticky; top: 12px; z-index: 5; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-card); box-shadow: var(--shadow); padding: 10px 16px; margin-bottom: 12px; }
+.sumbar dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); gap: 8px 16px; margin: 0; }
+.sumbar dt { font-size: 12px; color: var(--mut); }
+.sumbar dd { margin: 0; font-size: 18px; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
+.sumbar dd small { font-size: 12px; font-weight: 400; color: var(--mut); }
+.sumbar dd.bad { color: var(--ndt); }
+ol.steps { list-style: none; margin: 0; padding: 0; }
+ol.steps li { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); align-items: center; }
+ol.steps .nums { display: grid; justify-items: end; color: var(--mut); font-variant-numeric: tabular-nums; }
+ol.steps .track { display: block; inline-size: 100%; block-size: 6px; margin-top: 6px; background: var(--soft); border-radius: 3px; }
+html[dir="rtl"] ol.steps .track { transform: scaleX(-1); }
+ol.steps .bar { fill: var(--acc); }
+ol.steps .bar.failed { fill: var(--ndt); }
+ol.steps .bar.running { fill: var(--ptt); }
 .ev .evbody { margin-top: 6px; background: var(--soft); border-radius: 8px; padding: 8px 11px; max-height: 360px; overflow: auto; font-size: 14px; }
 .ev .evbody .rich code, .ev .evbody .rich pre.code { background: var(--panel); }
 

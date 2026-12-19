@@ -10,9 +10,11 @@ run (app/api/routers/runs.py).
 Event types (`type`) and what their `data` holds:
 
 - `agent_started`: `model`, `tools` (names)
-- `model_response`: `round`, `content`, `tool_calls` (`id`, `name`,
-  `arguments`) — one per model call; the last one of a turn has no
-  tool calls and its content is the agent's answer
+- `model_response`: `round`, `model`, `content`, `tool_calls` (`id`,
+  `name`, `arguments`), `usage` (`input` and `output` tokens, `cost_usd`,
+  each null when unknown) — one per model call; the last one of a turn
+  has no tool calls and its content is the agent's answer. Its usage is
+  also written as a `run_usage` row (app/api/models.py), with no content
 - `tool_call`: `round`, `call_id`, `tool`, `arguments`
 - `tool_result`: `round`, `call_id`, `tool`, `outcome` (ok, error,
   timeout, unknown_tool), `result`, `duration_ms`
@@ -226,4 +228,40 @@ class RunEventRecorder:
         )
         async with get_session_factory()() as session:
             session.add(event)
+            usage = self._usage_row(pending)
+            if usage is not None:
+                session.add(usage)
             await session.commit()
+
+    def _usage_row(self, pending: _Pending) -> Any:
+        """A model call's `run_usage` row, from its event."""
+        if pending.type != "model_response":
+            return None
+        usage = pending.data.get("usage")
+        if not isinstance(usage, dict):
+            return None
+        from app.api.models import RunUsage
+
+        model = pending.data.get("model")
+        return RunUsage(
+            run_id=self.run_id,
+            org_id=self.org_id,
+            agent=self.agent,
+            step=self.step,
+            attempt=self.attempt,
+            model=model[:200] if isinstance(model, str) else None,
+            input_tokens=_count(usage.get("input")),
+            output_tokens=_count(usage.get("output")),
+            cost_usd=_money(usage.get("cost_usd")),
+            created_at=pending.created_at,
+        )
+
+
+def _count(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def _money(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float) or value < 0:
+        return None
+    return float(value)

@@ -23,6 +23,7 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     Enum,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -276,6 +277,39 @@ class RunEvent(Base):
     step: Mapped[int | None] = mapped_column(Integer, default=None)
     attempt: Mapped[int] = mapped_column(Integer, default=1)
     encrypted_payload: Mapped[str | None] = mapped_column(Text, default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class RunUsage(Base):
+    """One model call of a run: which model, its tokens and its estimated
+    cost (migration 0015). Written next to the call's `model_response`
+    event by the worker (app/durable/run_events.py), so the run page can
+    show a run's totals and an org's use can be counted later without
+    decrypting every event. No content: only numbers and names.
+
+    `cost_usd` is an estimate from list prices (app/providers/costs.py):
+    0 for a local server, None for a subscription or a model with no
+    known price.
+    """
+
+    __tablename__ = "run_usage"
+    __table_args__ = (
+        Index("ix_run_usage_run_id", "run_id"),
+        Index("ix_run_usage_org_id_created_at", "org_id", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True
+    )
+    run_id: Mapped[str] = mapped_column(String(36), ForeignKey("runs.id", ondelete="CASCADE"))
+    org_id: Mapped[str] = mapped_column(String(255))
+    agent: Mapped[str | None] = mapped_column(String(200), default=None)
+    step: Mapped[int | None] = mapped_column(Integer, default=None)
+    attempt: Mapped[int] = mapped_column(Integer, default=1)
+    model: Mapped[str | None] = mapped_column(String(200), default=None)
+    input_tokens: Mapped[int | None] = mapped_column(Integer, default=None)
+    output_tokens: Mapped[int | None] = mapped_column(Integer, default=None)
+    cost_usd: Mapped[float | None] = mapped_column(Float, default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 

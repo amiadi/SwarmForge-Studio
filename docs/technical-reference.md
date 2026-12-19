@@ -166,7 +166,14 @@ Endpoints:
 - `GET /v1/swarms/{id}/runs` — list a swarm's runs (paged, see below)
 - `GET /v1/runs/{id}` — fetch one run; if it's still `pending`/`running`,
   this is also what syncs its status/result from Temporal (write-through
-  on read, not a background poller)
+  on read, not a background poller). Its `usage` adds up the run's model
+  calls: `model_calls`, `input_tokens`, `output_tokens`, `cost_usd` (the
+  calls with a known price) and `priced_calls`. The worker writes one
+  `run_usage` row per model call (migration 0015, no content), next to
+  its `model_response` event; cost is estimated from litellm's list
+  prices (`app/providers/costs.py`), 0 for a local server and null for a
+  subscription or an unknown model. The stream's `run` events and the
+  lists leave `usage` null
 - `GET /v1/runs/{id}/events` — follow one run live, as Server-Sent Events
   (`text/event-stream`): an `event: run` with the same JSON as
   `GET /v1/runs/{id}` right away and again on every status change, and,
@@ -283,7 +290,7 @@ run), `attempt` (a retried turn's events have a higher attempt) and
 | `type` | `data` |
 | --- | --- |
 | `agent_started` | `model`, `tools` |
-| `model_response` | `round`, `content`, `tool_calls` (`id`, `name`, `arguments`); the last one of a turn has no tool calls |
+| `model_response` | `round`, `model`, `content`, `tool_calls` (`id`, `name`, `arguments`), `usage` (`input` and `output` tokens, estimated `cost_usd`, each null when unknown); the last one of a turn has no tool calls |
 | `tool_call` | `round`, `call_id`, `tool`, `arguments` |
 | `tool_result` | `round`, `call_id`, `tool`, `outcome` (`ok`, `error`, `timeout`, `unknown_tool`), `result`, `duration_ms` |
 | `agent_finished` | `output`, `duration_ms` |
