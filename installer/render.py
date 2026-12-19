@@ -227,6 +227,30 @@ def zone_file(answers: dict, serial: int | None = None) -> str:
     return "\n".join(lines) + "\n"
 
 
+def zone_serial(text: str) -> int | None:
+    """The SOA serial of a zone file written by zone_file(), or None."""
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) >= 7 and parts[1:3] == ["IN", "SOA"] and parts[5].isdigit():
+            return int(parts[5])
+    return None
+
+
+def next_zone_file(answers: dict, previous: str | None = None, today: str | None = None) -> str:
+    """The zone file to write over `previous` (the one on disk, if any).
+
+    CoreDNS reloads a zone only when its SOA serial goes up, so any change
+    gets a larger serial (YYYYMMDDnn, then one more than the last one on a
+    second change the same day); an unchanged zone keeps its serial, so a
+    re-run that changes nothing changes nothing."""
+    old = zone_serial(previous) if previous else None
+    if old is not None and zone_file(answers, serial=old) == previous:
+        return previous
+    base = int((today or time.strftime("%Y%m%d")) + "01")
+    serial = base if old is None else max(base, old + 1)
+    return zone_file(answers, serial=serial)
+
+
 def corefile(answers: dict) -> str:
     zone = answers["dns"]["domain"].lower().rstrip(".")
     return (

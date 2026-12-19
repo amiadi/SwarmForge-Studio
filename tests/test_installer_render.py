@@ -207,6 +207,31 @@ def test_zone_file_answers_for_every_host():
     assert "2026010101" in zone
 
 
+def test_a_changed_zone_gets_a_larger_serial():
+    """CoreDNS reloads a zone only when its serial goes up: a re-run the
+    same day that adds a name (keycloak.<domain>) must raise it."""
+    first = render.next_zone_file(answers(), None, today="20261218")
+    assert render.zone_serial(first) == 2026121801
+    # Nothing changed: the same file, the same serial.
+    assert render.next_zone_file(answers(), first, today="20261218") == first
+    with_idp = answers(test_idp={"enabled": True})
+    second = render.next_zone_file(with_idp, first, today="20261218")
+    assert "keycloak IN A 192.168.50.10" in second
+    assert render.zone_serial(second) == 2026121802
+    # Another change the same day, then one on a later day.
+    third = render.next_zone_file(answers(), second, today="20261218")
+    assert render.zone_serial(third) == 2026121803
+    fourth = render.next_zone_file(with_idp, third, today="20261219")
+    assert render.zone_serial(fourth) == 2026121901
+    # A serial already past today's (many changes in a day) still goes up.
+    late = render.zone_file(answers(), serial=2026121999)
+    later = render.next_zone_file(with_idp, late, today="20261219")
+    assert render.zone_serial(later) == 2026122000
+    # A file this installer didn't write (no serial) starts at today's.
+    fresh = render.next_zone_file(answers(), "junk", today="20261218")
+    assert render.zone_serial(fresh) == 2026121801
+
+
 def test_corefile_never_forwards():
     core = render.corefile(answers())
     assert core.startswith("#")
@@ -535,3 +560,73 @@ def test_compose_target_writes_the_observability_files(tmp_path):
     env = (tmp_path / "swarmforge.env").read_text()
     assert "grafana-pass-1" in env
     assert stat.S_IMODE((tmp_path / "swarmforge.env").stat().st_mode) == 0o600
+
+
+class _Runner:
+    dry_run = False
+
+    def __init__(self) -> None:
+        self.calls: list[list[str]] = []
+
+    def run(self, args, **kwargs):
+        import subprocess
+
+        self.calls.append(list(args))
+        return subprocess.CompletedProcess(list(args), 0, "", "")
+
+
+class _UI:
+    def info(self, text: str) -> None:
+        pass
+
+    def warn(self, text: str) -> None:
+        raise AssertionError(text)
+
+
+def _compose_target(tmp_path, a):
+    from installer.targets.base import Context
+    from installer.targets.docker import ComposeTarget
+
+    secrets = dict(SECRETS)
+    testidp.ensure_secrets(secrets)
+    ctx = Context(
+        ui=_UI(),
+        runner=_Runner(),
+        workdir=Workdir(tmp_path),
+        answers=a,
+        secrets=secrets,
+        state=STATE,
+        host=None,
+        repo=REPO,
+        images=IMAGES,
+    )
+    return ComposeTarget(ctx)
+
+
+def _dns_restarts(target) -> int:
+    return sum(1 for call in target.run.calls if call[-2:] == ["restart", "dns"])
+
+
+def test_a_rerun_that_adds_a_name_restarts_the_dns_server(tmp_path):
+    """The DNS server reads its files from a mounted directory, so a re-run
+    that changes them restarts it after `up` (once), and one that changes
+    nothing doesn't."""
+    first = _compose_target(tmp_path, answers())
+    first.write_files()
+    assert first.dns_changed is False  # a first install starts it fresh
+    first.restart_dns()
+    assert _dns_restarts(first) == 0
+
+    again = _compose_target(tmp_path, answers())
+    again.write_files()
+    assert again.dns_changed is False
+    zone = (tmp_path / "dns" / "zone.db").read_text()
+
+    rerun = _compose_target(tmp_path, answers(test_idp={"enabled": True}))
+    rerun.write_files()
+    new_zone = (tmp_path / "dns" / "zone.db").read_text()
+    assert "keycloak IN A" in new_zone
+    assert render.zone_serial(new_zone) > render.zone_serial(zone)
+    rerun.restart_dns()
+    rerun.restart_dns()
+    assert _dns_restarts(rerun) == 1
