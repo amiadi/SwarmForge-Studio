@@ -8,14 +8,15 @@ drive the tool-calling loop for any provider.
 import logging
 import time
 from collections.abc import Callable
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Protocol
 
 from opentelemetry import trace
 from opentelemetry.trace import Status, StatusCode
 
 from app.agents.spec import AgentSpec
 from app.observability import metrics as m
-from app.providers import Credential, LLMMessage, LLMProvider, LLMResponse
+from app.providers import Credential, LLMMessage, LLMProvider, LLMResponse, ToolCall
 from app.security.sandbox import ExecutionLimits, execute_tool
 from app.tools import to_openai_schema
 
@@ -34,6 +35,62 @@ class MaxToolRoundsExceeded(RuntimeError):
     """
 
 
+class WriteOutcomeUnknown(RuntimeError):
+    """A write to another service (a tool with the `external_write`
+    permission, such as sending a mail) started on an earlier attempt of
+    this turn and was never confirmed finished: the worker stopped or lost
+    its database in between. Calling it again could send the same thing
+    twice, so the turn stops here instead. Permanent (app/durable/
+    errors.py): a person has to check whether it went out.
+    """
+
+    def __init__(self, tool: str) -> None:
+        super().__init__(
+            f"{tool!r} started on an earlier attempt of this turn and it isn't known "
+            "whether it finished. The turn stopped instead of calling it again, so "
+            "nothing is sent twice. Check whether it went out before running again."
+        )
+        self.tool = tool
+
+
+@dataclass(frozen=True)
+class SavedTurn:
+    """Where a turn stood after its last write, as a journal kept it.
+
+    `messages` are those after the system prompt and the task (both come
+    from the activity's own input again on a retry, so they're never
+    saved). `round` is the round the last write happened in. `in_doubt`
+    names a write tool that started and was never confirmed finished.
+    """
+
+    round: int
+    messages: tuple[LLMMessage, ...]
+    in_doubt: str | None = None
+
+
+class TurnJournal(Protocol):
+    """Keeps a turn's progress across retries of the same turn
+    (app/durable/turn_journal.py does it in the database).
+
+    `before_write` runs right before a write tool is called and
+    `after_write` right after it returns; both save the turn as it stands
+    and raise if they can't, so a write never happens without a record
+    of it. `saved` is what an earlier attempt left, if anything.
+    """
+
+    saved: SavedTurn | None
+
+    def before_write(self, round: int, messages: list[LLMMessage], call: ToolCall) -> None: ...
+
+    def after_write(self, round: int, messages: list[LLMMessage]) -> None: ...
+
+
+def is_write_tool(tool: Any) -> bool:
+    """Whether calling `tool` changes something in another service, as the
+    tool itself declares (`ToolSpec.permissions`)."""
+    return tool is not None and "external_write" in getattr(tool, "permissions", ())
+
+
 # Receives (event type, data) as the turn goes: see
 # app/durable/run_events.py for the types. Only ever told what the model
 # said and what the tools were given and returned — never the credential,
@@ -48,6 +105,7 @@ def run_agent_turn(
     context: str,
     limits: ExecutionLimits | None = None,
     on_event: EventSink | None = None,
+    journal: TurnJournal | None = None,
 ) -> str:
     """Calls the model, running any tool calls it asks for, until it gives
     a final text answer or `agent.max_tool_rounds` is exhausted.
@@ -60,6 +118,12 @@ def run_agent_turn(
     `on_event`, when given, hears about each model reply, tool call and
     tool result as it happens (the live run view). A sink that raises is
     ignored: watching a run must never break it.
+
+    `journal`, when given, is told before and after each write to another
+    service, and a turn it holds saved progress for carries on from there
+    instead of starting over: model calls and writes that already
+    happened aren't repeated. A write that started and was never
+    confirmed raises `WriteOutcomeUnknown` instead of running again.
     """
     started = time.perf_counter()
     labels = {"model": m.model_label(agent.model)}
@@ -75,13 +139,19 @@ def run_agent_turn(
     ) as span:
         try:
             answer, rounds = _run_turn(
-                provider, credential, agent, context, limits, _safe_sink(on_event)
+                provider, credential, agent, context, limits, _safe_sink(on_event), journal
             )
         except MaxToolRoundsExceeded:
             m.AGENT_TURN_DURATION.record(
                 time.perf_counter() - started, {**labels, "outcome": "max_tool_rounds"}
             )
             span.set_status(Status(StatusCode.ERROR, "max_tool_rounds"))
+            raise
+        except WriteOutcomeUnknown:
+            m.AGENT_TURN_DURATION.record(
+                time.perf_counter() - started, {**labels, "outcome": "write_in_doubt"}
+            )
+            span.set_status(Status(StatusCode.ERROR, "write_in_doubt"))
             raise
         except Exception as exc:
             m.AGENT_TURN_DURATION.record(
@@ -114,6 +184,7 @@ def _run_turn(
     context: str,
     limits: ExecutionLimits | None,
     emit: EventSink,
+    journal: TurnJournal | None = None,
 ) -> tuple[str, int]:
     limits = limits or ExecutionLimits.from_settings()
     tools_by_name = {tool.name: tool for tool in agent.tools}
@@ -123,28 +194,52 @@ def _run_turn(
         LLMMessage(role="system", content=agent.system_prompt),
         LLMMessage(role="user", content=context),
     ]
+    first_round = 1
+    # Tool calls the model already asked for that have no result yet:
+    # only ever set when carrying on from a saved turn.
+    pending: tuple[ToolCall, ...] = ()
+    saved = journal.saved if journal is not None else None
+    if saved is not None:
+        if saved.in_doubt:
+            raise WriteOutcomeUnknown(saved.in_doubt)
+        messages.extend(saved.messages)
+        pending = unanswered_calls(messages)
+        # The saved round's model call already happened: carry on with
+        # its remaining tool calls, or else with the next round's call.
+        first_round = saved.round if pending else saved.round + 1
+        emit("turn_resumed", {"round": first_round, "pending_tool_calls": len(pending)})
 
-    for round_number in range(1, agent.max_tool_rounds + 1):
-        kwargs = {"tools": tool_schemas} if tool_schemas else {}
-        response = _complete(provider, credential, agent.model, messages, kwargs)
-        emit(
-            "model_response",
-            {
-                "round": round_number,
-                "content": response.content,
-                "tool_calls": [
-                    {"id": call.id, "name": call.name, "arguments": call.arguments}
-                    for call in response.tool_calls
-                ],
-            },
-        )
-        if not response.tool_calls:
-            return response.content, round_number
+    for round_number in range(first_round, agent.max_tool_rounds + 1):
+        if pending:
+            calls, pending = pending, ()
+        else:
+            kwargs = {"tools": tool_schemas} if tool_schemas else {}
+            response = _complete(provider, credential, agent.model, messages, kwargs)
+            emit(
+                "model_response",
+                {
+                    "round": round_number,
+                    "content": response.content,
+                    "tool_calls": [
+                        {"id": call.id, "name": call.name, "arguments": call.arguments}
+                        for call in response.tool_calls
+                    ],
+                },
+            )
+            if not response.tool_calls:
+                return response.content, round_number
 
-        messages.append(
-            LLMMessage(role="assistant", content=response.content, tool_calls=response.tool_calls)
-        )
-        for call in response.tool_calls:
+            messages.append(
+                LLMMessage(
+                    role="assistant", content=response.content, tool_calls=response.tool_calls
+                )
+            )
+            calls = response.tool_calls
+        for call in calls:
+            tool = tools_by_name.get(call.name)
+            writes = is_write_tool(tool)
+            if journal is not None and writes:
+                journal.before_write(round_number, messages, call)
             emit(
                 "tool_call",
                 {
@@ -155,9 +250,7 @@ def _run_turn(
                 },
             )
             started = time.perf_counter()
-            result, outcome = _call_tool(
-                tools_by_name.get(call.name), call.name, call.arguments, limits
-            )
+            result, outcome = _call_tool(tool, call.name, call.arguments, limits)
             emit(
                 "tool_result",
                 {
@@ -172,11 +265,27 @@ def _run_turn(
             messages.append(
                 LLMMessage(role="tool", content=result, tool_call_id=call.id, name=call.name)
             )
+            if journal is not None and writes:
+                journal.after_write(round_number, messages)
 
     raise MaxToolRoundsExceeded(
         f"agent {agent.name!r} exceeded max_tool_rounds={agent.max_tool_rounds} "
         "without a final answer"
     )
+
+
+def unanswered_calls(messages: list[LLMMessage]) -> tuple[ToolCall, ...]:
+    """The tool calls of the last assistant message that have no tool
+    result after it yet."""
+    for index in range(len(messages) - 1, -1, -1):
+        message = messages[index]
+        if message.role != "assistant":
+            continue
+        answered = {
+            m.tool_call_id for m in messages[index + 1 :] if m.role == "tool" and m.tool_call_id
+        }
+        return tuple(call for call in message.tool_calls if call.id not in answered)
+    return ()
 
 
 def _usage(raw: dict) -> tuple[int | None, int | None]:

@@ -146,6 +146,15 @@ the run was, which agent, the recipients, the subject and the body's
 length, but never the body. A refused send is logged as `denied` with
 the reason, and a server error as `failure`.
 
+A mail is sent once even when the agent's turn is retried. If the turn
+fails after a send, for example because the next model call is rate
+limited, the retry carries on after the send instead of starting the
+turn over; the run's steps show "carried on where it stopped". If the
+worker stopped in the middle of a send, nobody can tell whether the mail
+went out, so the run stops with an error that says so instead of
+sending again. This holds for every tool that declares
+`external_write`, plugins included.
+
 A run whose agent asks for an email tool fails at once, without
 retrying, when the space has no mailbox saved. When sending or reading
 is turned off, the tool answers the agent with a refusal instead.

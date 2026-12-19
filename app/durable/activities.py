@@ -15,10 +15,16 @@ app.agents.turn.run_agent_turn — the same loop the LangGraph path uses. The
 trade-off: a failure partway through a multi-round tool-calling turn retries
 the entire turn from the start, not just the failed round. Splitting each
 model call and each tool call into its own activity would fix that at the
-cost of a much more complex workflow; left for a later pass if needed.
+cost of a much more complex workflow.
+
+The exception is a turn whose agent can write to another service (a tool
+with the `external_write` permission, such as sending a mail): it keeps a
+journal (app/durable/turn_journal.py), so a retry carries on after the
+last write instead of starting over and sending it again.
 """
 
 import asyncio
+import logging
 import time
 from dataclasses import dataclass, field
 
@@ -26,10 +32,11 @@ from temporalio import activity
 
 from app.agents.router_registry import get_router
 from app.agents.spec import AgentSpec
-from app.agents.turn import run_agent_turn
+from app.agents.turn import is_write_tool, run_agent_turn
 from app.durable.errors import classify_activity_error
 from app.durable.run_events import RunEventRecorder
 from app.durable.stored_credentials import load_stored_credential
+from app.durable.turn_journal import DatabaseTurnJournal
 from app.integrations.runtime import resolve_agent_tools
 from app.providers import (
     ApiKeyCredential,
@@ -40,6 +47,8 @@ from app.providers import (
 )
 from app.security import tool_policy
 from app.security.sandbox import ExecutionLimits
+
+logger = logging.getLogger(__name__)
 
 # Same as app.api.auth.PERSONAL_ORG_PREFIX (not imported, to keep the
 # worker's imports free of the API's auth stack).
@@ -133,7 +142,8 @@ async def run_agent_step(input: RunAgentStepInput) -> str:
 
     The turn itself runs in a worker thread so this activity's event
     loop stays free to save the turn's live events (app/durable/
-    run_events.py) while it's still going.
+    run_events.py), and its journal (app/durable/turn_journal.py), while
+    it's still going.
     """
     recorder = RunEventRecorder(
         run_id=input.run_id,
@@ -143,6 +153,7 @@ async def run_agent_step(input: RunAgentStepInput) -> str:
         attempt=_attempt(),
     )
     started = time.perf_counter()
+    journal: DatabaseTurnJournal | None = None
     async with recorder:
         recorder.emit(
             "agent_started", {"model": input.model, "tools": list(input.tool_names)}
@@ -169,6 +180,10 @@ async def run_agent_step(input: RunAgentStepInput) -> str:
                 tools=tool_policy.enforce(policy, input.tool_names, tools),
                 max_tool_rounds=input.max_tool_rounds,
             )
+            if any(is_write_tool(tool) for tool in agent.tools):
+                journal = await DatabaseTurnJournal.load(
+                    input.run_id, input.org_id, input.step, input.agent_name, _attempt()
+                )
             limits = ExecutionLimits.from_settings(
                 max_timeout_seconds=policy.max_timeout_seconds if policy else None,
                 max_output_chars=policy.max_output_chars if policy else None,
@@ -183,6 +198,7 @@ async def run_agent_step(input: RunAgentStepInput) -> str:
                 input.context,
                 limits=limits,
                 on_event=recorder.emit if recorder.enabled else None,
+                journal=journal,
             )
         except Exception as exc:
             classified = classify_activity_error(exc)
@@ -196,6 +212,18 @@ async def run_agent_step(input: RunAgentStepInput) -> str:
                 },
             )
             raise classified from exc
+        finally:
+            # However the activity ends (a timeout or a cancel included),
+            # its thread may still be running: it mustn't write any more.
+            if journal is not None:
+                journal.close()
+        if journal is not None:
+            try:
+                await journal.finish()
+            except Exception:  # the turn is done either way
+                logger.warning(
+                    "could not clear the journal of step %s of run %s", input.step, input.run_id
+                )
         recorder.emit(
             "agent_finished",
             {"output": output, "duration_ms": round((time.perf_counter() - started) * 1000)},
