@@ -329,3 +329,7 @@ ul.schedules .note { margin: 10px 0 0; }
 .needs-list .dot.high { background: var(--ndt); }
 .needs-list .dot.medium { background: var(--ptt); }
 .needs-list .dot.low { background: var(--int); }
+
+/* "What's missing" before a run (pages/MissingList.tsx). */
+.note.missing { flex-direction: column; gap: 4px; }
+.note.missing ul { margin: 0; padding-inline-start: 18px; }

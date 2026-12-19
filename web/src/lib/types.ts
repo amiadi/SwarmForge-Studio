@@ -499,3 +499,17 @@ export interface AttentionList {
   items: AttentionItem[];
   dismissed: number;
 }
+
+// GET /v1/swarms/{id}/readiness: whether the caller can run it now.
+export interface ReadinessMissing {
+  code: "no_access" | "no_agents" | "no_model_key" | "no_default_key" | "key_not_found" | "tool_refused";
+  detail: string | null;
+  fix: string;
+  can_fix: boolean;
+}
+
+export interface Readiness {
+  ready: boolean;
+  level: string | null;
+  missing: ReadinessMissing[];
+}

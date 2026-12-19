@@ -1119,3 +1119,23 @@ class AttentionRead(BaseModel):
 
 class AttentionDismiss(BaseModel):
     key: str = Field(min_length=3, max_length=200, pattern=r"^[a-z_]+:[A-Za-z0-9:_.-]+$")
+
+
+class ReadinessMissing(BaseModel):
+    """Something that keeps a swarm from running (app/api/readiness.py)."""
+
+    code: Literal[
+        "no_access", "no_agents", "no_model_key", "no_default_key", "key_not_found", "tool_refused"
+    ]
+    # For `tool_refused` the policy's reason; for `no_access` the
+    # caller's level.
+    detail: str | None = None
+    # The interface page where it's fixed, and whether the caller can.
+    fix: str
+    can_fix: bool
+
+
+class ReadinessRead(BaseModel):
+    ready: bool
+    level: str | None
+    missing: list[ReadinessMissing]
