@@ -231,6 +231,13 @@ and a Keycloak server as services of the stack itself (answers
 Test only, not for production: see [the test identity providers
 guide](../deployment/test-idp.md).
 
+**Sign-up**: when the system admin turns it on (answers `signup`, off
+by default), people create their own account from the sign-in page:
+alone, working in their personal space, or with a new organization they
+are the first admin of. They accept the terms and the privacy notice,
+and Zitadel emails them a link to choose a password. See [the sign-up
+guide](../deployment/signup.md).
+
 Settings the API doesn't cover (for example the text of invitation
 emails) stay in Zitadel's console at `https://auth.<domain>/ui/console`.
 

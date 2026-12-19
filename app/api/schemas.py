@@ -996,3 +996,66 @@ class SwarmDirectoryEntry(BaseModel):
     owner_team_id: str | None
     sponsor_id: str | None
     my_access: SwarmLevel | None
+
+
+# --- Sign-up (/v1/signup, app/api/signup.py) ------------------------------------
+
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
+
+class SignupInfoRead(BaseModel):
+    """What the sign-up page offers: no kinds means sign-up is closed."""
+
+    open: bool
+    kinds: list[Literal["individual", "org"]]
+    terms_url: str | None = None
+    privacy_url: str | None = None
+    terms_version: str
+
+
+class SignupCreate(BaseModel):
+    kind: Literal["individual", "org"]
+    email: str = Field(max_length=254)
+    given_name: str = Field(min_length=1, max_length=200)
+    family_name: str = Field(min_length=1, max_length=200)
+    # Required for kind "org": the new organization's name.
+    org_name: str | None = Field(default=None, max_length=100)
+    # Both must be true, for the version the page showed.
+    accept_terms: bool
+    accept_privacy: bool
+    terms_version: str = Field(min_length=1, max_length=40)
+
+    @field_validator("email")
+    @classmethod
+    def _valid_email(cls, value: str) -> str:
+        value = value.strip()
+        if not _EMAIL.match(value):
+            raise ValueError("not an email address")
+        return value
+
+    @field_validator("given_name", "family_name", "org_name")
+    @classmethod
+    def _plain_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        if _CONTROL.search(value):
+            raise ValueError("must be plain text on one line")
+        return value
+
+    @model_validator(mode="after")
+    def _accepted_and_complete(self) -> "SignupCreate":
+        if not (self.accept_terms and self.accept_privacy):
+            raise ValueError("the terms and the privacy notice must both be accepted")
+        if not self.given_name or not self.family_name:
+            raise ValueError("first and last name are required")
+        if self.kind == "org" and (not self.org_name or len(self.org_name) < 2):
+            raise ValueError("an organization needs a name of at least 2 characters")
+        return self
+
+
+class SignupAccepted(BaseModel):
+    """Always the same, whether the address was new or already had an
+    account: the page tells them to look in their mailbox."""
+
+    status: Literal["check_email"] = "check_email"

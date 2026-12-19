@@ -149,11 +149,25 @@ def _ranked(roles: list[str]) -> tuple[str, ...]:
     return tuple(sorted(set(roles), key=lambda r: -ROLE_RANK[r]))
 
 
+def home_org(claims: dict) -> str | None:
+    """The org the token's holder belongs to, or None for someone who
+    belongs to none. People who signed up on their own live in the
+    individuals' org (app/api/signup.py), which is only a place to keep
+    their accounts: they count as belonging to none."""
+    home = claims.get(_RESOURCE_OWNER_CLAIM)
+    if not home:
+        return None
+    individuals = get_settings().signup_individuals_org_id
+    if individuals and str(home) == individuals:
+        return None
+    return str(home)
+
+
 def org_choices(claims: dict) -> list[OrgChoice]:
     """Every space the token's holder can act in: the org they belong
     to (when they belong to one), each other org they hold an org role
     in, and their personal space, last."""
-    home = claims.get(_RESOURCE_OWNER_CLAIM)
+    home = home_org(claims)
     by_org: dict[str, dict] = {}
     for role, orgs in _role_claim(claims).items():
         if role not in ROLE_RANK or not isinstance(orgs, dict):
@@ -187,7 +201,7 @@ def decode_access_token(token: str, requested_org: str | None = None) -> AuthCon
     settings = get_settings()
     claims = verify_token_claims(token)
     user_id = str(claims["sub"])
-    org_id = claims.get(_RESOURCE_OWNER_CLAIM)
+    org_id = home_org(claims)
     role_claim = _role_claim(claims)
     system_admin = _is_system_admin(role_claim, settings.system_admin_org_id())
 

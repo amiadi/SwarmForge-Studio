@@ -135,6 +135,18 @@ DEFAULTS: dict[str, Any] = {
         # address stays closed to it (org_sign_in below).
         "network": "172.31.250.0/28",
     },
+    "signup": {
+        # People create their own account from the sign-in page: alone
+        # ("individual") or with a new organization they're the first
+        # admin of ("org"). Off unless turned on. Needs email (Zitadel
+        # must send the invitation) and the terms and privacy notice they
+        # accept. No payment. See docs/deployment/signup.md.
+        "enabled": False,
+        "kinds": ["individual", "org"],
+        "terms_url": None,
+        "privacy_url": None,
+        "terms_version": "1",
+    },
     "org_sign_in": {
         # Zitadel won't call private addresses (10.x, 172.16-31.x,
         # 192.168.x and the like) on behalf of an organization's sign-in
@@ -373,6 +385,24 @@ def validate(answers: dict) -> list[str]:
         net_error = _openable_network(test_idp_network(answers), max_prefix=29)
         if net_error:
             errors.append(f"test_idp.network: {net_error}")
+    if signup_enabled(answers):
+        signup = answers.get("signup") or {}
+        kinds = signup.get("kinds") or []
+        need(
+            isinstance(kinds, list) and bool(kinds) and set(kinds) <= {"individual", "org"},
+            'signup.kinds must list "individual", "org" or both',
+        )
+        for key in ("terms_url", "privacy_url"):
+            need(
+                isinstance(signup.get(key), str)
+                and bool(re.fullmatch(r"https://[^\s]+", signup.get(key) or "")),
+                f"signup.{key} must be an https:// address when sign-up is on",
+            )
+        version = str(signup.get("terms_version") or "")
+        need(
+            bool(re.fullmatch(r"[A-Za-z0-9._-]{1,40}", version)),
+            "signup.terms_version must be a short version label, like 1 or 2026-12",
+        )
     nets = (answers.get("org_sign_in") or {}).get("internal_networks") or []
     if not isinstance(nets, list):
         errors.append("org_sign_in.internal_networks must be a list of addresses")
@@ -458,6 +488,18 @@ def auth_netloc(answers: dict) -> str:
 
 def grafana_url(answers: dict) -> str:
     return f"https://{grafana_host(answers)}{https_suffix(answers)}"
+
+
+def signup_enabled(answers: dict) -> bool:
+    """People may create their own account (app/api/signup.py)."""
+    return bool((answers.get("signup") or {}).get("enabled"))
+
+
+def signup_kinds(answers: dict) -> list[str]:
+    if not signup_enabled(answers):
+        return []
+    kinds = (answers.get("signup") or {}).get("kinds") or []
+    return [k for k in ("individual", "org") if k in kinds]
 
 
 def test_idp_enabled(answers: dict) -> bool:

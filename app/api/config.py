@@ -89,6 +89,26 @@ class Settings(BaseSettings):
     # hosted login at the issuer, /ui/v2/login/verify. Email mode: unset
     # means Zitadel's own invite page; set, the emailed link points here.
     zitadel_invite_url: str | None = None
+    # Sign-up (app/api/signup.py, docs/deployment/signup.md): people
+    # create their own account, alone ("individual") or with a new
+    # organization they're the first admin of ("org"). Off unless turned
+    # on. Needs Zitadel to email (member_invites "email"), the admin API
+    # account (zitadel_admin_token_path) and the member-management one.
+    signup_enabled: bool = False
+    # Which kinds may sign up, comma-separated: "individual", "org".
+    signup_kinds: str = "individual,org"
+    # The Zitadel org individuals' accounts live in (the installer makes
+    # it). They have no role there: they work in their personal space.
+    # Unset, individuals can't sign up.
+    signup_individuals_org_id: str | None = None
+    # The terms and privacy notice people accept when they sign up, and
+    # the version they accept (kept in the audit log). Unset addresses:
+    # nobody can sign up, since there's nothing to accept.
+    terms_url: str | None = None
+    privacy_url: str | None = None
+    terms_version: str = "1"
+    signup_rate_limit_per_minute: int = 5
+
     # Zitadel's address as people's browsers reach it, when it differs
     # from the issuer the API uses (the dev stack's issuer is localhost;
     # scripts/dev_stack_up.sh sets this to its LAN address or domain).

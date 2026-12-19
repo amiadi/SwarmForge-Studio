@@ -90,6 +90,18 @@ spec:
               value: {{ .Values.api.unlimitedOrgId | quote }}
             - name: SWARMFORGE_MEMBER_INVITES
               value: {{ include "swarmforge.memberInvites" . | quote }}
+            - name: SWARMFORGE_SIGNUP_ENABLED
+              value: {{ .Values.api.signup.enabled | toString | quote }}
+            - name: SWARMFORGE_SIGNUP_KINDS
+              value: {{ .Values.api.signup.kinds | quote }}
+            - name: SWARMFORGE_SIGNUP_INDIVIDUALS_ORG_ID
+              value: {{ .Values.api.signup.individualsOrgId | quote }}
+            - name: SWARMFORGE_TERMS_URL
+              value: {{ .Values.api.signup.termsUrl | quote }}
+            - name: SWARMFORGE_PRIVACY_URL
+              value: {{ .Values.api.signup.privacyUrl | quote }}
+            - name: SWARMFORGE_TERMS_VERSION
+              value: {{ .Values.api.signup.termsVersion | quote }}
             - name: SWARMFORGE_PLATFORM_ORG_ID
               value: {{ .Values.api.platformOrgId | quote }}
             - name: SWARMFORGE_WEB_CLIENT_ID

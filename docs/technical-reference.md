@@ -508,6 +508,19 @@ built-in defaults are the maintainer's own account), and `--org-name`,
 org id it prints, to also give that org the platform's own keys for the
 free-tier connectors.
 
+### Sign-up (`/v1/signup`)
+
+Public, off unless turned on (`SWARMFORGE_SIGNUP_ENABLED`,
+`app/api/signup.py`, [the guide](deployment/signup.md)). `GET /v1/signup`
+says what's offered; `POST /v1/signup` creates an individual's account
+(in the org `SWARMFORGE_SIGNUP_INDIVIDUALS_ORG_ID`, no role: the API
+treats its people as belonging to no org, `auth.home_org`) or a new org
+(the main project granted to it with admin, editor and viewer, the person
+its first admin), and has Zitadel email the invitation. An address that
+already has an account gets the same 202 and nothing happens. Needs email
+mode, both service accounts, and the terms and privacy addresses.
+Limited per caller address and per server.
+
 ### Org members (`/v1/members`)
 
 An org's admins manage who is in it, and with which role, through the

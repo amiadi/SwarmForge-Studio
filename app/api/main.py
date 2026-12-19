@@ -58,6 +58,7 @@ from app.api.routers import (
 )
 from app.api.routers import integrations as integrations_router
 from app.api.routers import me as me_router
+from app.api.routers import signup as signup_router
 from app.observability import configure_logging, instrument_fastapi, setup_telemetry
 from app.observability.http import RequestContextMiddleware
 from app.security.headers import SecurityHeadersMiddleware
@@ -134,6 +135,7 @@ app.include_router(deployment.router)
 app.include_router(admin.router)
 app.include_router(me_router.router)
 app.include_router(account.router)
+app.include_router(signup_router.router)
 app.include_router(tools.router)
 app.include_router(web.router)
 instrument_fastapi(app)
