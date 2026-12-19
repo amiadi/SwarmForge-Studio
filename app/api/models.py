@@ -323,6 +323,23 @@ class UsedSignupChallenge(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+class AttentionDismissal(Base):
+    """An item a person cleared from their "needs you" list on the home
+    page (migration 0017, app/api/attention.py), by its key, in one space.
+    Only that person stops seeing it; a new failure has a new key."""
+
+    __tablename__ = "attention_dismissals"
+    __table_args__ = (
+        UniqueConstraint("org_id", "user_id", "item_key", name="uq_attention_dismissal"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid_str)
+    org_id: Mapped[str] = mapped_column(String(255))
+    user_id: Mapped[str] = mapped_column(String(255))
+    item_key: Mapped[str] = mapped_column(String(200))
+    dismissed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class RunUsage(Base):
     """One model call of a run: which model, its tokens and its estimated
     cost (migration 0015). Written next to the call's `model_response`

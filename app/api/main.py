@@ -41,6 +41,7 @@ from app.api.routers import (
     account,
     admin,
     api_keys,
+    attention,
     connections,
     deployment,
     mail,
@@ -134,6 +135,7 @@ if get_settings().security_headers:
     )
 app.include_router(swarms.router)
 app.include_router(runs.router)
+app.include_router(attention.router)
 app.include_router(schedules.router)
 app.include_router(teams.router)
 app.include_router(access.swarm_router)

@@ -39,5 +39,6 @@ export const SIGNED_IN = {
   "/app/config.json": CONFIG,
   "/v1/me/orgs": [{ id: "org-1", name: "Acme", roles: ["admin"], personal: false, home: true }],
   "/v1/me": { user_id: "u1", org_id: "org-1", roles: ["admin"], system_admin: false },
+  "/v1/attention": { items: [], dismissed: 0 },
 };
 

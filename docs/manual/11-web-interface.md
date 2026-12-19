@@ -87,6 +87,29 @@ password. A taken organization name is shown under the name field. If
 the terms changed while the page was open, the boxes are cleared and the
 new ones are shown.
 
+## The home page: what needs you
+
+The home page opens with **Needs you**: the few things to act on in the
+current space, most pressing first, each a link to where it's fixed.
+
+- **A run failed** in the last week: runs you started, or of swarms you
+  can edit. The first line of the error is under it.
+- **A schedule was paused** because its owner may no longer run the
+  swarm, or **a schedule didn't start a run** (no saved model key, the
+  tool policy refused it, the previous run was still going). For people
+  who can edit the swarm and whoever made the schedule.
+- **Your API key expires** within two weeks, or expired in the last
+  week (your own keys only).
+- **A swarm has no sponsor** because its sponsor left the organization
+  (org admins and the swarm's owners; not swarms that still work by
+  role, from before teams).
+
+**Clear** takes an item off your list only, in this space. A schedule
+that fails again comes back. **Show cleared** brings back what you
+cleared. The counters and the recent runs are below the list.
+Approvals waiting for you will join this list with the approval step
+before a tool runs (a later part of the plan).
+
 ## Spaces: personal and organizations
 
 The switcher at the top of the menu lists the user's spaces:

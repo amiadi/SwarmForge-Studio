@@ -319,3 +319,13 @@ ul.schedules .muted { margin: 6px 0 10px; }
 ul.schedules .note { margin: 10px 0 0; }
 .hint code { font-size: 12px; background: var(--soft); padding: 0 4px; border-radius: 4px; }
 .signup .captcha { min-height: 65px; }
+
+/* The home page's "needs you" list (pages/NeedsYou.tsx). */
+.needs h2 { display: flex; align-items: center; gap: 8px; }
+.needs-list .item { align-items: flex-start; }
+.needs-list .detail { display: block; margin-top: 2px; overflow-wrap: anywhere; }
+.needs-list time { white-space: nowrap; }
+.needs-list .dot { flex: none; width: 10px; height: 10px; margin-top: 6px; border-radius: 50%; }
+.needs-list .dot.high { background: var(--ndt); }
+.needs-list .dot.medium { background: var(--ptt); }
+.needs-list .dot.low { background: var(--int); }
