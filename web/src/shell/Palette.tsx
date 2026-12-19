@@ -54,7 +54,7 @@ export function Palette({ items, onClose }: { items: NavItem[]; onClose: () => v
 
   return (
     <div className="palette" role="dialog" aria-modal="true" aria-label={t("find")} onMouseDown={onClose}>
-      <div className="box" onMouseDown={(e) => e.stopPropagation()}>
+      <div className="box glass" onMouseDown={(e) => e.stopPropagation()}>
         <input
           ref={input}
           dir="auto"

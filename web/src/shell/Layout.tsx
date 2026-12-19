@@ -11,8 +11,8 @@ import { Icon } from "./icons";
 import { GROUPS, visibleNav } from "./nav";
 import { PageBoundary } from "./PageBoundary";
 import { Palette } from "./Palette";
-import { applyTheme, loadTheme } from "./theme";
-import type { Theme } from "./theme";
+import { applyTheme, applyTransparency, loadTheme, loadTransparency } from "./theme";
+import type { Theme, Transparency } from "./theme";
 
 function initials(text: string): string {
   const words = text.trim().split(/\s+/).filter(Boolean);
@@ -100,9 +100,14 @@ function UserMenu() {
   const [open, setOpen] = useState(false);
   const [theme, setTheme] = useState<Theme>(loadTheme);
   const ref = useOutsideClose(open, () => setOpen(false));
+  const [transparency, setTransparency] = useState<Transparency>(loadTransparency);
   const pickTheme = (next: Theme) => {
     applyTheme(next);
     setTheme(next);
+  };
+  const pickTransparency = (next: Transparency) => {
+    applyTransparency(next);
+    setTransparency(next);
   };
   return (
     <div className="me" ref={ref}>
@@ -131,6 +136,14 @@ function UserMenu() {
             {(["auto", "light", "dark"] as Theme[]).map((option) => (
               <button key={option} aria-pressed={theme === option} onClick={() => pickTheme(option)}>
                 {t(option === "auto" ? "themeAuto" : option === "light" ? "themeLight" : "themeDark")}
+              </button>
+            ))}
+          </div>
+          <div className="lbl">{t("transparency")}</div>
+          <div className="seg inmenu">
+            {(["auto", "off"] as Transparency[]).map((option) => (
+              <button key={option} aria-pressed={transparency === option} onClick={() => pickTransparency(option)}>
+                {t(option === "auto" ? "transparencyAuto" : "transparencyOff")}
               </button>
             ))}
           </div>
@@ -237,7 +250,7 @@ export function Layout() {
           </PageBoundary>
         </main>
       </div>
-      <nav className="mbar" aria-label={t("menu")}>
+      <nav className="mbar glass" aria-label={t("menu")}>
         {items
           .filter((i) => i.mobile)
           .map((item) => (

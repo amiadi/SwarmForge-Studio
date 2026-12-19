@@ -5,9 +5,10 @@ import "./styles.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
-import { applyTheme, loadTheme } from "./shell/theme";
+import { applyTheme, applyTransparency, loadTheme, loadTransparency } from "./shell/theme";
 
 applyTheme(loadTheme());
+applyTransparency(loadTransparency());
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

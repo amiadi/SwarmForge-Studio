@@ -1,26 +1,40 @@
-/* The approved mock-up's calm warm-gray style (stage 1), light and dark,
-   right to left by default. Colors follow the device unless the user
-   picks one (html[data-theme]). */
+/* The design language approved in December 2026: stage 1's calm warm-gray
+   style with a glass layer for navigation, light and dark, right to left
+   by default. Colors follow the device unless the user picks one
+   (html[data-theme]). Every text color here meets WCAG AA (4.5:1) on
+   --bg, --panel and --soft, and --edge meets 3:1 for the borders of
+   fields and buttons (WCAG 1.4.11); src/contrast.test.ts checks both. */
 :root {
   color-scheme: light dark;
-  --bg: light-dark(#f7f6f3, #191917);
-  --panel: light-dark(#fff, #21211e);
-  --side: light-dark(#efeee9, #1d1d1b);
-  --sink: light-dark(#6f6b64, #949089);
+  --bg: light-dark(#f5f4f0, #121211);
+  --panel: light-dark(#fff, #1c1c1a);
+  --side: light-dark(#efeee9, #181817);
+  --sink: light-dark(#6b675f, #9c988f);
   --son: light-dark(#e3e1d9, #2c2c29);
-  --ink: light-dark(#1d1c1a, #ecebe7);
-  --mut: light-dark(#5f5c56, #a8a49c);
-  --line: light-dark(#e6e3dc, #2e2d29);
+  --ink: light-dark(#191917, #edebe6);
+  --mut: light-dark(#55524c, #b3afa7);
+  /* Lines that only separate things; a control's own border is --edge. */
+  --line: light-dark(#e4e1da, #2d2c28);
+  --edge: light-dark(#918c84, #75716a);
   --acc: light-dark(#0b6b5b, #5fd3b3);
-  --acci: light-dark(#fff, #0b2c25);
-  --soft: light-dark(#f1efea, #2a2a27);
-  --okb: light-dark(#dff3e6, #163a2a);
+  --acci: light-dark(#fff, #08251f);
+  --soft: light-dark(#f0eee9, #252522);
+  --okb: light-dark(#dff2e6, #153826);
   --okt: light-dark(#1d5e36, #9be3b3);
-  --ptb: light-dark(#fff1cf, #3a2f12);
-  --ptt: light-dark(#7a5300, #f2cd77);
-  --ndb: light-dark(#ffe2dc, #45201a);
-  --ndt: light-dark(#9c2a17, #ffb3a6);
+  --ptb: light-dark(#fbefd9, #3a2e12);
+  --ptt: light-dark(#8a5300, #f2cd77);
+  --ndb: light-dark(#fce5e0, #43201a);
+  --ndt: light-dark(#a1301c, #ffb3a6);
+  --inb: light-dark(#e4ebfb, #1b2747);
+  --int: light-dark(#2648a6, #a9c2ff);
+  /* Glass: only for the navigation and command layer, never under long
+     text. 0.9 keeps --ink and --mut at 4.5:1 over the worst content that
+     can pass beneath; the blur is only for the look. */
+  --glass: light-dark(rgb(255 255 255 / 0.9), rgb(28 28 26 / 0.9));
+  --blur: 16px;
+  --shadow: 0 1px 2px light-dark(rgb(25 25 23 / 0.05), rgb(0 0 0 / 0.3)), 0 8px 28px light-dark(rgb(25 25 23 / 0.06), rgb(0 0 0 / 0.35));
   --r: 10px;
+  --r-card: 16px;
   --font: Assistant, Arial, sans-serif;
   --mono: ui-monospace, Menlo, Consolas, monospace;
 }
@@ -51,7 +65,7 @@ button { cursor: pointer; }
 .sw:hover { background: var(--son); }
 .sw small { display: block; font-weight: 400; color: var(--mut); font-size: 12px; }
 .lg { width: 28px; height: 28px; border-radius: 8px; background: var(--acc); color: var(--acci); display: grid; place-items: center; font-size: 13px; font-weight: 700; flex: none; }
-.find { display: flex; align-items: center; gap: 8px; width: 100%; border: 1px solid var(--line); background: var(--panel); border-radius: var(--r); padding: 0 10px; min-height: 38px; color: var(--mut); margin: 6px 0 10px; font-size: 14px; }
+.find { display: flex; align-items: center; gap: 8px; width: 100%; border: 1px solid var(--edge); background: var(--panel); border-radius: var(--r); padding: 0 10px; min-height: 38px; color: var(--mut); margin: 6px 0 10px; font-size: 14px; }
 .find kbd { margin-inline-start: auto; font-family: var(--font); font-size: 12px; border: 1px solid var(--line); border-radius: 5px; padding: 0 5px; }
 .grp { font-size: 12px; font-weight: 600; padding: 12px 10px 4px; color: var(--sink); opacity: 0.85; }
 .side a { display: flex; align-items: center; gap: 10px; color: var(--sink); text-decoration: none; padding: 0 10px; border-radius: var(--r); min-height: 36px; font-size: 14px; }
@@ -64,7 +78,7 @@ button { cursor: pointer; }
 .me { margin-top: auto; display: flex; align-items: center; gap: 10px; padding: 10px; border-top: 1px solid var(--line); color: var(--ink); font-size: 14px; position: relative; }
 .me .who { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .av { width: 30px; height: 30px; border-radius: 50%; background: var(--soft); border: 1px solid var(--line); display: grid; place-items: center; font-weight: 700; font-size: 13px; flex: none; }
-.iconbtn { border: 1px solid var(--line); background: var(--panel); border-radius: var(--r); min-height: 32px; min-width: 32px; display: grid; place-items: center; }
+.iconbtn { border: 1px solid var(--edge); background: var(--panel); border-radius: var(--r); min-height: 32px; min-width: 32px; display: grid; place-items: center; }
 
 main { padding-bottom: 90px; }
 .wrap { max-width: 1120px; margin: 0 auto; padding: 22px 28px; }
@@ -72,7 +86,7 @@ main { padding-bottom: 90px; }
 .crumb a { color: var(--mut); }
 .head { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: flex-end; justify-content: space-between; margin-bottom: 18px; }
 .head p { color: var(--mut); margin-top: 4px; }
-.panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 16px; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-card); padding: 16px; box-shadow: var(--shadow); }
 .panel + .panel, .stack > * + * { margin-top: 12px; }
 .panel h2 { margin-bottom: 10px; }
 .grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); }
@@ -82,7 +96,7 @@ main { padding-bottom: 90px; }
 .stat span { color: var(--mut); font-size: 13px; }
 a.card { color: inherit; text-decoration: none; display: block; }
 a.card:hover { border-color: var(--acc); }
-.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px; padding: 0 14px; border-radius: var(--r); border: 1px solid var(--line); background: var(--panel); font-weight: 600; font-size: 14px; text-decoration: none; color: var(--ink); }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px; padding: 0 14px; border-radius: var(--r); border: 1px solid var(--edge); background: var(--panel); font-weight: 600; font-size: 14px; text-decoration: none; color: var(--ink); }
 .btn.pri { background: var(--acc); border-color: var(--acc); color: var(--acci); }
 .btn.danger { color: var(--ndt); border-color: var(--ndt); }
 .btn.sm { min-height: 30px; padding: 0 10px; font-size: 13px; }
@@ -103,7 +117,7 @@ button.lk { background: none; border: 0; padding: 0; cursor: pointer; color: var
 button.lk:hover { text-decoration: underline; }
 label.l { display: block; font-weight: 600; font-size: 13px; margin-bottom: 5px; }
 .hint { color: var(--mut); font-size: 12px; margin-top: 4px; }
-.in { width: 100%; border: 1px solid var(--line); border-radius: var(--r); padding: 8px 10px; background: var(--bg); font-size: 16px; min-height: 40px; }
+.in { width: 100%; border: 1px solid var(--edge); border-radius: var(--r); padding: 8px 10px; background: var(--bg); font-size: 16px; min-height: 40px; }
 textarea.in { min-height: 90px; resize: vertical; }
 /* Free text: each line takes the direction of its own first letter, so a
    Hebrew line and an English line in one box both read right. */
@@ -112,7 +126,7 @@ textarea.in[dir="auto"], .prose { unicode-bidi: plaintext; text-align: start; }
 .f2 { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip { border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; font-size: 13px; background: var(--soft); display: inline-flex; gap: 6px; align-items: center; }
-label.chip { cursor: pointer; }
+label.chip { cursor: pointer; border-color: var(--edge); }
 label.chip input { margin: 0; }
 .chip.no { opacity: 0.55; text-decoration: line-through; }
 .badge { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 1px 9px; font-size: 12px; font-weight: 600; white-space: nowrap; }
@@ -125,7 +139,7 @@ label.chip input { margin: 0; }
 .note { display: flex; gap: 10px; align-items: flex-start; padding: 9px 12px; border-radius: var(--r); margin-bottom: 16px; font-size: 14px; border: 1px solid var(--line); background: var(--soft); }
 .note.bad { background: var(--ndb); color: var(--ndt); border-color: transparent; }
 .note.good { background: var(--okb); color: var(--okt); border-color: transparent; }
-.seg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
+.seg { display: inline-flex; border: 1px solid var(--edge); border-radius: var(--r); overflow: hidden; }
 .seg button { border: 0; background: var(--panel); min-height: 34px; padding: 0 12px; font-size: 13px; }
 .seg button[aria-pressed="true"] { background: var(--acc); color: var(--acci); }
 .agent { border: 1px solid var(--line); border-radius: var(--r); padding: 12px; margin-bottom: 10px; background: var(--bg); }
@@ -150,7 +164,7 @@ td a { color: inherit; }
 .center .panel { width: min(100%, 420px); text-align: center; }
 
 .palette { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.35); z-index: 50; display: flex; align-items: flex-start; justify-content: center; padding: 12vh 14px; }
-.palette .box { width: min(100%, 560px); background: var(--panel); border: 1px solid var(--line); border-radius: calc(var(--r) + 4px); box-shadow: 0 20px 60px rgba(0, 0, 0, 0.25); overflow: hidden; }
+.palette .box { width: min(100%, 560px); background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-card); box-shadow: 0 20px 60px rgba(0, 0, 0, 0.25); overflow: hidden; }
 .palette input { width: 100%; border: 0; border-bottom: 1px solid var(--line); background: transparent; padding: 14px 16px; font-size: 16px; outline: none; }
 .palette ul { list-style: none; margin: 0; padding: 6px; max-height: 50vh; overflow-y: auto; }
 .palette li button { display: flex; gap: 10px; justify-content: space-between; width: 100%; border: 0; background: none; text-align: start; padding: 9px 10px; border-radius: var(--r); font-size: 14px; }
@@ -177,12 +191,26 @@ td a { color: inherit; }
   .cols { grid-template-columns: minmax(0, 1fr); }
   .kv { grid-template-columns: minmax(0, 1fr); }
   .hide-s { display: none; }
-  .mbar { display: flex; position: fixed; bottom: 12px; inset-inline: 12px; z-index: 35; background: light-dark(rgba(255, 255, 255, 0.92), rgba(33, 33, 30, 0.94)); border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.18); padding: 6px; justify-content: space-around; }
+  .mbar { display: flex; position: fixed; bottom: 12px; inset-inline: 12px; z-index: 35; background: var(--panel); border: 1px solid var(--line); border-radius: 20px; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.18); padding: 6px; justify-content: space-around; }
   .mbar a, .mbar button { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; border: 0; background: none; color: var(--mut); font-size: 11px; text-decoration: none; min-height: 48px; justify-content: center; border-radius: 12px; }
   .mbar .active { color: var(--acc); font-weight: 600; }
   .mbar svg { width: 20px; height: 20px; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* Glass surfaces (the phone's bottom bar and the search box now; the side
+   menu and top bars in the new navigation). Solid where the browser has no
+   backdrop blur, where the user turned transparency off (data-transparency,
+   the user menu), or where the device asks for less transparency or more
+   contrast: Safari and Firefox don't report the first, hence the switch. */
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  :root:not([data-transparency="off"]) .glass { background: var(--glass); -webkit-backdrop-filter: blur(var(--blur)) saturate(1.3); backdrop-filter: blur(var(--blur)) saturate(1.3); }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .glass { background: var(--panel) !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+}
+@media (prefers-contrast: more) { :root { --line: var(--edge); } }
+@media (forced-colors: active) { .glass { background: Canvas !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; } }
 .rel { position: relative; }
 .grow { flex: 1; }
 .seg.inmenu { margin: 0 8px 6px; display: flex; }
