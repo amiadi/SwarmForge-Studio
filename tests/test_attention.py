@@ -1,5 +1,6 @@
 """The home page's "needs you" list (`/v1/attention`, app/api/attention.py)."""
 
+import uuid
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -73,8 +74,8 @@ async def _key(factory, *, days, user_id="user-test", revoked=False):
             org_id=DEFAULT_TEST_ORG,
             user_id=user_id,
             name="ci",
-            prefix=f"sfk_{days}",
-            key_hash=f"h{days}{user_id}",
+            prefix=f"sfk_{uuid.uuid4().hex[:8]}",
+            key_hash=uuid.uuid4().hex,
             role="editor",
             expires_at=NOW + timedelta(days=days),
             revoked_at=NOW if revoked else None,
