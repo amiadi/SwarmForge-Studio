@@ -25,7 +25,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from temporalio.client import Client
 
-from app.api import api_key_owners
+from app.api import api_key_owners, signup, signup_guard
 from app.api import api_keys as api_key_store
 from app.api.auth import (
     SYSTEM_ADMIN_ROLE,
@@ -97,6 +97,23 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
                     get_session_factory(),
                     timedelta(minutes=settings.api_key_sweep_minutes),
                     timedelta(hours=settings.api_key_idle_hours),
+                )
+            )
+        )
+    # Removes sign-ups whose invitation nobody opened in time
+    # (app/api/signup_guard.py); only while sign-up is on.
+    if settings.signup_enabled and settings.signup_unverified_hours > 0:
+
+        async def user_state(user_id: str) -> str | None:
+            return await signup.user_state(settings, user_id)
+
+        async def remove(kind: str, user_id: str | None, org_id: str | None) -> bool:
+            return await signup.remove_unfinished(settings, kind, user_id, org_id)
+
+        tasks.append(
+            asyncio.create_task(
+                signup_guard.sweep_loop(
+                    get_session_factory(), settings, user_state=user_state, remove=remove
                 )
             )
         )

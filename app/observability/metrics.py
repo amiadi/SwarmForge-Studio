@@ -70,6 +70,11 @@ AUDIT_EVENTS = _meter.create_counter(
     unit="{event}",
     description="Audit events written, by action and outcome.",
 )
+SIGNUPS = _meter.create_counter(
+    "swarmforge.signups",
+    unit="{signup}",
+    description="Sign-ups (app/api/signup_guard.py), by kind, outcome and refusal reason.",
+)
 AUDIT_WRITE_FAILURES = _meter.create_counter(
     "swarmforge.audit.write_failures",
     unit="{event}",

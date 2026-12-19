@@ -90,3 +90,32 @@ def test_never_adopts_an_org_it_did_not_make():
 
     with _client(handler) as client, pytest.raises(ensure_signup.SignupSetupError):
         ensure_signup.ensure(client, None)
+
+
+def test_bot_protection_answers_reach_the_api(tmp_path):
+    a = answers(**ON)
+    a["signup"]["allowed_domains"] = ["example.com", "Acme.co.il"]
+    a["signup"]["blocked_domains"] = ["spam.example"]
+    a["signup"]["max_per_hour"] = 20
+    assert config.validate(a) == []
+    state = {**STATE, "signup": {"individuals_org_id": "org-ind"}}
+    env = render.compose_env(a, SECRETS, state, tmp_path, IMAGES)
+    assert env["SWARMFORGE_SIGNUP_ALLOWED_DOMAINS"] == "example.com,Acme.co.il"
+    assert env["SWARMFORGE_SIGNUP_BLOCKED_DOMAINS"] == "spam.example"
+    assert env["SWARMFORGE_SIGNUP_MAX_PER_HOUR"] == "20"
+    assert render.signup_values(a, state)["maxPerHour"] == 20
+    # Defaults when the answers leave them out.
+    env = render.compose_env(answers(**ON), SECRETS, state, tmp_path, IMAGES)
+    assert env["SWARMFORGE_SIGNUP_ALLOWED_DOMAINS"] == ""
+    assert env["SWARMFORGE_SIGNUP_MAX_PER_HOUR"] == "50"
+
+
+def test_bot_protection_answers_are_checked():
+    a = answers(**ON)
+    a["signup"]["allowed_domains"] = ["not a domain"]
+    a["signup"]["blocked_domains"] = "spam.example"
+    a["signup"]["max_per_hour"] = -1
+    errors = config.validate(a)
+    assert any("signup.allowed_domains" in e for e in errors)
+    assert any("signup.blocked_domains" in e for e in errors)
+    assert any("signup.max_per_hour" in e for e in errors)

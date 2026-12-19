@@ -235,8 +235,11 @@ guide](../deployment/test-idp.md).
 by default), people create their own account from the sign-in page:
 alone, working in their personal space, or with a new organization they
 are the first admin of. They accept the terms and the privacy notice,
-and Zitadel emails them a link to choose a password. See [the sign-up
-guide](../deployment/signup.md).
+and Zitadel emails them a link to choose a password. Bots are kept out
+by a small puzzle the page solves, limits per address, email and domain,
+a block on throwaway mail, the removal of sign-ups nobody finished within
+a day, and a Grafana alert; an outside check (Turnstile or reCAPTCHA) is
+optional. See [the sign-up guide](../deployment/signup.md).
 
 Settings the API doesn't cover (for example the text of invitation
 emails) stay in Zitadel's console at `https://auth.<domain>/ui/console`.

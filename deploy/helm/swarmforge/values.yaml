@@ -123,6 +123,12 @@ api:
     termsUrl: ""
     privacyUrl: ""
     termsVersion: "1"
+    # Bot protection: comma-separated email domains allowed (empty: any)
+    # and refused (besides the built-in throwaway-mail list), and the
+    # most sign-ups an hour for the whole server (0: no hourly cap).
+    allowedDomains: ""
+    blockedDomains: ""
+    maxPerHour: 50
   resources: {}
 worker:
   replicas: 1

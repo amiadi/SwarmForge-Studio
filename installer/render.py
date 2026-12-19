@@ -68,10 +68,13 @@ def signup_env(answers: dict, state: dict) -> dict[str, str]:
         "SWARMFORGE_TERMS_URL": (signup.get("terms_url") or "") if on else "",
         "SWARMFORGE_PRIVACY_URL": (signup.get("privacy_url") or "") if on else "",
         "SWARMFORGE_TERMS_VERSION": str(signup.get("terms_version") or "1"),
+        "SWARMFORGE_SIGNUP_ALLOWED_DOMAINS": ",".join(signup.get("allowed_domains") or []),
+        "SWARMFORGE_SIGNUP_BLOCKED_DOMAINS": ",".join(signup.get("blocked_domains") or []),
+        "SWARMFORGE_SIGNUP_MAX_PER_HOUR": str(signup.get("max_per_hour", 50)),
     }
 
 
-def signup_values(answers: dict, state: dict) -> dict[str, str | bool]:
+def signup_values(answers: dict, state: dict) -> dict[str, str | bool | int]:
     env = signup_env(answers, state)
     return {
         "enabled": env["SWARMFORGE_SIGNUP_ENABLED"] == "true",
@@ -80,6 +83,9 @@ def signup_values(answers: dict, state: dict) -> dict[str, str | bool]:
         "termsUrl": env["SWARMFORGE_TERMS_URL"],
         "privacyUrl": env["SWARMFORGE_PRIVACY_URL"],
         "termsVersion": env["SWARMFORGE_TERMS_VERSION"],
+        "allowedDomains": env["SWARMFORGE_SIGNUP_ALLOWED_DOMAINS"],
+        "blockedDomains": env["SWARMFORGE_SIGNUP_BLOCKED_DOMAINS"],
+        "maxPerHour": int(env["SWARMFORGE_SIGNUP_MAX_PER_HOUR"]),
     }
 
 

@@ -1003,6 +1003,14 @@ class SwarmDirectoryEntry(BaseModel):
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
+class SignupCaptchaRead(BaseModel):
+    """An outside check the page shows (when the system admin turned one
+    on): which one, and its public site key."""
+
+    provider: Literal["turnstile", "recaptcha"]
+    site_key: str
+
+
 class SignupInfoRead(BaseModel):
     """What the sign-up page offers: no kinds means sign-up is closed."""
 
@@ -1011,6 +1019,27 @@ class SignupInfoRead(BaseModel):
     terms_url: str | None = None
     privacy_url: str | None = None
     terms_version: str
+    captcha: SignupCaptchaRead | None = None
+
+
+class SignupChallengeRead(BaseModel):
+    """A proof-of-work puzzle for the page: find the number from 0 to
+    `maxnumber` whose SHA-256(salt + number) is `challenge`, and send it
+    back with the rest as the sign-up's `proof`."""
+
+    algorithm: Literal["SHA-256"]
+    challenge: str
+    salt: str
+    signature: str
+    maxnumber: int
+
+
+class SignupProof(BaseModel):
+    algorithm: str = Field(max_length=20)
+    challenge: str = Field(max_length=128)
+    salt: str = Field(max_length=200)
+    signature: str = Field(max_length=128)
+    number: int = Field(ge=0, le=100_000_000)
 
 
 class SignupCreate(BaseModel):
@@ -1024,6 +1053,10 @@ class SignupCreate(BaseModel):
     accept_terms: bool
     accept_privacy: bool
     terms_version: str = Field(min_length=1, max_length=40)
+    # The solved puzzle from GET /v1/signup/challenge.
+    proof: SignupProof | None = None
+    # The outside check's token, when one is on.
+    captcha_token: str | None = Field(default=None, max_length=4096)
 
     @field_validator("email")
     @classmethod

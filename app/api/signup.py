@@ -249,3 +249,55 @@ async def _forget_user(people: zitadel_members.ZitadelMembers, user_id: str) -> 
         await people.delete_user(user_id)
     except Exception:
         logger.error("sign-up: could not delete half-made user %s", user_id, exc_info=True)
+
+
+# --- sign-ups nobody finished (app/api/signup_guard.py sweep) -----------------
+
+
+async def user_state(
+    settings: Settings, user_id: str, transport: httpx.AsyncBaseTransport | None = None
+) -> str | None:
+    """The account's Zitadel state ("initial" until its invitation is
+    opened), or None when it's gone."""
+    lookup_org = settings.signup_individuals_org_id or settings.system_admin_org_id() or ""
+    people = zitadel_members.ZitadelMembers(settings, lookup_org, transport=transport)
+    return await people.user_state(user_id)
+
+
+async def remove_unfinished(
+    settings: Settings,
+    kind: str,
+    user_id: str | None,
+    org_id: str | None,
+    *,
+    admin: ZitadelAdmin | None = None,
+    members_transport: httpx.AsyncBaseTransport | None = None,
+) -> bool:
+    """Removes a sign-up whose invitation nobody opened: the organization
+    it made (with the account in it), or the individual account. Written
+    to the audit log of the space it made. An organization someone else
+    has since joined is kept (False)."""
+    from app.security.audit import ACTOR_SYSTEM, record_event
+
+    if kind == ORG and org_id:
+        people = zitadel_members.ZitadelMembers(settings, org_id, transport=members_transport)
+        everyone = await people.list_members() + await people.without_access()
+        if any(m.user_id != user_id for m in everyone):
+            return False
+        await (admin or ZitadelAdmin(settings)).delete_org(org_id)
+    elif user_id:
+        org = str(settings.signup_individuals_org_id or "")
+        await zitadel_members.ZitadelMembers(
+            settings, org, transport=members_transport
+        ).delete_user(user_id)
+    else:
+        return False
+    await record_event(
+        org_id=org_id or f"personal:{user_id}",
+        action="signup.expired",
+        actor_type=ACTOR_SYSTEM,
+        resource_type="org" if kind == ORG else "user",
+        resource_id=org_id if kind == ORG else user_id,
+        details={"reason": "the invitation wasn't opened in time"},
+    )
+    return True

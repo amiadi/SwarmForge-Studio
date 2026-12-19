@@ -35,6 +35,9 @@ SSLMODES = ("disable", "require", "verify-ca", "verify-full")
 # resolution. Not 5353 either: that's mDNS (Avahi) on many Linux hosts.
 K8S_DNS_LAN_PORT = 5354
 
+# An email domain, as in the answers' sign-up lists.
+_DOMAIN = re.compile(r"(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}")
+
 DEFAULTS: dict[str, Any] = {
     "target": None,  # compose | swarm | k3s | kubernetes (detected and asked)
     "host_ip": None,  # this host's address the hostnames point at (detected)
@@ -146,6 +149,13 @@ DEFAULTS: dict[str, Any] = {
         "terms_url": None,
         "privacy_url": None,
         "terms_version": "1",
+        # Bot protection (app/api/signup_guard.py): only these email
+        # domains may sign up (empty: any), these may not (on top of the
+        # built-in throwaway-mail list), and at most this many sign-ups
+        # an hour for the whole server.
+        "allowed_domains": [],
+        "blocked_domains": [],
+        "max_per_hour": 50,
     },
     "org_sign_in": {
         # Zitadel won't call private addresses (10.x, 172.16-31.x,
@@ -402,6 +412,18 @@ def validate(answers: dict) -> list[str]:
         need(
             bool(re.fullmatch(r"[A-Za-z0-9._-]{1,40}", version)),
             "signup.terms_version must be a short version label, like 1 or 2026-12",
+        )
+        for key in ("allowed_domains", "blocked_domains"):
+            domains = signup.get(key) or []
+            need(
+                isinstance(domains, list)
+                and all(isinstance(d, str) and _DOMAIN.fullmatch(d.lower()) for d in domains),
+                f"signup.{key} must be a list of email domains, like example.com",
+            )
+        per_hour = signup.get("max_per_hour", 50)
+        need(
+            isinstance(per_hour, int) and not isinstance(per_hour, bool) and per_hour >= 0,
+            "signup.max_per_hour must be a whole number (0: no hourly cap)",
         )
     nets = (answers.get("org_sign_in") or {}).get("internal_networks") or []
     if not isinstance(nets, list):

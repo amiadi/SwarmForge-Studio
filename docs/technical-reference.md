@@ -519,7 +519,23 @@ treats its people as belonging to no org, `auth.home_org`) or a new org
 its first admin), and has Zitadel email the invitation. An address that
 already has an account gets the same 202 and nothing happens. Needs email
 mode, both service accounts, and the terms and privacy addresses.
-Limited per caller address and per server.
+
+Bot protection (`app/api/signup_guard.py`), in this order on each POST:
+a proof-of-work answer to a puzzle from `GET /v1/signup/challenge`
+(ALTCHA scheme: SHA-256(salt + number) = challenge, HMAC-SHA-256
+signature with a key derived from the secrets key ring, expiry in the
+salt; spent once, table `used_signup_challenges`), an optional Turnstile
+or reCAPTCHA token verified server-side, the email domain (built-in
+disposable list `app/api/data/disposable_domains.txt`,
+`SWARMFORGE_SIGNUP_BLOCKED_DOMAINS`, `SWARMFORGE_SIGNUP_ALLOWED_DOMAINS`),
+then limits counted in `signup_attempts` (migration 0016: per caller
+address and server per hour, per email address per day, per domain per
+hour; email and address stored only as keyed hashes). Refused attempts
+only add to `swarmforge_signups_total`. A loop in the API's lifespan
+(`SWARMFORGE_SIGNUP_SWEEP_MINUTES`) deletes sign-ups still in Zitadel
+state `initial` after `SWARMFORGE_SIGNUP_UNVERIFIED_HOURS`, the org with
+them unless someone else joined it (audit `signup.expired`). Grafana rule
+`swarmforge-signup-burst`.
 
 ### Org members (`/v1/members`)
 

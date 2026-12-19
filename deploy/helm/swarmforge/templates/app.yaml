@@ -102,6 +102,12 @@ spec:
               value: {{ .Values.api.signup.privacyUrl | quote }}
             - name: SWARMFORGE_TERMS_VERSION
               value: {{ .Values.api.signup.termsVersion | quote }}
+            - name: SWARMFORGE_SIGNUP_ALLOWED_DOMAINS
+              value: {{ .Values.api.signup.allowedDomains | quote }}
+            - name: SWARMFORGE_SIGNUP_BLOCKED_DOMAINS
+              value: {{ .Values.api.signup.blockedDomains | quote }}
+            - name: SWARMFORGE_SIGNUP_MAX_PER_HOUR
+              value: {{ .Values.api.signup.maxPerHour | toString | quote }}
             - name: SWARMFORGE_PLATFORM_ORG_ID
               value: {{ .Values.api.platformOrgId | quote }}
             - name: SWARMFORGE_WEB_CLIENT_ID

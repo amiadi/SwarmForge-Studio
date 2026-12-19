@@ -108,6 +108,31 @@ class Settings(BaseSettings):
     privacy_url: str | None = None
     terms_version: str = "1"
     signup_rate_limit_per_minute: int = 5
+    # Bot protection (app/api/signup_guard.py, docs/deployment/signup.md).
+    # Proof of work: the browser searches up to this many SHA-256 hashes
+    # (about a second at the default).
+    signup_pow_max_number: int = 200_000
+    signup_pow_minutes: int = 10
+    # Limits, counted in the database so they hold across API replicas.
+    signup_max_per_hour: int = 50
+    signup_max_per_ip_per_hour: int = 10
+    signup_max_per_email_per_day: int = 3
+    signup_max_per_domain_per_hour: int = 20
+    # Domains (comma-separated). Allowed, when set: only those may sign
+    # up (subdomains too). Blocked: added to the built-in list of
+    # throwaway-mail domains (app/api/data/disposable_domains.txt).
+    signup_allowed_domains: str = ""
+    signup_blocked_domains: str = ""
+    # A sign-up whose invitation nobody opened is removed after this many
+    # hours (the account, and the org it made); 0 keeps them.
+    signup_unverified_hours: int = 24
+    signup_sweep_minutes: int = 60
+    # Optional extra check by an outside service, besides the proof of
+    # work: "turnstile" (Cloudflare) or "recaptcha" (Google). Both send
+    # the person's browser to that company; off by default.
+    signup_captcha: str = ""
+    signup_captcha_site_key: str | None = None
+    signup_captcha_secret_path: str | None = None
 
     # Zitadel's address as people's browsers reach it, when it differs
     # from the issuer the API uses (the dev stack's issuer is localhost;

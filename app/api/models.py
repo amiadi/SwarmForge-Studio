@@ -280,6 +280,49 @@ class RunEvent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+class SignupAttempt(Base):
+    """One sign-up sent to POST /v1/signup (migration 0016), for its
+    limits and for removing accounts nobody finished (app/api/
+    signup_guard.py). Not the address itself: an HMAC of it (same address,
+    same value) and its domain, and an HMAC of the caller's address.
+
+    `outcome`: "created", "existing" (the address had an account; nothing
+    was made) or "failed" (Zitadel). Refused attempts are only counted in
+    the `swarmforge_signups_total` metric. For "created", `user_id`/`org_id` are what was made,
+    `verified_at` when the person opened the invitation and `removed_at`
+    when an unfinished sign-up was removed.
+    """
+
+    __tablename__ = "signup_attempts"
+    __table_args__ = (
+        Index("ix_signup_attempts_created_at", "created_at"),
+        Index("ix_signup_attempts_email_hash", "email_hash"),
+        Index("ix_signup_attempts_domain", "domain"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid_str)
+    kind: Mapped[str] = mapped_column(String(20))
+    email_hash: Mapped[str] = mapped_column(String(64))
+    domain: Mapped[str] = mapped_column(String(255))
+    ip_hash: Mapped[str | None] = mapped_column(String(64), default=None)
+    outcome: Mapped[str] = mapped_column(String(20))
+    user_id: Mapped[str | None] = mapped_column(String(255), default=None)
+    org_id: Mapped[str | None] = mapped_column(String(255), default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+
+
+class UsedSignupChallenge(Base):
+    """A proof-of-work challenge already spent on a sign-up (migration
+    0016), so one solution can't be sent twice. Kept until it expires."""
+
+    __tablename__ = "used_signup_challenges"
+
+    challenge: Mapped[str] = mapped_column(String(64), primary_key=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class RunUsage(Base):
     """One model call of a run: which model, its tokens and its estimated
     cost (migration 0015). Written next to the call's `model_response`

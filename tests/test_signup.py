@@ -299,11 +299,14 @@ async def test_terms_must_be_accepted(api_client):
     assert resp.status_code == 422
 
 
-async def test_a_sign_up_is_accepted_and_logged(api_client, monkeypatch, sqlite_session_factory):
+async def test_a_sign_up_is_accepted_and_logged(
+    api_client, monkeypatch, sqlite_session_factory, settings
+):
     async def fake_sign_up(settings, **kwargs):
         return signup.SignupResult(kind="org", user_id="u-9", org_id="org-9")
 
     monkeypatch.setattr(signup, "sign_up", fake_sign_up)
+    monkeypatch.setattr(signup_router, "get_settings", lambda: settings)
     resp = await api_client.post(
         "/v1/signup",
         json={
@@ -314,7 +317,8 @@ async def test_a_sign_up_is_accepted_and_logged(api_client, monkeypatch, sqlite_
             "org_name": "Acme",
             "accept_terms": True,
             "accept_privacy": True,
-            "terms_version": "1",
+            "terms_version": "3",
+            "proof": await solved_proof(api_client),
         },
     )
     assert resp.status_code == 202
@@ -322,13 +326,28 @@ async def test_a_sign_up_is_accepted_and_logged(api_client, monkeypatch, sqlite_
 
     from sqlalchemy import select
 
+    from app.api.models import SignupAttempt
     from app.security.models import AuditEvent
 
     async with sqlite_session_factory() as session:
         events = (await session.scalars(select(AuditEvent))).all()
+        attempts = (await session.scalars(select(SignupAttempt))).all()
     signed = [e for e in events if e.action == "signup.org"]
     assert len(signed) == 1
     assert signed[0].org_id == "org-9" and signed[0].actor_id == "u-9"
+    # The attempt is kept for the limits and the cleanup, without the address.
+    assert [(a.outcome, a.user_id, a.org_id) for a in attempts] == [("created", "u-9", "org-9")]
+    assert attempts[0].domain == "b.example" and "a@b" not in attempts[0].email_hash
+
+
+async def solved_proof(api_client) -> dict:
+    """What the sign-up page does before it sends the form."""
+    from app.api import signup_guard
+
+    resp = await api_client.get("/v1/signup/challenge")
+    assert resp.status_code == 200, resp.text
+    made = signup_guard.Challenge(**resp.json())
+    return {**resp.json(), "number": signup_guard.solve(made)}
 
 
 def test_router_is_registered():
