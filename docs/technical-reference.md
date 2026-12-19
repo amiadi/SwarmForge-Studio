@@ -83,7 +83,17 @@ dropped connections): up to 5 attempts with exponential backoff (1s, 2s,
 malformed request, a missing credential field, an unregistered tool or
 router, `max_tool_rounds` exhausted — are raised as non-retryable
 (`app/durable/errors.py`), so the run reports them on the first attempt
-instead of after the whole retry budget. Agents are
+instead of after the whole retry budget. A retried turn whose agent has a tool
+that writes to another service (`external_write`, such as `email_send`)
+doesn't start over: the activity keeps a journal of the turn
+(`app/durable/turn_journal.py`, table `turn_checkpoints`, migration
+0014), saved right before and right after each such write, and a retry
+carries on after the last write, so it isn't sent twice. A write that
+started and was never confirmed finished (the worker stopped in between)
+stops the turn with a non-retryable `WriteOutcomeUnknown` instead of
+running again. The journal holds the turn's messages after the system
+prompt and the task, encrypted with the key ring, and is deleted when the
+turn finishes. Agents are
 described as `SwarmAgentConfig` (`tool_names`, not `ToolSpec`s — a tool's
 handler is a Python callable and can't cross Temporal's serialization
 boundary); call `app.tools.register_tool(...)` for each tool before
@@ -279,6 +289,7 @@ run), `attempt` (a retried turn's events have a higher attempt) and
 | `agent_finished` | `output`, `duration_ms` |
 | `agent_failed` | `error`, `error_type`, `retryable`, `duration_ms` |
 | `routed` | `next_agent` (null = the default next agent) |
+| `turn_resumed` | `round`, `pending_tool_calls`: a retried turn carrying on after its last write instead of starting over |
 
 Who can read them: whoever can read the run (its org's `viewer`s and up,
 or the one user of a personal scope). What they hold: never a credential,

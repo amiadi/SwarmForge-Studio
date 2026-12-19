@@ -279,6 +279,35 @@ class RunEvent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+class TurnCheckpoint(Base):
+    """Where an agent's turn stood after its last write to another
+    service (migration 0014), so a retry carries on from there instead of
+    sending the same mail or message again (app/durable/turn_journal.py).
+
+    One row per turn: a run's step number names the turn. `in_doubt`
+    holds the name of a write tool that started and was never confirmed
+    finished; a retry that finds it stops rather than call it again.
+    `encrypted_state` is the turn's messages after the system prompt and
+    the task, encrypted with the key ring like run events, since a tool
+    result can quote whatever it read. The row goes when the turn
+    finishes, and with its run.
+    """
+
+    __tablename__ = "turn_checkpoints"
+
+    run_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("runs.id", ondelete="CASCADE"), primary_key=True
+    )
+    step: Mapped[int] = mapped_column(Integer, primary_key=True)
+    org_id: Mapped[str] = mapped_column(String(255))
+    agent: Mapped[str | None] = mapped_column(String(200), default=None)
+    attempt: Mapped[int] = mapped_column(Integer, default=1)
+    round: Mapped[int] = mapped_column(Integer)
+    in_doubt: Mapped[str | None] = mapped_column(String(200), default=None)
+    encrypted_state: Mapped[str] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class ConnectionKind(str, enum.Enum):
     github = "github"
     slack = "slack"

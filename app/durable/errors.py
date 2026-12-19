@@ -6,7 +6,9 @@ failure — a provider's 429, a 5xx, a timeout, a dropped connection — but
 a waste of time (and, on a paid key, money) for one that will fail the
 same way every time: an invalid or revoked API key, a model name the
 provider doesn't know, a request the provider rejects as malformed, a
-missing credential field, or a tool/router name nobody registered.
+missing credential field, or a tool/router name nobody registered. Also a
+write to another service that an earlier attempt started and never
+confirmed (`WriteOutcomeUnknown`): retrying it could send it twice.
 
 `classify_activity_error` turns the second kind into a non-retryable
 `ApplicationError`, so the workflow sees the failure on the first attempt
@@ -17,7 +19,7 @@ possibly transient, never silently given up on.
 
 from temporalio.exceptions import ApplicationError
 
-from app.agents.turn import MaxToolRoundsExceeded
+from app.agents.turn import MaxToolRoundsExceeded, WriteOutcomeUnknown
 from app.security.tool_policy import ToolPolicyViolation
 
 PERMANENT_ERROR_TYPE = "PermanentActivityError"
@@ -40,7 +42,7 @@ def _http_status(exc: BaseException) -> int | None:
 def is_permanent_error(exc: BaseException) -> bool:
     if isinstance(exc, ApplicationError):
         return exc.non_retryable
-    if isinstance(exc, MaxToolRoundsExceeded | ToolPolicyViolation):
+    if isinstance(exc, MaxToolRoundsExceeded | ToolPolicyViolation | WriteOutcomeUnknown):
         return True
     status = _http_status(exc)
     if status is not None:

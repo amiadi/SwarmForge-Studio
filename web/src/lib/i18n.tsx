@@ -193,6 +193,10 @@ export const S = {
   ev_agent_finished: ["{agent} סיים", "{agent} finished"],
   ev_agent_failed: ["{agent} נכשל", "{agent} failed"],
   ev_routed: ["הבא בתור: {next}", "Next up: {next}"],
+  ev_turn_resumed: [
+    "{agent} המשיך מהמקום שבו עצר, בלי לשלוח שוב את מה שכבר נשלח",
+    "{agent} carried on where it stopped, without sending again what it already sent",
+  ],
   attempt: ["ניסיון {n}", "Attempt {n}"],
   startedBy: ["התחיל", "Started by"],
   you: ["את/ה", "You"],

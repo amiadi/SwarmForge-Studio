@@ -21,6 +21,9 @@ Event types (`type`) and what their `data` holds:
   by the same agent starting again with `attempt` one higher
 - `routed`: `next_agent` — a router's choice of who goes next (null
   means the default next agent)
+- `turn_resumed`: `round`, `pending_tool_calls` — a retried turn
+  carrying on after its last write to another service instead of starting
+  over (app/durable/turn_journal.py), so that write isn't sent again
 
 Every event also carries the agent's name, its step number in the run
 and the activity attempt, so a retried turn's events can be told apart
