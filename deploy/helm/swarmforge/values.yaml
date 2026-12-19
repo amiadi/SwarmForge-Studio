@@ -114,6 +114,21 @@ api:
   # a link for the admin to pass on). Empty: "email" when email.configure
   # is on, else "link". ./install.sh sets it.
   memberInvites: ""
+  # Sign-up (docs/deployment/signup.md): off unless turned on. The
+  # installer makes the individuals' org and sets its id.
+  signup:
+    enabled: false
+    kinds: ""
+    individualsOrgId: ""
+    termsUrl: ""
+    privacyUrl: ""
+    termsVersion: "1"
+    # Bot protection: comma-separated email domains allowed (empty: any)
+    # and refused (besides the built-in throwaway-mail list), and the
+    # most sign-ups an hour for the whole server (0: no hourly cap).
+    allowedDomains: ""
+    blockedDomains: ""
+    maxPerHour: 50
   resources: {}
 worker:
   replicas: 1

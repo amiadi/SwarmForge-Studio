@@ -76,7 +76,7 @@ until the next install; to keep one, save a copy in another folder.
 
 ## Alerts
 
-Ten alert rules come ready, in the **SwarmForge** folder of Grafana's
+Eleven alert rules come ready, in the **SwarmForge** folder of Grafana's
 alerting:
 
 | Rule | Fires when |
@@ -91,6 +91,7 @@ alerting:
 | Tools: calls are timing out | more than 5 tool calls timed out in 15 minutes, for 10 minutes |
 | Audit log: writes are failing | any audit write failed in the last 10 minutes |
 | Worker: tasks are waiting too long | p95 wait before a workflow task starts stays over 5 seconds for 10 minutes |
+| Sign-up: a burst of sign-ups | more than 30 sign-up attempts, accepted or refused, in 15 minutes |
 
 **Nothing is sent anywhere until you say where.** Open Grafana → Alerting →
 Contact points and set an address (email, Slack, a webhook, PagerDuty and

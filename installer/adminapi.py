@@ -67,7 +67,17 @@ def parse_result(output: str) -> dict:
         raise ValueError("the admin API step didn't print a result") from None
 
 
+# Sign-up's individuals' org (deploy/ensure_signup.py), made with the
+# admin API account's own token.
+SIGNUP_SHELL = (
+    "IFS= read -r ZITADEL_SEED_PAT || true; export ZITADEL_SEED_PAT; "
+    'exec python -m deploy.ensure_signup "$@"'
+)
+
+
 def shell(kind: str) -> str:
+    if kind == "signup":
+        return SIGNUP_SHELL
     return ZITADEL_SHELL if kind == "zitadel" else GRAFANA_SHELL
 
 

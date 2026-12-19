@@ -300,3 +300,32 @@ groups:
           summary: "Worker: tasks are waiting too long"
           description: "Workflow tasks waited more than 5 seconds before a worker picked them up. Add worker replicas."
         isPaused: false
+      - uid: swarmforge-signup-burst
+        title: "Sign-up: a burst of sign-ups"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: {from: 900, to: 0}
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 'sum(increase(swarmforge_signups_total[15m])) or vector(0)'
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: {type: gt, params: [30]}
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        labels:
+          severity: warning
+          service: swarmforge
+        annotations:
+          summary: "Sign-up: a burst of sign-ups"
+          description: "More than 30 sign-up attempts (accepted or refused) in 15 minutes. Check the API log for the reasons; a bot may be trying the form."
+        isPaused: false

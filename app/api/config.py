@@ -89,6 +89,51 @@ class Settings(BaseSettings):
     # hosted login at the issuer, /ui/v2/login/verify. Email mode: unset
     # means Zitadel's own invite page; set, the emailed link points here.
     zitadel_invite_url: str | None = None
+    # Sign-up (app/api/signup.py, docs/deployment/signup.md): people
+    # create their own account, alone ("individual") or with a new
+    # organization they're the first admin of ("org"). Off unless turned
+    # on. Needs Zitadel to email (member_invites "email"), the admin API
+    # account (zitadel_admin_token_path) and the member-management one.
+    signup_enabled: bool = False
+    # Which kinds may sign up, comma-separated: "individual", "org".
+    signup_kinds: str = "individual,org"
+    # The Zitadel org individuals' accounts live in (the installer makes
+    # it). They have no role there: they work in their personal space.
+    # Unset, individuals can't sign up.
+    signup_individuals_org_id: str | None = None
+    # The terms and privacy notice people accept when they sign up, and
+    # the version they accept (kept in the audit log). Unset addresses:
+    # nobody can sign up, since there's nothing to accept.
+    terms_url: str | None = None
+    privacy_url: str | None = None
+    terms_version: str = "1"
+    signup_rate_limit_per_minute: int = 5
+    # Bot protection (app/api/signup_guard.py, docs/deployment/signup.md).
+    # Proof of work: the browser searches up to this many SHA-256 hashes
+    # (about a second at the default).
+    signup_pow_max_number: int = 200_000
+    signup_pow_minutes: int = 10
+    # Limits, counted in the database so they hold across API replicas.
+    signup_max_per_hour: int = 50
+    signup_max_per_ip_per_hour: int = 10
+    signup_max_per_email_per_day: int = 3
+    signup_max_per_domain_per_hour: int = 20
+    # Domains (comma-separated). Allowed, when set: only those may sign
+    # up (subdomains too). Blocked: added to the built-in list of
+    # throwaway-mail domains (app/api/data/disposable_domains.txt).
+    signup_allowed_domains: str = ""
+    signup_blocked_domains: str = ""
+    # A sign-up whose invitation nobody opened is removed after this many
+    # hours (the account, and the org it made); 0 keeps them.
+    signup_unverified_hours: int = 24
+    signup_sweep_minutes: int = 60
+    # Optional extra check by an outside service, besides the proof of
+    # work: "turnstile" (Cloudflare) or "recaptcha" (Google). Both send
+    # the person's browser to that company; off by default.
+    signup_captcha: str = ""
+    signup_captcha_site_key: str | None = None
+    signup_captcha_secret_path: str | None = None
+
     # Zitadel's address as people's browsers reach it, when it differs
     # from the issuer the API uses (the dev stack's issuer is localhost;
     # scripts/dev_stack_up.sh sets this to its LAN address or domain).

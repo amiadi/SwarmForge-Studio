@@ -35,6 +35,9 @@ SSLMODES = ("disable", "require", "verify-ca", "verify-full")
 # resolution. Not 5353 either: that's mDNS (Avahi) on many Linux hosts.
 K8S_DNS_LAN_PORT = 5354
 
+# An email domain, as in the answers' sign-up lists.
+_DOMAIN = re.compile(r"(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}")
+
 DEFAULTS: dict[str, Any] = {
     "target": None,  # compose | swarm | k3s | kubernetes (detected and asked)
     "host_ip": None,  # this host's address the hostnames point at (detected)
@@ -134,6 +137,25 @@ DEFAULTS: dict[str, Any] = {
         # so Zitadel can reach the test Keycloak while every other private
         # address stays closed to it (org_sign_in below).
         "network": "172.31.250.0/28",
+    },
+    "signup": {
+        # People create their own account from the sign-in page: alone
+        # ("individual") or with a new organization they're the first
+        # admin of ("org"). Off unless turned on. Needs email (Zitadel
+        # must send the invitation) and the terms and privacy notice they
+        # accept. No payment. See docs/deployment/signup.md.
+        "enabled": False,
+        "kinds": ["individual", "org"],
+        "terms_url": None,
+        "privacy_url": None,
+        "terms_version": "1",
+        # Bot protection (app/api/signup_guard.py): only these email
+        # domains may sign up (empty: any), these may not (on top of the
+        # built-in throwaway-mail list), and at most this many sign-ups
+        # an hour for the whole server.
+        "allowed_domains": [],
+        "blocked_domains": [],
+        "max_per_hour": 50,
     },
     "org_sign_in": {
         # Zitadel won't call private addresses (10.x, 172.16-31.x,
@@ -373,6 +395,36 @@ def validate(answers: dict) -> list[str]:
         net_error = _openable_network(test_idp_network(answers), max_prefix=29)
         if net_error:
             errors.append(f"test_idp.network: {net_error}")
+    if signup_enabled(answers):
+        signup = answers.get("signup") or {}
+        kinds = signup.get("kinds") or []
+        need(
+            isinstance(kinds, list) and bool(kinds) and set(kinds) <= {"individual", "org"},
+            'signup.kinds must list "individual", "org" or both',
+        )
+        for key in ("terms_url", "privacy_url"):
+            need(
+                isinstance(signup.get(key), str)
+                and bool(re.fullmatch(r"https://[^\s]+", signup.get(key) or "")),
+                f"signup.{key} must be an https:// address when sign-up is on",
+            )
+        version = str(signup.get("terms_version") or "")
+        need(
+            bool(re.fullmatch(r"[A-Za-z0-9._-]{1,40}", version)),
+            "signup.terms_version must be a short version label, like 1 or 2026-12",
+        )
+        for key in ("allowed_domains", "blocked_domains"):
+            domains = signup.get(key) or []
+            need(
+                isinstance(domains, list)
+                and all(isinstance(d, str) and _DOMAIN.fullmatch(d.lower()) for d in domains),
+                f"signup.{key} must be a list of email domains, like example.com",
+            )
+        per_hour = signup.get("max_per_hour", 50)
+        need(
+            isinstance(per_hour, int) and not isinstance(per_hour, bool) and per_hour >= 0,
+            "signup.max_per_hour must be a whole number (0: no hourly cap)",
+        )
     nets = (answers.get("org_sign_in") or {}).get("internal_networks") or []
     if not isinstance(nets, list):
         errors.append("org_sign_in.internal_networks must be a list of addresses")
@@ -458,6 +510,18 @@ def auth_netloc(answers: dict) -> str:
 
 def grafana_url(answers: dict) -> str:
     return f"https://{grafana_host(answers)}{https_suffix(answers)}"
+
+
+def signup_enabled(answers: dict) -> bool:
+    """People may create their own account (app/api/signup.py)."""
+    return bool((answers.get("signup") or {}).get("enabled"))
+
+
+def signup_kinds(answers: dict) -> list[str]:
+    if not signup_enabled(answers):
+        return []
+    kinds = (answers.get("signup") or {}).get("kinds") or []
+    return [k for k in ("individual", "org") if k in kinds]
 
 
 def test_idp_enabled(answers: dict) -> bool:

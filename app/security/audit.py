@@ -106,6 +106,12 @@ async def _lock_org_chain(session: AsyncSession, org_id: str) -> None:
         )
 
 
+def _one_line(value: object) -> str:
+    """For the log: a value someone else may have chosen, on one line,
+    so it can't make up log entries of its own."""
+    return str(value).replace("\r", " ").replace("\n", " ")
+
+
 async def record_event(
     *,
     org_id: str,
@@ -170,10 +176,10 @@ async def record_event(
     AUDIT_WRITE_FAILURES.add(1, {"action": action})
     logger.error(
         "AUDIT WRITE FAILED: could not record %s (%s) for org %s: %s",
-        action,
-        outcome,
-        org_id,
-        last_error,
+        _one_line(action),
+        _one_line(outcome),
+        _one_line(org_id),
+        _one_line(last_error),
     )
     if raise_on_error and last_error is not None:
         raise last_error

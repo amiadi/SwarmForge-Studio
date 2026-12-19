@@ -237,6 +237,17 @@ services:
       # "email" once the installer has set up Zitadel's mail server
       # (answers "email"), else "link": invitations come back as a link.
       SWARMFORGE_MEMBER_INVITES: ${SWARMFORGE_MEMBER_INVITES:-link}
+      # Sign-up (answers "signup", docs/deployment/signup.md): off unless
+      # turned on; individuals' accounts live in the org the installer made.
+      SWARMFORGE_SIGNUP_ENABLED: ${SWARMFORGE_SIGNUP_ENABLED:-false}
+      SWARMFORGE_SIGNUP_KINDS: ${SWARMFORGE_SIGNUP_KINDS:-}
+      SWARMFORGE_SIGNUP_INDIVIDUALS_ORG_ID: ${SWARMFORGE_SIGNUP_INDIVIDUALS_ORG_ID:-}
+      SWARMFORGE_TERMS_URL: ${SWARMFORGE_TERMS_URL:-}
+      SWARMFORGE_PRIVACY_URL: ${SWARMFORGE_PRIVACY_URL:-}
+      SWARMFORGE_TERMS_VERSION: ${SWARMFORGE_TERMS_VERSION:-1}
+      SWARMFORGE_SIGNUP_ALLOWED_DOMAINS: ${SWARMFORGE_SIGNUP_ALLOWED_DOMAINS:-}
+      SWARMFORGE_SIGNUP_BLOCKED_DOMAINS: ${SWARMFORGE_SIGNUP_BLOCKED_DOMAINS:-}
+      SWARMFORGE_SIGNUP_MAX_PER_HOUR: ${SWARMFORGE_SIGNUP_MAX_PER_HOUR:-50}
       # Org member management (/v1/members) calls Zitadel as the service
       # account `swarmforge-members`, with a token the installer keeps in
       # <workdir>/zitadel-members/members.pat (deploy/ensure_members_account.py,

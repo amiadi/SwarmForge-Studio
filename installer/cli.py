@@ -456,6 +456,8 @@ def run_install(args: argparse.Namespace) -> int:
             restart_for.append("the shared sign-in settings")
         if ensure_admin_api(ui, target, answers, secrets, state, workdir):
             restart_for.append("the system admin API's tokens")
+        if ensure_signup(ui, target, answers, secrets, state, workdir):
+            restart_for.append("the sign-up settings")
         if restart_for:
             ui.info("Restarting the API with " + " and ".join(restart_for) + "...")
             target.deploy()
@@ -647,6 +649,46 @@ def ensure_admin_api(ui: UI, target, answers: dict, secrets: dict, state: dict, 
             ui, target, "grafana", password + "\n" + current + "\n", secrets, state, workdir
         )
     return changed
+
+
+def ensure_signup(ui: UI, target, answers: dict, secrets: dict, state: dict, workdir) -> bool:
+    """With individuals allowed to sign up, makes sure the Zitadel org
+    their accounts live in exists (deploy/ensure_signup.py) and keeps its
+    id. A failure here doesn't undo the install: individuals just can't
+    sign up until it works. Returns True when the API has to be given the
+    id."""
+    if "individual" not in config.signup_kinds(answers):
+        return False
+    ui.heading("Sign-up (the individuals' organization)")
+    token = secrets.get(adminapi.ZITADEL_SECRET_KEY, "")
+    if not token:
+        ui.warn(
+            "Individuals can't sign up yet: making their organization needs the system "
+            "admin API's Zitadel account, which isn't set up (see the warning above)."
+        )
+        return False
+    known = (state.get("signup") or {}).get("individuals_org_id", "")
+    args = ["--json"] + (["--org-id", known] if known else [])
+    result = target.run_admin_api_setup("signup", args, token + "\n")
+    progress = target.run.redact((result.stderr or "").strip())
+    if progress:
+        ui.say(progress)
+    try:
+        if result.returncode != 0:
+            raise ValueError("the sign-up step failed (see above)")
+        outcome = members.parse_result(result.stdout or "")
+        org_id = str(outcome["org_id"])
+    except (ValueError, KeyError) as exc:
+        ui.warn(str(exc))
+        ui.warn(
+            "Individuals can't sign up until this step works; organizations still can. "
+            "Fix the cause and run the installer again (docs/deployment/signup.md)."
+        )
+        return False
+    state["signup"] = {"individuals_org_id": org_id}
+    workdir.save_state(state)
+    ui.ok(f"Individuals who sign up are kept in organization {org_id}.")
+    return org_id != known
 
 
 def _admin_api_step(

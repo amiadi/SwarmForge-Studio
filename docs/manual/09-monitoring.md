@@ -17,8 +17,8 @@ your SwarmForge account (system administrators only). In Grafana's
 
 - three dashboards: **Service health**, **Runs, agents and models**,
   and **Temporal**;
-- ten alert rules, from "API: more than 5% of requests fail" to
-  "Worker: tasks are waiting too long".
+- eleven alert rules, from "API: more than 5% of requests fail" to
+  "Sign-up: a burst of sign-ups".
 
 No prompt, model output, tool argument, credential or user id is ever
 recorded in metrics, logs or traces.

@@ -55,6 +55,40 @@ def caddy_tls(answers: dict) -> str:
     return INTERNAL_CERT
 
 
+def signup_env(answers: dict, state: dict) -> dict[str, str]:
+    """The API's sign-up settings (app/api/signup.py)."""
+    signup = answers.get("signup") or {}
+    on = config.signup_enabled(answers)
+    return {
+        "SWARMFORGE_SIGNUP_ENABLED": "true" if on else "false",
+        "SWARMFORGE_SIGNUP_KINDS": ",".join(config.signup_kinds(answers)),
+        "SWARMFORGE_SIGNUP_INDIVIDUALS_ORG_ID": (
+            (state.get("signup") or {}).get("individuals_org_id", "") if on else ""
+        ),
+        "SWARMFORGE_TERMS_URL": (signup.get("terms_url") or "") if on else "",
+        "SWARMFORGE_PRIVACY_URL": (signup.get("privacy_url") or "") if on else "",
+        "SWARMFORGE_TERMS_VERSION": str(signup.get("terms_version") or "1"),
+        "SWARMFORGE_SIGNUP_ALLOWED_DOMAINS": ",".join(signup.get("allowed_domains") or []),
+        "SWARMFORGE_SIGNUP_BLOCKED_DOMAINS": ",".join(signup.get("blocked_domains") or []),
+        "SWARMFORGE_SIGNUP_MAX_PER_HOUR": str(signup.get("max_per_hour", 50)),
+    }
+
+
+def signup_values(answers: dict, state: dict) -> dict[str, str | bool | int]:
+    env = signup_env(answers, state)
+    return {
+        "enabled": env["SWARMFORGE_SIGNUP_ENABLED"] == "true",
+        "kinds": env["SWARMFORGE_SIGNUP_KINDS"],
+        "individualsOrgId": env["SWARMFORGE_SIGNUP_INDIVIDUALS_ORG_ID"],
+        "termsUrl": env["SWARMFORGE_TERMS_URL"],
+        "privacyUrl": env["SWARMFORGE_PRIVACY_URL"],
+        "termsVersion": env["SWARMFORGE_TERMS_VERSION"],
+        "allowedDomains": env["SWARMFORGE_SIGNUP_ALLOWED_DOMAINS"],
+        "blockedDomains": env["SWARMFORGE_SIGNUP_BLOCKED_DOMAINS"],
+        "maxPerHour": int(env["SWARMFORGE_SIGNUP_MAX_PER_HOUR"]),
+    }
+
+
 def compose_env(
     answers: dict, secrets: dict, state: dict, workdir: Path, images: dict
 ) -> dict[str, str]:
@@ -92,6 +126,7 @@ def compose_env(
         # The web interface's sign-in app (installer/sso.py).
         "SWARMFORGE_WEB_CLIENT_ID": sso.web_client_id(answers, state),
         "SWARMFORGE_MEMBER_INVITES": mailserver.member_invites(state),
+        **signup_env(answers, state),
         # The system tools' Zitadel project: the admin API grants a new
         # system admin there too (installer/adminapi.py).
         "SWARMFORGE_SYSTEM_PROJECT_ID": adminapi.system_project_id(state),
@@ -305,6 +340,7 @@ def helm_values(
             "platformOrgId": sso.platform_org_id(state),
             "webClientId": sso.web_client_id(answers, state),
             "memberInvites": mailserver.member_invites(state),
+            "signup": signup_values(answers, state),
         },
         "zitadel": {
             "seedPatExpires": state["seed_pat_expires"],

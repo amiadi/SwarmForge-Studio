@@ -427,24 +427,7 @@ class ZitadelMembers:
                         f"{email} is already a member (role {member.role}); change their role"
                     )
         else:
-            local = email.split("@", 1)[0]
-            new_user = await self._call(
-                "POST",
-                "/v2/users/human",
-                {
-                    "organization": {"orgId": self.org_id},
-                    "username": email,
-                    "profile": {
-                        "givenName": (given_name or local)[:200],
-                        "familyName": (family_name or "-")[:200],
-                    },
-                    # The invitation verifies the address; don't send a
-                    # second, separate verification mail.
-                    "email": {"email": email, "returnCode": {}},
-                },
-                in_org=False,
-            )
-            user_id = str(new_user["userId"])
+            user_id = await self.create_user(email, given_name, family_name)
             created = True
 
         project_id, project_grant_id = await self.project()
@@ -466,6 +449,38 @@ class ZitadelMembers:
             invite_link=invite_link,
         )
         return member, created
+
+    async def create_user(
+        self, email: str, given_name: str | None = None, family_name: str | None = None
+    ) -> str:
+        """A new user of this org, with no password and no role: they set
+        a password from the invitation (`send_invitation`). Returns its id."""
+        local = email.split("@", 1)[0]
+        new_user = await self._call(
+            "POST",
+            "/v2/users/human",
+            {
+                "organization": {"orgId": self.org_id},
+                "username": email,
+                "profile": {
+                    "givenName": (given_name or local)[:200],
+                    "familyName": (family_name or "-")[:200],
+                },
+                # The invitation verifies the address; don't send a
+                # second, separate verification mail.
+                "email": {"email": email, "returnCode": {}},
+            },
+            in_org=False,
+        )
+        return str(new_user["userId"])
+
+    async def find_user_by_email(self, email: str) -> str | None:
+        """The id of a user with this email in any org, or None."""
+        found = await self._find_user_by_email(email)
+        return found[0] if found else None
+
+    async def delete_user(self, user_id: str) -> None:
+        await self._call("DELETE", f"/v2/users/{user_id}", in_org=False)
 
     def _public_invite_page(self) -> str | None:
         """Zitadel's own invite page at the address people's browsers

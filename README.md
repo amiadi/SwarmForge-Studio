@@ -220,6 +220,7 @@ To contribute code: fork the repository, create a branch, make your change with 
 - [Deployment](docs/deployment/README.md): installing on Docker, Docker Swarm, k3s or Kubernetes, DNS and TLS options, answers file, limits.
 - [Member management](docs/deployment/members.md) and [invitation emails](docs/deployment/email.md): the service account behind `/v1/members`, and sending invitations through Gmail or any mail server.
 - [An organization's own sign-in](docs/deployment/org-sign-in.md): an org admin connects the org's directory (LDAP, such as Active Directory), OpenID Connect or SAML provider, tries it, and can turn off passwords.
+- [Sign-up](docs/deployment/signup.md): people create their own account, alone or with a new organization (off unless turned on).
 - [One sign-in for the system tools](docs/deployment/sso.md): system administrators, and how Grafana and the Temporal UI sign in through Zitadel.
 - [The system admin API](docs/deployment/admin-api.md): one API for the deployment's settings in Zitadel, Grafana and Temporal.
 - [Monitoring](docs/observability/README.md): Grafana, the dashboards and alerts, retention, and what telemetry never records.

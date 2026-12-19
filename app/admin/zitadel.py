@@ -523,6 +523,37 @@ class ZitadelAdmin:
             and g.get("state", _GRANT_ACTIVE) == _GRANT_ACTIVE
         }
 
+    # --- organizations (sign-up, app/api/signup.py) --------------------------
+
+    async def create_org(self, name: str) -> str:
+        """A new Zitadel org with no members: its first admin is added by
+        the member-management account. Raises UpstreamError with status
+        409 when the name is taken."""
+        _, body = await self._call("POST", "/v2/organizations", {"name": name})
+        org_id = body.get("organizationId")
+        if not org_id:
+            raise UpstreamError(SERVICE, 502, "made no organization id")
+        return str(org_id)
+
+    async def grant_project_to_org(self, org_id: str, roles: tuple[str, ...]) -> None:
+        """Lets `org_id`'s users hold the main project's `roles`. Never
+        the system admin role: that one stays in the platform org."""
+        if SYSTEM_ADMIN_ROLE in roles:
+            raise ValueError("the system admin role is never granted to another org")
+        project_id = await self._main_project()
+        await self._call(
+            "POST",
+            f"/management/v1/projects/{project_id}/grants",
+            {"grantedOrgId": org_id, "roleKeys": list(roles)},
+            org_id=self._platform_org(),
+        )
+
+    async def delete_org(self, org_id: str) -> None:
+        """Undoes a sign-up that failed halfway. Never the platform org."""
+        if org_id == self._platform_org():
+            raise ValueError("the platform org is never deleted")
+        await self._call("DELETE", "/management/v1/orgs/me", org_id=org_id, ok=(404,))
+
     async def system_admins(self) -> list[SystemAdmin]:
         main = self._holders(await self._grants(await self._main_project()))
         system_project = await self._system_project()
