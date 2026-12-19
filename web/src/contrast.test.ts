@@ -30,7 +30,7 @@ const name = (m: number) => (m ? "dark" : "light");
 
 test.each(["ink", "mut", "sink", "acc"])("text --%s meets 4.5:1 on every surface", (text) => {
   for (const m of modes) {
-    for (const surface of ["bg", "panel", "soft", "side"]) {
+    for (const surface of ["bg", "panel", "soft", "side", "amb1", "amb2"]) {
       expect(ratio(token(text)[m], token(surface)[m]), `${name(m)} on --${surface}`).toBeGreaterThanOrEqual(4.5);
     }
   }

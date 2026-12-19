@@ -33,6 +33,9 @@
   --glass: light-dark(rgb(255 255 255 / 0.9), rgb(28 28 26 / 0.9));
   --blur: 16px;
   --shadow: 0 1px 2px light-dark(rgb(25 25 23 / 0.05), rgb(0 0 0 / 0.3)), 0 8px 28px light-dark(rgb(25 25 23 / 0.06), rgb(0 0 0 / 0.35));
+  /* Soft light behind everything, so the glass layer reads as one. */
+  --amb1: light-dark(#e2eee8, #14231e);
+  --amb2: light-dark(#f3eadf, #211c15);
   --r: 10px;
   --r-card: 16px;
   --font: Assistant, Arial, sans-serif;
@@ -41,7 +44,7 @@
 :root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }
 * { box-sizing: border-box; min-width: 0; }
-body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.55 var(--font); overflow-x: clip; }
+body { margin: 0; background: radial-gradient(900px 520px at 100% -8%, var(--amb1), transparent 62%) fixed, radial-gradient(800px 480px at 0% 108%, var(--amb2), transparent 62%) fixed, var(--bg); color: var(--ink); font: 15px/1.55 var(--font); overflow-x: clip; }
 h1, h2, h3 { margin: 0; line-height: 1.15; font-weight: 700; }
 h1 { font-size: clamp(22px, 3vw, 28px); }
 h2 { font-size: 17px; }
@@ -55,8 +58,10 @@ button { cursor: pointer; }
 .skip { position: absolute; inset-inline-start: 8px; top: -60px; background: var(--acc); color: var(--acci); padding: 8px 12px; border-radius: var(--r); z-index: 100; }
 .skip:focus { top: 8px; }
 
-.app { display: grid; grid-template-columns: 248px minmax(0, 1fr); min-height: 100vh; }
-.side { background: var(--side); border-inline-end: 1px solid var(--line); padding: 12px 10px; display: flex; flex-direction: column; gap: 2px; position: sticky; top: 0; height: 100vh; overflow-y: auto; color: var(--sink); }
+/* The navigation layer floats beside the content as a glass panel; between
+   901 and 1200 pixels (or when the user pins it) it is a strip of icons. */
+.app { display: grid; grid-template-columns: 248px minmax(0, 1fr); gap: 16px; padding: 12px; min-height: 100vh; }
+.side { background: var(--panel); border: 1px solid var(--line); border-radius: 20px; box-shadow: var(--shadow); padding: 12px 10px; display: flex; flex-direction: column; gap: 2px; position: sticky; top: 12px; height: calc(100vh - 24px); overflow-y: auto; color: var(--mut); }
 /* Every icon: line drawing in the text colour, sized like the text. Places
    that want another size (the menu, the bottom bar) set it below. */
 .ic { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
@@ -69,7 +74,7 @@ button { cursor: pointer; }
 .find kbd { margin-inline-start: auto; font-family: var(--font); font-size: 12px; border: 1px solid var(--line); border-radius: 5px; padding: 0 5px; }
 /* Group names at full strength: a faded colour would fall below 4.5:1. */
 .grp { font-size: 12px; font-weight: 600; padding: 12px 10px 4px; color: var(--mut); }
-.side a { display: flex; align-items: center; gap: 10px; color: var(--sink); text-decoration: none; padding: 0 10px; border-radius: var(--r); min-height: 36px; font-size: 14px; }
+.side a { display: flex; align-items: center; gap: 10px; color: var(--mut); text-decoration: none; padding: 0 10px; border-radius: var(--r); min-height: 36px; font-size: 14px; }
 .side a:hover { background: var(--son); color: var(--ink); }
 .side a.active { background: var(--son); color: var(--ink); font-weight: 600; }
 .side a.off { opacity: 0.6; pointer-events: none; }
@@ -180,10 +185,27 @@ td a { color: inherit; }
 .menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
 .menu .lbl { font-size: 12px; color: var(--mut); padding: 4px 8px; }
 .mbar, .drawer-bg, .topbar { display: none; }
+.railbtn { align-self: flex-start; display: grid; place-items: center; width: 36px; height: 36px; margin: 10px 4px 0; border: 1px solid var(--edge); background: var(--panel); color: var(--mut); border-radius: var(--r); }
+.railbtn:hover { color: var(--ink); }
+@media (min-width: 901px) {
+  .app.rail { grid-template-columns: 76px minmax(0, 1fr); }
+  /* Visible overflow, so the space and user menus can open past the strip. */
+  .app.rail .side { padding: 10px 8px; align-items: stretch; overflow: visible; }
+  /* Labels stay for screen readers and show as tooltips (title). */
+  .app.rail .lbl-t, .app.rail .sw .grow, .app.rail .me .who { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .app.rail .side a, .app.rail .find, .app.rail .sw { justify-content: center; padding: 0; }
+  .app.rail .side a { min-height: 42px; }
+  .app.rail .side a svg { width: 20px; height: 20px; }
+  .app.rail .find kbd, .app.rail .sw > .ic, .app.rail .sysmark, .app.rail .soon { display: none; }
+  .app.rail .grp { font-size: 0; height: 1px; padding: 0; margin: 10px 8px; background: var(--line); }
+  .app.rail .railbtn { align-self: center; }
+  .app.rail .me { flex-direction: column; padding: 10px 0 2px; }
+}
 
 @media (max-width: 900px) {
-  .app { grid-template-columns: minmax(0, 1fr); }
-  .side { position: fixed; top: 0; inset-inline-start: 0; height: 100vh; width: 280px; z-index: 45; transform: translateX(110%); transition: transform 0.2s; }
+  .app { grid-template-columns: minmax(0, 1fr); padding: 0; gap: 0; }
+  .railbtn { display: none; }
+  .side { position: fixed; top: 0; inset-inline-start: 0; height: 100vh; width: 280px; z-index: 45; border-radius: 0; transform: translateX(110%); transition: transform 0.2s; }
   [dir="ltr"] .side { transform: translateX(-110%); }
   .app.open .side { transform: none; }
   .app.open .drawer-bg { display: block; position: fixed; inset: 0; background: rgba(0, 0, 0, 0.4); z-index: 44; }
@@ -196,6 +218,8 @@ td a { color: inherit; }
   .mbar a, .mbar button { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; border: 0; background: none; color: var(--mut); font-size: 11px; text-decoration: none; min-height: 48px; justify-content: center; border-radius: 12px; }
   .mbar .active { color: var(--acc); font-weight: 600; }
   .mbar svg { width: 20px; height: 20px; }
+  /* Search sits apart at the end of the bar, as on current phones. */
+  .mbar button:last-child { flex: 0 0 58px; border-inline-start: 1px solid var(--line); border-radius: 0; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 
