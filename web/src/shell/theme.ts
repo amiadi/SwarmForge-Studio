@@ -25,3 +25,16 @@ export function applyTransparency(value: Transparency): void {
   else delete document.documentElement.dataset.transparency;
   localStorage.setItem("sf.transparency", value);
 }
+
+// The side menu: "auto" shows it in full on wide screens and as a strip of
+// icons between 901 and 1200 pixels; the user can pin either form.
+export type NavMode = "auto" | "rail" | "wide";
+
+export function loadNavMode(): NavMode {
+  const saved = localStorage.getItem("sf.nav");
+  return saved === "rail" || saved === "wide" ? saved : "auto";
+}
+
+export function saveNavMode(mode: NavMode): void {
+  localStorage.setItem("sf.nav", mode);
+}

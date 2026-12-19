@@ -11,8 +11,8 @@ import { Icon } from "./icons";
 import { GROUPS, visibleNav } from "./nav";
 import { PageBoundary } from "./PageBoundary";
 import { Palette } from "./Palette";
-import { applyTheme, applyTransparency, loadTheme, loadTransparency } from "./theme";
-import type { Theme, Transparency } from "./theme";
+import { applyTheme, applyTransparency, loadNavMode, loadTheme, loadTransparency, saveNavMode } from "./theme";
+import type { NavMode, Theme, Transparency } from "./theme";
 
 function initials(text: string): string {
   const words = text.trim().split(/\s+/).filter(Boolean);
@@ -22,6 +22,21 @@ function initials(text: string): string {
 export function spaceLabel(space: Space | undefined, t: (k: "personalSpace") => string): string {
   if (!space) return "";
   return space.personal ? t("personalSpace") : space.name;
+}
+
+// Between 901 and 1200 pixels the side menu is a strip of icons unless the
+// user pinned it open; on phones it is a drawer and this doesn't apply.
+const MEDIUM = "(min-width: 901px) and (max-width: 1200px)";
+function useMedium(): boolean {
+  const [medium, setMedium] = useState(() => typeof window.matchMedia === "function" && window.matchMedia(MEDIUM).matches);
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const query = window.matchMedia(MEDIUM);
+    const onChange = () => setMedium(query.matches);
+    query.addEventListener("change", onChange);
+    return () => query.removeEventListener("change", onChange);
+  }, []);
+  return medium;
 }
 
 function useOutsideClose(open: boolean, close: () => void) {
@@ -171,6 +186,14 @@ export function Layout() {
   const location = useLocation();
   const [drawer, setDrawer] = useState(false);
   const [palette, setPalette] = useState(false);
+  const [navMode, setNavMode] = useState<NavMode>(loadNavMode);
+  const medium = useMedium();
+  const rail = navMode === "rail" || (navMode === "auto" && medium);
+  const toggleRail = () => {
+    const next: NavMode = rail ? "wide" : "rail";
+    saveNavMode(next);
+    setNavMode(next);
+  };
   const items = visibleNav({
     isAdmin: session.isAdmin,
     isPersonal: session.isPersonal,
@@ -191,15 +214,15 @@ export function Layout() {
 
   const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
   return (
-    <div className={`app${drawer ? " open" : ""}`}>
+    <div className={`app${drawer ? " open" : ""}${rail ? " rail" : ""}`}>
       <a className="skip" href="#main">
         {t("skip")}
       </a>
-      <nav className="side" aria-label={t("menu")}>
+      <nav className="side glass" aria-label={t("menu")}>
         <SpaceSwitcher />
-        <button className="find" onClick={() => setPalette(true)}>
+        <button className="find" title={t("find")} onClick={() => setPalette(true)}>
           <Icon name="search" />
-          {t("find")}
+          <span className="lbl-t">{t("find")}</span>
           <kbd>{isMac ? "⌘K" : "Ctrl K"}</kbd>
         </button>
         {GROUPS.map((group) => {
@@ -212,26 +235,32 @@ export function Layout() {
               </div>
               {groupItems.map((item) =>
                 item.external ? (
-                  <a key={item.to} href={item.to}>
+                  <a key={item.to} href={item.to} title={t(item.label)}>
                     <Icon name={item.icon} />
-                    {t(item.label)}
+                    <span className="lbl-t">{t(item.label)}</span>
                   </a>
                 ) : item.soon ? (
-                  <a key={item.to} className="off" aria-disabled="true">
+                  <a key={item.to} className="off" aria-disabled="true" title={t(item.label)}>
                     <Icon name={item.icon} />
-                    {t(item.label)}
+                    <span className="lbl-t">{t(item.label)}</span>
                     <span className="soon">{t("soon")}</span>
                   </a>
                 ) : (
-                  <NavLink key={item.to} to={item.to} end={item.to === "/"}>
+                  <NavLink key={item.to} to={item.to} end={item.to === "/"} title={t(item.label)}>
                     <Icon name={item.icon} />
-                    {t(item.label)}
+                    <span className="lbl-t">{t(item.label)}</span>
                   </NavLink>
                 ),
               )}
             </div>
           );
         })}
+        <button className="railbtn" aria-pressed={rail} aria-label={rail ? t("navExpand") : t("navCollapse")} title={rail ? t("navExpand") : t("navCollapse")} onClick={toggleRail}>
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+            <rect x="3" y="4" width="18" height="16" rx="3" />
+            <path d="M15 4v16" />
+          </svg>
+        </button>
         <UserMenu />
       </nav>
       <div className="drawer-bg" onClick={() => setDrawer(false)} />
