@@ -69,7 +69,7 @@ function StepList({ steps, ctx }: { steps: Step[]; ctx: GuideContext }) {
   const { lang, t } = useI18n();
   const vars = Object.fromEntries(Object.entries(ctx.values).map(([k, v]) => [k, v || "…"]));
   return (
-    <ol className="steps">
+    <ol className="gsteps">
       {steps.map((step, i) => {
         const copy = step.copy?.(ctx);
         return (
@@ -234,33 +234,36 @@ function GuidedForm({ guide, callback, onAdded }: { guide: Guide; callback: stri
   );
   return (
     <form
+      className="gform"
       onSubmit={(e) => {
         e.preventDefault();
         add.mutate();
       }}
     >
-      {guide.quick?.paste ? (
-        <>
-          {quick}
-          <details className="sect">
-            <summary>{t("idpByHand")}</summary>
-            {manual}
-          </details>
-        </>
-      ) : (
-        <>
-          <section className="sect">
-            <h3>{t("idpStepsTitle")}</h3>
-            {manual}
-          </section>
-          {quick}
-        </>
-      )}
-      <section className="sect">
-        <h3>{t("idpValuesTitle")}</h3>
-        <ErrorNote error={add.error} />
-        {deniedAddress(errorText(add.error)) && <small className="bad">{t("idpCheckInternal")}</small>}
-        <div className="f2">
+      <div className="gcol">
+        {guide.quick?.paste ? (
+          <>
+            {quick}
+            <details className="sect">
+              <summary>{t("idpByHand")}</summary>
+              {manual}
+            </details>
+          </>
+        ) : (
+          <>
+            <section className="sect">
+              <h3>{t("idpStepsTitle")}</h3>
+              {manual}
+            </section>
+            {quick}
+          </>
+        )}
+      </div>
+      <div className="fcol">
+        <section className="sect">
+          <h3>{t("idpValuesTitle")}</h3>
+          <ErrorNote error={add.error} />
+          {deniedAddress(errorText(add.error)) && <small className="bad">{t("idpCheckInternal")}</small>}
           {fields.map((f) => {
             const id = `g-${f.key}`;
             const problem = problems.find(([k]) => k === f.key);
@@ -295,19 +298,16 @@ function GuidedForm({ guide, callback, onAdded }: { guide: Guide; callback: stri
               </Field>
             );
           })}
-        </div>
-        <label className="chip">
-          <input
-            type="checkbox"
-            checked={values.auto_create_users !== "false"}
-            onChange={(e) => setValues((v) => ({ ...v, auto_create_users: String(e.target.checked) }))}
-          />
-          {t("idpAutoCreate")}
-        </label>
-      </section>
-      <div className="row">
-        <span className="grow" />
-        <button type="submit" className="btn pri" disabled={add.isPending || missing || problems.length > 0}>
+          <label className="chip">
+            <input
+              type="checkbox"
+              checked={values.auto_create_users !== "false"}
+              onChange={(e) => setValues((v) => ({ ...v, auto_create_users: String(e.target.checked) }))}
+            />
+            {t("idpAutoCreate")}
+          </label>
+        </section>
+        <button type="submit" className="btn pri wide" disabled={add.isPending || missing || problems.length > 0}>
           {t("idpConnect")}
         </button>
       </div>
@@ -409,11 +409,9 @@ export function ConnectProvider({
         <AfterConnect guide={guide} provider={added} callback={callback} onDone={onClose} />
       ) : (
         <>
-          <div className="note">
-            <span>
-              <strong>{t("idpYouNeed")}: </strong>
-              {say(lang, guide.needs)}
-            </span>
+          <div className="needs">
+            <strong>{t("idpYouNeed")}</strong>
+            <p>{say(lang, guide.needs)}</p>
           </div>
           {full ? (
             <>

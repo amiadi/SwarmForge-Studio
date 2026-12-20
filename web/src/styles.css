@@ -336,37 +336,58 @@ ul.schedules .note { margin: 10px 0 0; }
 
 /* A panel over the page for a short guided task (pages/Overlay.tsx), and
    the guided "connect a sign-in provider" panel in it
-   (pages/ConnectProvider.tsx). Solid, not glass: it holds long text. */
-.ovl { position: fixed; inset: 0; z-index: 60; background: rgb(0 0 0 / 0.38); display: flex; align-items: flex-start; justify-content: center; padding: 6vh 14px; overflow-y: auto; }
-.dlg { width: min(100%, 760px); background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-card); box-shadow: 0 20px 60px rgb(0 0 0 / 0.25); outline: none; }
-.dlg-h { display: flex; gap: 12px; align-items: flex-start; padding: 16px 18px 12px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--panel); border-radius: var(--r-card) var(--r-card) 0 0; }
-.dlg-h p { margin-top: 4px; }
-.dlg-b { padding: 16px 18px 18px; display: flex; flex-direction: column; gap: 14px; }
+   (pages/ConnectProvider.tsx): the steps beside the form on a wide
+   screen, one under the other on a narrow one. Solid, not glass: it
+   holds long text. */
+.ovl { position: fixed; inset: 0; z-index: 60; background: rgb(0 0 0 / 0.42); display: flex; align-items: flex-start; justify-content: center; padding: 4vh 16px; overflow-y: auto; }
+.dlg { width: min(100%, 1040px); background: var(--panel); border: 1px solid var(--line); border-radius: 20px; box-shadow: 0 24px 70px rgb(0 0 0 / 0.28); outline: none; }
+.dlg-h { display: flex; gap: 14px; align-items: flex-start; padding: 18px 24px 16px; border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 1; background: var(--panel); border-radius: 20px 20px 0 0; }
+.dlg-h h2 { font-size: 20px; margin: 0; }
+.dlg-h h2 .row { gap: 12px; flex-wrap: nowrap; }
+.dlg-h p { margin-top: 6px; font-size: 14px; }
+.dlg-b { padding: 20px 24px 24px; display: flex; flex-direction: column; gap: 18px; }
 .dlg-b .note { margin-bottom: 0; }
-.sect h3 { margin-bottom: 8px; }
-details.sect > summary { cursor: pointer; font-weight: 600; min-height: 32px; }
-.steps { margin: 0; padding-inline-start: 22px; display: flex; flex-direction: column; gap: 10px; }
-.steps li::marker { color: var(--acc); font-weight: 700; }
-.steps li > * + * { margin-top: 6px; }
-.copyline { display: flex; gap: 8px; align-items: center; background: var(--soft); border: 1px solid var(--line); border-radius: var(--r); padding: 6px 8px; }
-.copyline code { overflow-wrap: anywhere; }
+.needs { background: var(--soft); border: 1px solid var(--line); border-radius: 14px; padding: 12px 16px; }
+.needs strong { display: block; font-size: 14px; margin-bottom: 4px; }
+.needs p { line-height: 1.65; }
+.sect h3 { font-size: 15px; margin-bottom: 12px; }
+.sect + .sect { margin-top: 18px; }
+details.sect > summary { cursor: pointer; font-weight: 600; min-height: 36px; display: flex; align-items: center; }
+details.sect[open] > summary { margin-bottom: 12px; }
+.gform { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 28px; align-items: start; }
+.fcol { position: sticky; top: 92px; background: var(--soft); border: 1px solid var(--line); border-radius: 16px; padding: 18px; display: flex; flex-direction: column; gap: 14px; }
+.fcol .field { margin-bottom: 14px; }
+.fcol .field small { display: block; margin-top: 4px; line-height: 1.5; }
+.btn.wide { width: 100%; min-height: 42px; }
+ol.gsteps { list-style: none; margin: 0; padding: 0; counter-reset: gstep; display: flex; flex-direction: column; gap: 16px; }
+ol.gsteps > li { counter-increment: gstep; display: grid; grid-template-columns: 28px minmax(0, 1fr); column-gap: 12px; row-gap: 8px; align-items: start; }
+ol.gsteps > li::before { content: counter(gstep); grid-row: 1 / span 4; width: 28px; height: 28px; border-radius: 50%; background: var(--acc); color: var(--acci); display: grid; place-items: center; font-weight: 700; font-size: 13px; }
+ol.gsteps > li > * { grid-column: 2; }
+ol.gsteps > li > p { line-height: 1.65; margin: 3px 0 0; }
+ol.gsteps > li > .btn { justify-self: start; }
+.copyline { display: flex; gap: 8px; align-items: center; background: var(--soft); border: 1px solid var(--line); border-radius: var(--r); padding: 6px 6px 6px 10px; }
+.copyline code { overflow-wrap: anywhere; font-size: 13px; }
 .copyblock { position: relative; }
-.copyblock pre { margin: 0; background: var(--soft); border: 1px solid var(--line); border-radius: var(--r); padding: 10px 72px 10px 12px; max-height: 240px; overflow: auto; font-size: 12.5px; line-height: 1.45; white-space: pre; text-align: left; }
-.copyblock .btn { position: absolute; top: 6px; right: 6px; }
-.pcards { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); }
-.pcard { display: flex; gap: 10px; align-items: flex-start; text-align: start; border: 1px solid var(--edge); background: var(--panel); border-radius: var(--r-card); padding: 12px; min-height: 76px; color: var(--ink); }
+.copyblock pre { margin: 0; background: var(--soft); border: 1px solid var(--line); border-radius: var(--r); padding: 12px 84px 12px 14px; max-height: 260px; overflow: auto; font-size: 12.5px; line-height: 1.5; white-space: pre; text-align: left; }
+.copyblock .btn { position: absolute; top: 8px; right: 8px; }
+.pcards { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); }
+.pcard { display: flex; gap: 12px; align-items: center; text-align: start; border: 1px solid var(--edge); background: var(--panel); border-radius: var(--r-card); padding: 12px 14px; min-height: 76px; color: var(--ink); }
 .pcard:hover { background: var(--son); }
-.pcard .lg { width: 34px; height: 34px; border-radius: 10px; font-size: 12px; }
-.pcard small { display: block; color: var(--mut); font-size: 13px; margin-top: 2px; }
+.pcard small { display: block; color: var(--mut); font-size: 13px; margin-top: 2px; line-height: 1.45; }
 button.link { border: 0; background: none; padding: 0; color: var(--acc); font-weight: 600; text-decoration: underline; align-self: flex-start; min-height: 32px; }
 small.good { color: var(--okt); display: block; }
+@media (max-width: 860px) {
+  .gform { grid-template-columns: minmax(0, 1fr); }
+  .fcol { position: static; }
+}
 @media (max-width: 640px) {
   .ovl { padding: 0; }
   .dlg { min-height: 100%; border-radius: 0; }
-  .dlg-h { border-radius: 0; }
+  .dlg-h { border-radius: 0; padding: 14px 16px; }
+  .dlg-b { padding: 16px; }
 }
 /* A provider's logo sits on a white tile in both themes, as brands draw them. */
 .lg.logo { background: #fff; border: 1px solid var(--line); }
 .lg.logo img { width: 80%; height: 80%; object-fit: contain; }
-.pcard .lg.logo { width: 44px; height: 44px; border-radius: 12px; }
-.dlg-h .lg { width: 34px; height: 34px; }
+.pcard .lg.logo { width: 44px; height: 44px; border-radius: 12px; flex: none; }
+.dlg-h .lg { width: 40px; height: 40px; border-radius: 12px; flex: none; }
