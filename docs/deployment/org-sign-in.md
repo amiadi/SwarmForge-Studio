@@ -287,7 +287,10 @@ connects all three, signs in through the directory as alice, signs in
 through Keycloak's own login form as dana over OIDC and again over SAML
 (registering the SAML client through Keycloak's admin API), checks that
 passwords can't be turned off by an admin who'd be locked out, and
-removes them all again.
+removes them all again. It needs an instance admin token: use the admin
+API's own account (`zitadel_admin_api_token` in `secrets.json`), as CI
+does, so it also runs on an install older than a day; Zitadel's
+first-start token expires a day after install (manual chapter 15).
 
 Not covered yet: a real Active Directory, Entra ID or ADFS,
 mapping directory groups to SwarmForge roles, and removing people who

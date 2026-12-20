@@ -228,7 +228,10 @@ jobs:
         run: |
           set -eu
           jq -e '.members.token_id' ~/.swarmforge/state.json
-          token=$(docker run --rm -v swarmforge_zitadel-bootstrap:/b:ro --entrypoint cat postgres:15.20 /b/admin.pat)
+          # The admin API's own account (IAM_OWNER, renews itself), not Zitadel's
+          # first-start token, which expires a day after install: the same
+          # commands then work on an install of any age (manual chapter 15).
+          token=$(jq -r .zitadel_admin_api_token ~/.swarmforge/secrets.json)
           login=$(docker run --rm -v swarmforge_zitadel-bootstrap:/b:ro --entrypoint cat postgres:15.20 /b/login-client.pat)
           echo "::add-mask::$token"
           echo "::add-mask::$login"
@@ -241,7 +244,7 @@ jobs:
         run: |
           set -eu
           jq -e '.sso.system_project_id and .sso.grafana.client_id and .sso.temporal.client_id' ~/.swarmforge/state.json
-          token=$(docker run --rm -v swarmforge_zitadel-bootstrap:/b:ro --entrypoint cat postgres:15.20 /b/admin.pat)
+          token=$(jq -r .zitadel_admin_api_token ~/.swarmforge/secrets.json)
           login=$(docker run --rm -v swarmforge_zitadel-bootstrap:/b:ro --entrypoint cat postgres:15.20 /b/login-client.pat)
           echo "::add-mask::$token"
           echo "::add-mask::$login"
@@ -258,7 +261,7 @@ jobs:
         run: |
           set -eu
           jq -e '.sso.web.client_id' ~/.swarmforge/state.json
-          token=$(docker run --rm -v swarmforge_zitadel-bootstrap:/b:ro --entrypoint cat postgres:15.20 /b/admin.pat)
+          token=$(jq -r .zitadel_admin_api_token ~/.swarmforge/secrets.json)
           login=$(docker run --rm -v swarmforge_zitadel-bootstrap:/b:ro --entrypoint cat postgres:15.20 /b/login-client.pat)
           echo "::add-mask::$token"
           echo "::add-mask::$login"
@@ -280,7 +283,7 @@ jobs:
       - name: an organization signs in through its own directory and provider
         run: |
           set -eu
-          token=$(docker run --rm -v swarmforge_zitadel-bootstrap:/b:ro --entrypoint cat postgres:15.20 /b/admin.pat)
+          token=$(jq -r .zitadel_admin_api_token ~/.swarmforge/secrets.json)
           login=$(docker run --rm -v swarmforge_zitadel-bootstrap:/b:ro --entrypoint cat postgres:15.20 /b/login-client.pat)
           echo "::add-mask::$token"
           echo "::add-mask::$login"

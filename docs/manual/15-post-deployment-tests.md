@@ -41,12 +41,14 @@ the `admin` role and `system_admin`.
 
 ## 3. Member management
 
-Needs an instance admin token and the login UI's own token. On a fresh
-install (within a day of the first start) both are in Zitadel's first
-start volume; on compose:
+Needs an instance admin token and the login UI's own token. Use the
+system admin API's own account (an instance admin; its token lasts a
+year and an installer run renews it in its last 30 days), kept in
+`secrets.json`. The login UI's token is in Zitadel's first start volume
+and doesn't expire. On compose:
 
 ```bash
-token=$(docker run --rm -v swarmforge_zitadel-bootstrap:/b:ro --entrypoint cat postgres:15.20 /b/admin.pat)
+token=$(jq -r .zitadel_admin_api_token $W/secrets.json)
 login=$(docker run --rm -v swarmforge_zitadel-bootstrap:/b:ro --entrypoint cat postgres:15.20 /b/login-client.pat)
 ZITADEL_ADMIN_TOKEN=$token LOGIN_CLIENT_TOKEN=$login \
   ORG_ID=$(jq -r .seed.org_id $W/state.json) PROJECT_ID=$(jq -r .seed.project_id $W/state.json) \
@@ -54,9 +56,11 @@ ZITADEL_ADMIN_TOKEN=$token LOGIN_CLIENT_TOKEN=$login \
 ```
 
 Pass: a throwaway org admin lists the members, invites someone and
-removes them again. The script deletes what it made. Later than a day
-after the first start, use an instance admin token of your own for
-`ZITADEL_ADMIN_TOKEN`.
+removes them again. The script deletes what it made. Don't use Zitadel's
+first-start token (`admin.pat` in the same volume) for these checks: it
+expires a day after the first start, and the checks then fail with 401.
+The same `token` and `login` serve steps 4, the web check and the
+organization sign-in check.
 
 ## 4. One sign-in for the system tools
 
