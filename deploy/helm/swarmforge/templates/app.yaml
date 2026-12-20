@@ -82,6 +82,12 @@ spec:
               value: temporal:7233
             - name: SWARMFORGE_ZITADEL_ISSUER
               value: {{ include "swarmforge.authURL" . | quote }}
+            # The API's public address: each service's redirect address is
+            # {it}/v1/integrations/{provider}/callback (api.publicBaseUrl
+            # overrides it). A system admin can change it on the
+            # Integrations page.
+            - name: SWARMFORGE_PUBLIC_BASE_URL
+              value: {{ .Values.api.publicBaseUrl | default (include "swarmforge.publicURL" (dict "host" .Values.hosts.api "root" .)) | quote }}
             - name: SWARMFORGE_ZITADEL_JWKS_URL
               value: http://zitadel:8080/oauth/v2/keys
             - name: SWARMFORGE_HSTS_MAX_AGE_SECONDS

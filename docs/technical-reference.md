@@ -757,9 +757,12 @@ frontend makes):
    either redirects to `redirect_after` with
    `?integration=slack&status=confirm&confirm_token=...` (or
    `status=error&error=...`) or, with no `redirect_after`, answers JSON.
-   `redirect_after` must be on an origin listed in
-   `SWARMFORGE_INTEGRATION_REDIRECT_ALLOWLIST`, so the callback can't be
-   used as an open redirect.
+   `redirect_after` must be on the API's own address
+   (`SWARMFORGE_PUBLIC_BASE_URL`, or what a system admin set on the
+   Integrations page) or an origin listed in
+   `SWARMFORGE_INTEGRATION_REDIRECT_ALLOWLIST` (plus the page's own list),
+   so the callback can't be used as an open redirect. Otherwise the answer
+   is 400 with a detail that starts `return address not allowed:`.
 3. The frontend, signed in as the same user, sends
    `POST /v1/me/integrations/confirm {"confirm_token": ...}` and the
    connection is saved. This step binds the approval to the person who
@@ -822,7 +825,7 @@ with no owner (started by an inbound webhook) can't use these tools.
 
 | Variable | Meaning |
 | --- | --- |
-| `SWARMFORGE_PUBLIC_BASE_URL` | The API's public URL. Each provider's redirect URI is `{this}/v1/integrations/{provider}/callback`; register it in the provider's app settings |
+| `SWARMFORGE_PUBLIC_BASE_URL` | The API's public URL. Each provider's redirect URI is `{this}/v1/integrations/{provider}/callback`; register it in the provider's app settings. `./install.sh` and the chart set it (`api.publicBaseUrl` overrides it in the chart); empty means `http://localhost:8000`. A system admin's value on the Integrations page (table `integration_settings`, migration 0020) wins |
 | `SWARMFORGE_INTEGRATION_REDIRECT_ALLOWLIST` | JSON list of origins the browser may return to, e.g. `["https://app.example.com"]` |
 | `SWARMFORGE_SLACK_CLIENT_ID`, `SWARMFORGE_SLACK_CLIENT_SECRET` | The platform's Slack app (OAuth & Permissions → add the user token scopes listed in `app/integrations/slack.py`) |
 | `SWARMFORGE_SLACK_SIGNING_SECRET` | The same Slack app's signing secret, for its Events API (Event Subscriptions → request URL `{public base}/v1/integrations/slack/events`, subscribe to *events on behalf of users*, e.g. `message.im`, `message.channels`) |

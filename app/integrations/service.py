@@ -38,7 +38,12 @@ class InvalidStateError(Exception):
 
 
 class RedirectNotAllowedError(Exception):
-    pass
+    """The page to come back to isn't on the system's address or its list
+    of return addresses. The message starts with RETURN_NOT_ALLOWED, which
+    the web interface looks for to explain it."""
+
+
+RETURN_NOT_ALLOWED = "return address not allowed"
 
 
 class ConnectionExpiredError(Exception):
@@ -74,8 +79,10 @@ def check_redirect_allowed(redirect_after: str, settings: IntegrationSettings) -
     scheme, netloc = _origin(redirect_after)
     if scheme not in ("http", "https") or (scheme, netloc) not in allowed:
         raise RedirectNotAllowedError(
-            "redirect_after must be on an origin listed in "
-            "SWARMFORGE_INTEGRATION_REDIRECT_ALLOWLIST"
+            f"{RETURN_NOT_ALLOWED}: {scheme}://{netloc} is neither this system's "
+            f"address ({settings.public_base_url}) nor one of its return addresses. "
+            "A system admin sets both on System > Integrations "
+            "(or SWARMFORGE_PUBLIC_BASE_URL and SWARMFORGE_INTEGRATION_REDIRECT_ALLOWLIST)"
         )
 
 

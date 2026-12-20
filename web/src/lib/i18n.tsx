@@ -363,6 +363,23 @@ export const S = {
     "Your accounts in other services, and the organization's connections",
   ],
   myConnections: ["החשבונות שלי", "My accounts"],
+  myConnectionsHint: [
+    "החשבונות האישיים שלך. הכלים של הנחילים פועלים בהם בשמך, וכל אחד מחבר רק את החשבון שלו.",
+    "Your own accounts. Swarm tools act in them as you, and each person connects only their own.",
+  ],
+  myConnectionsOrgHint: [
+    "בוט Slack שמפעיל נחילים בשם הארגון כולו מוגדר בנפרד, למטה ב\"חיבורי הארגון\".",
+    "A Slack bot that starts swarms for the whole organization is set up separately, below under the organization's connections.",
+  ],
+  connReturnRefused: [
+    "החיבור לא התחיל כי כתובת המערכת לא מוגדרת נכון: השירות לא היה יכול להחזיר אותך לדף הזה.",
+    "The connection didn't start because the system's address isn't set right: the service couldn't bring you back to this page.",
+  ],
+  connReturnFix: ["לתקן בעמוד האינטגרציות", "Fix it on the integrations page"],
+  connReturnAsk: [
+    "מנהל המערכת יכול לתקן את זה בעמוד האינטגרציות שלו.",
+    "A system admin can fix this on their integrations page.",
+  ],
   connect: ["חיבור", "Connect"],
   disconnect: ["ניתוק", "Disconnect"],
   syncNow: ["לבדוק עדכונים", "Check for updates"],
@@ -481,6 +498,10 @@ export const S = {
   connKind: ["סוג החיבור", "Connection kind"],
   kind_github: ["GitHub: סקירת בקשות מיזוג", "GitHub: pull request reviews"],
   kind_slack: ["Slack: הפעלה מתוך Slack", "Slack: start from Slack"],
+  kind_slackHint: [
+    "בוט של הארגון (טוקן xoxb-) שמפעיל את הנחיל כשכותבים לו ב-Slack. הוא לא קשור לחשבונות האישיים ב\"החשבונות שלי\".",
+    "An organization bot (an xoxb- token) that starts the swarm when someone writes to it in Slack. It's separate from the personal accounts under My accounts.",
+  ],
   kind_webhook_inbound: ["webhook נכנס: מערכת אחרת מפעילה נחיל", "Incoming webhook: another system starts a swarm"],
   kind_webhook_outbound: ["webhook יוצא: הודעה כשהרצה מסתיימת", "Outgoing webhook: a call when a run ends"],
   connSwarm: ["הנחיל שמטפל", "The swarm that handles it"],

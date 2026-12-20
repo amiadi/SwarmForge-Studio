@@ -334,4 +334,28 @@ describe("org connections", () => {
     expect(await screen.findByText(`${window.location.origin}/v1/webhooks/trigger/secret-tok`)).toBeInTheDocument();
     expect(created).toHaveBeenCalledWith({ kind: "webhook_inbound", name: "CI", config: { swarm_id: "s1" } });
   });
+
+  it("explains a refused return address and points a system admin to the fix", async () => {
+    mockApi({
+      ...SIGNED_IN,
+      "/v1/me": { user_id: "u1", org_id: "org-1", roles: ["admin"], system_admin: true },
+      "/v1/integrations/providers": [
+        { name: "slack", display_name: "Slack", configured: true, supports_sync: true, tools: ["slack_search"] },
+      ],
+      "/v1/me/integrations": [],
+      "/v1/me/updates": [],
+      "/v1/connections": [],
+      "/v1/me/integrations/slack/connect": () =>
+        new Response(
+          JSON.stringify({ detail: "return address not allowed: https://api.sf.internal is neither this system's address" }),
+          { status: 400 },
+        ),
+    });
+    renderAt("/connections");
+    expect(await screen.findByText(/A Slack bot that starts swarms for the whole organization/)).toBeInTheDocument();
+    await userEvent.click(await screen.findByRole("button", { name: "Connect" }));
+    expect(await screen.findByText(/the system's address isn't set right/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Fix it on the integrations page" })).toHaveAttribute("href", "/system/integrations");
+    expect(screen.queryByText(/neither this system's address/)).not.toBeInTheDocument();
+  });
 });

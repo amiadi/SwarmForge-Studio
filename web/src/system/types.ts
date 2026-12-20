@@ -258,6 +258,18 @@ export interface IntegrationApp {
   updated_at: string | null;
 }
 
+export interface IntegrationAddress {
+  public_base_url: string;
+  source: "admin" | "environment" | "default";
+  environment_value: string | null;
+  return_origins: string[];
+  environment_return_origins: string[];
+  callback_urls: Record<string, string>;
+  slack_events_url: string;
+  updated_by: string | null;
+  updated_at: string | null;
+}
+
 export interface WorkflowPage {
   items: WorkflowRead[];
   next_page_token: string | null;

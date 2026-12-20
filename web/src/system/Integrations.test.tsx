@@ -89,4 +89,45 @@ describe("system integrations", () => {
     await userEvent.click(within(confluence).getByRole("checkbox", { name: "Available to every organization" }));
     await waitFor(() => expect(sent[1]).toEqual({ path: "/v1/admin/integrations/confluence", body: { enabled: false, client_id: null } }));
   });
+
+  it("warns when the system's address isn't set, and sets it to this page's address", async () => {
+    const sent: unknown[] = [];
+    const notSet = {
+      public_base_url: "http://localhost:8000",
+      source: "default",
+      environment_value: null,
+      return_origins: [],
+      environment_return_origins: [],
+      callback_urls: { slack: "http://localhost:8000/v1/integrations/slack/callback" },
+      slack_events_url: "http://localhost:8000/v1/integrations/slack/events",
+      updated_by: null,
+      updated_at: null,
+    };
+    const here = window.location.origin;
+    mockApi({
+      ...ROOT,
+      "/v1/admin/integrations": [SLACK],
+      "/v1/admin/integrations/address": (_path: string, init?: RequestInit) => {
+        if (init?.method === "PUT") {
+          sent.push(JSON.parse(String(init.body)));
+          return {
+            ...notSet,
+            public_base_url: here,
+            source: "admin",
+            callback_urls: { slack: `${here}/v1/integrations/slack/callback` },
+          };
+        }
+        return notSet;
+      },
+    });
+    renderAt("/system/integrations");
+    const panel = (await screen.findByRole("heading", { name: "The system's address" })).closest("section")!;
+    expect(within(panel).getByText(/The system's address isn't set/)).toBeInTheDocument();
+    await userEvent.click(within(panel).getByRole("button", { name: "Use this page's address" }));
+    await userEvent.type(within(panel).getByLabelText("Other return addresses"), "https://app.example.com");
+    await userEvent.click(within(panel).getByRole("button", { name: "Save the address" }));
+    await waitFor(() => expect(sent[0]).toEqual({ public_base_url: here, return_origins: ["https://app.example.com"] }));
+    expect(await within(panel).findByText(`${here}/v1/integrations/slack/callback`)).toBeInTheDocument();
+    expect(within(panel).queryByText(/The system's address isn't set/)).not.toBeInTheDocument();
+  });
 });
