@@ -23,7 +23,9 @@
 #   DOMAIN=swarmforge.internal \
 #     scripts/check_org_idp.sh AUTH_URL API_URL KEYCLOAK_URL [curl options...]
 #
-# The first four are as for scripts/check_members.sh; the passwords are
+# The first four are as for scripts/check_members.sh (use the admin API's
+# own account for ZITADEL_ADMIN_TOKEN, not the first-start token that
+# expires a day after install); the passwords are
 # the test_idp_* ones in secrets.json. Signs in as a throwaway org admin,
 # deleted at the end. Used by .github/workflows/deploy.yml.
 set -eu

@@ -7,9 +7,10 @@
 #   ZITADEL_ADMIN_TOKEN=... LOGIN_CLIENT_TOKEN=... ORG_ID=... PROJECT_ID=... \
 #     scripts/check_members.sh AUTH_URL API_URL [curl options...]
 #
-# ZITADEL_ADMIN_TOKEN is an instance admin's token (on a fresh install,
-# the one-time token Zitadel wrote on its first start), LOGIN_CLIENT_TOKEN
-# the login UI's own token (login-client.pat next to it); ORG_ID and
+# ZITADEL_ADMIN_TOKEN is an instance admin's token (the admin API's own
+# account, zitadel_admin_api_token in secrets.json; Zitadel's first-start
+# admin.pat expires a day after install), LOGIN_CLIENT_TOKEN the login
+# UI's own token (login-client.pat in Zitadel's first-start volume); ORG_ID and
 # PROJECT_ID are the seed's (state.json).
 #
 # It signs in the way a person does: a throwaway user with the org's
