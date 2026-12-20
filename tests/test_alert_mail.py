@@ -79,7 +79,8 @@ async def test_grafana_alert_is_emailed_to_the_saved_recipients(
     assert message["To"] == "ops@example.com, me@example.com"  # never from the alert
     assert message["Subject"] == "SwarmForge: [FIRING:1] Runs: more than 25% fail"
     body = message.get_content()
-    assert "40% in the last 15 minutes" in body and "https://grafana.sf.internal/" in body
+    assert "40% in the last 15 minutes" in body
+    assert "Grafana: https://grafana.sf.internal/" in body.splitlines()
     async with sqlite_session_factory() as session:
         found = await session.get(AlertMail, 1)
         assert found is not None and found.last_sent_at is not None
