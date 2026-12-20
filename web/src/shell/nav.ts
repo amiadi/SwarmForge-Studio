@@ -28,14 +28,16 @@ export const NAV: NavItem[] = [
   { to: "/sign-in", label: "navSignIn", icon: "lock", group: "org", adminOnly: true, orgOnly: true },
   { to: "/policy", label: "navPolicy", icon: "shield", group: "org", adminOnly: true, orgOnly: true },
   { to: "/audit", label: "navAudit", icon: "list", group: "org", adminOnly: true, orgOnly: true },
-  {
-    to: "/admin/deployment",
-    label: "navDeployment",
-    icon: "gear",
-    group: "system",
-    external: true,
-    systemOnly: true,
-  },
+  // The system area: shown only to system admins, and only in admin mode.
+  { to: "/system", label: "sysNavOverview", icon: "pulse", group: "system", systemOnly: true },
+  { to: "/system/orgs", label: "sysNavOrgs", icon: "building", group: "system", systemOnly: true },
+  { to: "/system/identity", label: "sysNavIdentity", icon: "lock", group: "system", systemOnly: true },
+  { to: "/system/admins", label: "sysNavAdmins", icon: "shield", group: "system", systemOnly: true },
+  { to: "/system/mail", label: "sysNavMail", icon: "mail", group: "system", systemOnly: true },
+  { to: "/system/monitoring", label: "sysNavMonitoring", icon: "chart", group: "system", systemOnly: true },
+  { to: "/system/workflows", label: "sysNavWorkflows", icon: "flow", group: "system", systemOnly: true },
+  { to: "/system/integrations", label: "sysNavIntegrations", icon: "puzzle", group: "system", systemOnly: true },
+  { to: "/system/deployment", label: "sysNavDeployment", icon: "server", group: "system", systemOnly: true },
 ];
 
 export const GROUPS: { id: NavItem["group"]; label: Key }[] = [
@@ -45,11 +47,19 @@ export const GROUPS: { id: NavItem["group"]; label: Key }[] = [
   { id: "system", label: "grpSystem" },
 ];
 
-export function visibleNav(opts: { isAdmin: boolean; isPersonal: boolean; systemAdmin: boolean }): NavItem[] {
+/** The menu for this person. The system group needs a system admin who
+ * switched to admin mode (system/adminMode.ts), so the everyday menu stays
+ * the same for everyone and the system's powers are a deliberate step. */
+export function visibleNav(opts: {
+  isAdmin: boolean;
+  isPersonal: boolean;
+  systemAdmin: boolean;
+  adminMode?: boolean;
+}): NavItem[] {
   return NAV.filter(
     (item) =>
       (!item.adminOnly || opts.isAdmin) &&
       (!item.orgOnly || !opts.isPersonal) &&
-      (!item.systemOnly || opts.systemAdmin),
+      (!item.systemOnly || (opts.systemAdmin && Boolean(opts.adminMode))),
   );
 }

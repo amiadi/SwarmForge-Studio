@@ -28,6 +28,9 @@ recorded in metrics, logs or traces.
 **Nobody, until you set it.** Firing alerts show only in Grafana until
 a recipient is set. Either:
 
+- in the web interface: admin mode, **Monitoring and alerts** (chapter
+  12), which also shows the charts and the rules, and pauses a rule;
+
 - through the system admin API:
 
   ```bash

@@ -47,6 +47,17 @@ def _fresh_rate_limits():
     ratelimit.limiter.reset()
 
 
+@pytest.fixture(autouse=True)
+def _no_admin_integration_apps():
+    """What a system admin set for the integration apps is kept per
+    process; start each test without it."""
+    from app.integrations.config import forget_integration_apps
+
+    forget_integration_apps()
+    yield
+    forget_integration_apps()
+
+
 @pytest_asyncio.fixture
 async def sqlite_session_factory():
     """An isolated in-memory SQLite database per test, wired up as the
@@ -83,9 +94,7 @@ def make_token(_rsa_key, monkeypatch):
     Zitadel instance.
     """
     fake_client = MagicMock()
-    fake_client.get_signing_key_from_jwt.return_value = MagicMock(
-        key=_rsa_key.public_key()
-    )
+    fake_client.get_signing_key_from_jwt.return_value = MagicMock(key=_rsa_key.public_key())
     monkeypatch.setattr(auth, "_jwks_client_for", lambda jwks_url, host_header: fake_client)
 
     def _make(

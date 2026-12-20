@@ -18,7 +18,7 @@ async def test_api_responses_carry_security_headers(api_client):
 
 
 async def test_admin_deployment_page_allows_its_own_inline_script_and_style(api_client):
-    resp = await api_client.get("/admin/deployment")
+    resp = await api_client.get("/admin/deployment?classic=1")
     assert resp.status_code == 200
     csp = resp.headers["content-security-policy"]
     assert "script-src 'unsafe-inline'" in csp

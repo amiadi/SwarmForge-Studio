@@ -108,7 +108,18 @@ class IntegrationProvider(ABC):
     ) -> list[IncomingUpdate]:
         raise NotImplementedError(f"{self.display_name} has no pull-based updates")
 
+    def is_disabled(self) -> bool:
+        """Turned off for everyone by a system admin."""
+        return self.name in self.settings.disabled_providers
+
+    def is_available(self) -> bool:
+        return self.is_configured() and not self.is_disabled()
+
     def _require_configured(self) -> None:
+        if self.is_disabled():
+            raise ProviderNotConfiguredError(
+                f"{self.display_name} is turned off on this server by a system admin"
+            )
         if not self.is_configured():
             raise ProviderNotConfiguredError(
                 f"{self.display_name} isn't configured on this server (its OAuth client "

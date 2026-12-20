@@ -23,8 +23,16 @@ describe("visibleNav", () => {
     expect(paths({ isAdmin: true, isPersonal: true, systemAdmin: false })).not.toContain("/members");
   });
 
-  it("shows the deployment page to the system admin only", () => {
-    expect(paths({ isAdmin: false, isPersonal: false, systemAdmin: true })).toContain("/admin/deployment");
-    expect(paths({ isAdmin: true, isPersonal: false, systemAdmin: false })).not.toContain("/admin/deployment");
+  it("shows the system area to a system admin in admin mode only", () => {
+    expect(paths({ isAdmin: false, isPersonal: false, systemAdmin: true, adminMode: true })).toContain("/system");
+    expect(paths({ isAdmin: false, isPersonal: false, systemAdmin: true, adminMode: false })).not.toContain("/system");
+    // The switch alone gives nothing to someone who isn't a system admin.
+    expect(paths({ isAdmin: true, isPersonal: false, systemAdmin: false, adminMode: true })).not.toContain("/system");
+  });
+
+  it("no longer links to the old deployment page", () => {
+    const all = paths({ isAdmin: true, isPersonal: false, systemAdmin: true, adminMode: true });
+    expect(all).not.toContain("/admin/deployment");
+    expect(all).toContain("/system/deployment");
   });
 });

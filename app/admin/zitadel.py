@@ -523,6 +523,53 @@ class ZitadelAdmin:
             and g.get("state", _GRANT_ACTIVE) == _GRANT_ACTIVE
         }
 
+    # --- the whole instance (the system area's overview, versions, orgs) --------
+
+    async def instance(self) -> dict[str, Any]:
+        """The instance's version and the addresses it answers on."""
+        _, body = await self._call("GET", "/admin/v1/instances/me")
+        instance = body.get("instance") or {}
+        return {
+            "version": instance.get("version") or None,
+            "domains": [
+                {
+                    "domain": str(d.get("domain")),
+                    "primary": bool(d.get("primary")),
+                    "generated": bool(d.get("generated")),
+                }
+                for d in instance.get("domains") or []
+                if d.get("domain")
+            ],
+        }
+
+    async def organizations(self, limit: int = 1000) -> list[dict[str, Any]]:
+        """Every org of the instance: id, name, state, primary domain and
+        when it was made. `state` is active, inactive or removed."""
+        _, body = await self._call(
+            "POST", "/admin/v1/orgs/_search", {"query": {"limit": limit, "asc": True}}
+        )
+        orgs = []
+        for org in body.get("result") or []:
+            if not org.get("id"):
+                continue
+            state = str(org.get("state") or "")
+            orgs.append(
+                {
+                    "id": str(org["id"]),
+                    "name": str(org.get("name") or ""),
+                    "state": state.removeprefix("ORG_STATE_").lower() or "unknown",
+                    "domain": org.get("primaryDomain") or None,
+                    "created_at": (org.get("details") or {}).get("creationDate"),
+                }
+            )
+        return orgs
+
+    async def user_count(self) -> int:
+        """How many users (people and service accounts) the instance has."""
+        _, body = await self._call("POST", "/v2/users", {"query": {"limit": 1}})
+        total = (body.get("details") or {}).get("totalResult")
+        return int(total or 0)
+
     # --- organizations (sign-up, app/api/signup.py) --------------------------
 
     async def create_org(self, name: str) -> str:

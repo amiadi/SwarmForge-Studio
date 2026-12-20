@@ -1,0 +1,245 @@
+/* The system area (admin mode). Its colour is the blue pair already in the
+   design language (--inb/--int, AA on every surface, src/contrast.test.ts),
+   so admin mode is plain to see without a new colour to check. */
+
+/* The switch in the side menu, for system admins only. */
+.modebtn { display: flex; align-items: center; gap: 10px; width: 100%; border: 1px solid var(--line); background: none; color: var(--mut); border-radius: var(--r); padding: 0 10px; min-height: 38px; font-size: 14px; margin-bottom: 4px; text-align: start; }
+.modebtn:hover { color: var(--ink); background: var(--son); }
+.modebtn .lbl-t { flex: 1; }
+.modebtn .tg { width: 28px; height: 16px; border-radius: 999px; background: var(--edge); position: relative; flex: none; }
+.modebtn .tg::after { content: ""; position: absolute; top: 2px; inset-inline-start: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--panel); transition: inset-inline-start 0.15s; }
+.modebtn.on { background: var(--inb); color: var(--int); border-color: transparent; font-weight: 600; }
+.modebtn.on .tg { background: var(--int); }
+.modebtn.on .tg::after { inset-inline-start: 14px; }
+.app.admin .side { border-color: var(--int); box-shadow: 0 0 0 1px var(--int), var(--shadow); }
+.app.admin .side a.active { background: var(--inb); color: var(--int); }
+@media (min-width: 901px) {
+  .app.rail .modebtn { justify-content: center; padding: 0; }
+  .app.rail .modebtn .tg { display: none; }
+}
+
+/* The band above every page in admin mode. */
+.adminband { display: flex; align-items: center; gap: 10px; background: var(--inb); color: var(--int); border-radius: var(--r-card); padding: 8px 14px; margin: 0 auto 4px; max-width: 1120px; font-size: 14px; }
+.adminband .btn { border-color: var(--int); color: var(--int); background: transparent; }
+@media (max-width: 900px) { .adminband { border-radius: 0; margin: 0; } }
+
+/* Pages */
+.system .sechead { margin: 18px 0 10px; }
+.system .cols.even { grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); margin-bottom: 12px; }
+.system .stats { margin-bottom: 12px; }
+.system .stat small { display: block; margin-top: 2px; font-size: 11px; }
+.system h3 { margin: 14px 0 6px; font-size: 14px; }
+.system .block { display: block; }
+.system .toolbar { margin-bottom: 12px; }
+.system .toolbar .in { flex: 1 1 240px; width: auto; }
+.attention .item .t { font-weight: 600; }
+.attention .item .t small { font-weight: 400; }
+.health { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); }
+.svc { border: 1px solid var(--line); border-radius: var(--r); padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; background: var(--bg); }
+.svc.unavailable { border-color: var(--ndt); }
+.svc.degraded { border-color: var(--ptt); }
+.badge .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.consoles { margin-top: 10px; }
+.orgs td { vertical-align: top; }
+.orgs td small { display: block; }
+.orgs .badge { margin-inline-start: 6px; }
+.orgs tr.more td { background: var(--soft); }
+.orgmore { display: flex; flex-wrap: wrap; gap: 10px 24px; align-items: flex-start; }
+.linkish { background: none; border: 0; padding: 0; color: var(--ink); font-weight: 600; text-align: start; cursor: pointer; }
+.linkish:hover { color: var(--acc); text-decoration: underline; }
+.addrs .item { min-height: 40px; }
+.small { font-size: 13px; margin-top: 10px; }
+
+/* Charts: thin bars on a quiet baseline; the hover tip and the table view
+   carry the numbers, so colour is never the only way to read them. */
+.chart { margin: 0; }
+.chart figcaption { font-weight: 600; margin-bottom: 8px; }
+.chart .legend { display: inline-flex; align-items: center; gap: 6px; font-weight: 400; font-size: 12px; color: var(--mut); }
+.chart .key { width: 10px; height: 10px; border-radius: 3px; display: inline-block; margin-inline-start: 6px; }
+.chart .key.acc { background: var(--acc); }
+.chart .key.bad { background: var(--ndt); }
+.chart .plot { position: relative; }
+.chart svg { width: 100%; height: 150px; display: block; overflow: visible; }
+.chart .base { stroke: var(--line); stroke-width: 1; }
+.chart .bar.acc { fill: var(--acc); }
+.chart .bar.bad { fill: var(--ndt); }
+.chart g.on .bar { opacity: 0.8; }
+.chart .hit { fill: transparent; }
+.chart text { fill: var(--mut); font-size: 10px; font-family: var(--font); }
+.chart .tip { position: absolute; top: -6px; transform: translate(-50%, -100%); background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow); border-radius: 8px; padding: 6px 9px; font-size: 12px; display: flex; flex-direction: column; white-space: nowrap; pointer-events: none; z-index: 5; }
+.tableview { margin-top: 8px; font-size: 13px; }
+.tableview summary { color: var(--mut); cursor: pointer; }
+.tableview table { margin-top: 6px; font-size: 13px; }
+.chart .line { fill: none; stroke: var(--acc); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.chart .area { fill: var(--acc); opacity: 0.08; }
+.chart .cross { stroke: var(--edge); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.chart .pt { fill: var(--acc); stroke: var(--panel); stroke-width: 2; }
+.chart svg text { font-size: 10px; }
+.alerts .item.firing { background: var(--ndb); border-radius: var(--r); padding-inline: 8px; }
+.recip textarea.in { min-height: 80px; font-family: var(--mono); font-size: 14px; direction: ltr; }
+.wf .ltr { word-break: break-all; }
+.workers { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.cards { margin: 10px 0 4px; }
+.pcard { display: flex; flex-direction: column; gap: 4px; text-align: start; border: 1px solid var(--edge); background: var(--panel); border-radius: var(--r-card); padding: 14px; min-height: 84px; }
+.pcard small { color: var(--mut); font-size: 13px; }
+.pcard:hover { background: var(--son); }
+.pcard.on { border-color: var(--acc); box-shadow: 0 0 0 2px var(--acc); }
+.setup { margin-top: 16px; }
+.guide { background: var(--soft); border-radius: var(--r-card); padding: 14px 16px; }
+.guide ol { margin: 6px 0 10px; padding-inline-start: 20px; display: flex; flex-direction: column; gap: 8px; }
+.guide .note { margin: 8px 0; background: var(--ptb); color: var(--ptt); border-color: transparent; }
+.copyline { display: flex; gap: 6px; align-items: center; margin-top: 6px; }
+.copyline code { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; word-break: break-all; }
+input.switch { appearance: none; width: 40px; height: 24px; border-radius: 999px; background: var(--edge); position: relative; cursor: pointer; flex: none; margin: 0; }
+input.switch::after { content: ""; position: absolute; top: 3px; inset-inline-start: 3px; width: 18px; height: 18px; border-radius: 50%; background: var(--panel); transition: inset-inline-start 0.15s; }
+input.switch:checked { background: var(--acc); }
+input.switch:checked::after { inset-inline-start: 19px; }
+input.switch:disabled { opacity: 0.5; }
+@media (forced-colors: active) { input.switch { appearance: auto; width: auto; height: auto; } input.switch::after { display: none; } }
+/* Tables scroll sideways on a narrow screen instead of squeezing their
+   text into a column one word wide; headings stay on one line. */
+.system .scroll > table { min-width: 560px; }
+.system th { white-space: nowrap; }
+.system .tableview .scroll > table { min-width: 0; }
+.guide, .mailform, .setup form { min-width: 0; line-height: 1.6; }
+.guide li { overflow-wrap: anywhere; }
+.copyline code { word-break: normal; overflow-wrap: anywhere; }
+
+/* ---- The console look (December 2026 redesign) ----------------------------
+   One head per page with an icon tile in the admin blue, key figures as
+   cards with an icon and a trend line, services as tiles with a coloured
+   edge for their state, quiet tables with a sticky head, and tabs. Every
+   colour is a pair already checked for contrast (src/contrast.test.ts). */
+.system { --sysgap: 14px; font-variant-numeric: tabular-nums; }
+.system > * + * { margin-top: var(--sysgap); }
+.system .panel { border-radius: 18px; padding: 18px 20px; }
+.system .panel > h2, .system .panel .ph h2 { font-size: 16px; letter-spacing: -0.01em; }
+.system .ph { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
+.system .ph h2 { margin: 0; flex: 1 1 auto; }
+.system .ph .muted { font-size: 13px; }
+
+.syshead { display: flex; align-items: flex-start; gap: 16px; padding: 22px 24px; border-radius: 22px; border: 1px solid var(--line); background: linear-gradient(135deg, var(--inb), var(--panel) 62%); box-shadow: var(--shadow); flex-wrap: wrap; }
+.syshead h1 { font-size: clamp(22px, 2.6vw, 28px); letter-spacing: -0.02em; }
+.syshead p { margin-top: 4px; max-width: 70ch; }
+.syshead .sysact { align-self: center; flex-wrap: wrap; }
+.sysicon { width: 46px; height: 46px; border-radius: 14px; display: grid; place-items: center; flex: none; background: var(--int); color: var(--panel); box-shadow: 0 6px 18px light-dark(rgb(38 72 166 / 0.25), rgb(0 0 0 / 0.4)); }
+.sysicon .ic { width: 24px; height: 24px; stroke-width: 1.7; }
+.sysicon.soft { background: var(--inb); color: var(--int); box-shadow: none; }
+.sysmeta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 2px 10px; font-size: 12.5px; white-space: nowrap; }
+.chip b { font-weight: 600; }
+
+.kpis { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr)); }
+.kpi { position: relative; display: grid; grid-template-columns: auto 1fr; grid-template-areas: "ic v" "ic l" "h h" "s s"; column-gap: 12px; align-items: center; background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 14px 16px 10px; box-shadow: var(--shadow); color: var(--ink); text-decoration: none; overflow: hidden; min-height: 104px; }
+.kpi.card:hover { border-color: var(--int); transform: translateY(-1px); }
+.kpi { transition: transform 0.12s, border-color 0.12s; }
+.kpi-ic { grid-area: ic; width: 38px; height: 38px; border-radius: 12px; display: grid; place-items: center; background: var(--soft); color: var(--mut); align-self: start; }
+.kpi-ic .ic { width: 20px; height: 20px; }
+.kpi-ic.ok { background: var(--okb); color: var(--okt); }
+.kpi-ic.warn { background: var(--ptb); color: var(--ptt); }
+.kpi-ic.bad { background: var(--ndb); color: var(--ndt); }
+.kpi-ic.info { background: var(--inb); color: var(--int); }
+.kpi-v { grid-area: v; font-size: 26px; line-height: 1.1; font-weight: 700; letter-spacing: -0.02em; justify-self: start; }
+.kpi-l { grid-area: l; color: var(--mut); font-size: 13px; }
+.kpi small { grid-area: h; margin-top: 4px; font-size: 12px; }
+.kpi .spark { grid-area: s; width: 100%; height: 26px; margin-top: 6px; }
+.spark-line { fill: none; stroke: var(--int); stroke-width: 1.6; vector-effect: non-scaling-stroke; }
+.spark-area { fill: var(--int); opacity: 0.08; stroke: none; }
+@media (prefers-reduced-motion: reduce) { .kpi { transition: none; } .kpi.card:hover { transform: none; } }
+
+/* The state of the whole installation, in one line on top. */
+.statusbar { display: flex; align-items: center; gap: 14px; padding: 14px 18px; border-radius: 18px; border: 1px solid var(--line); background: var(--panel); box-shadow: var(--shadow); flex-wrap: wrap; }
+.statusbar .big { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; }
+.statusbar .big .sysicon { width: 36px; height: 36px; border-radius: 11px; }
+.statusbar .big .sysicon .ic { width: 20px; height: 20px; }
+.statusbar.ok .sysicon { background: var(--okt); }
+.statusbar.need .sysicon { background: var(--ndt); }
+.statusbar .dots { display: flex; gap: 6px; flex-wrap: wrap; margin-inline-start: auto; }
+.statusbar .dots span { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--mut); border: 1px solid var(--line); border-radius: 999px; padding: 2px 9px; }
+.statusbar .dots i { width: 8px; height: 8px; border-radius: 50%; background: var(--edge); }
+.statusbar .dots i.ok { background: var(--okt); }
+.statusbar .dots i.degraded { background: var(--ptt); }
+.statusbar .dots i.unavailable { background: var(--ndt); }
+
+/* Services: a coloured top edge says the state before the words do. */
+.system .health { grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: 12px; }
+.system .svc { position: relative; background: var(--panel); border-radius: 16px; padding: 14px 16px 12px; gap: 6px; border: 1px solid var(--line); overflow: hidden; }
+.system .svc::before { content: ""; position: absolute; inset: 0 0 auto; height: 3px; background: var(--edge); }
+.system .svc.ok::before { background: var(--okt); }
+.system .svc.degraded::before { background: var(--ptt); }
+.system .svc.unavailable::before { background: var(--ndt); }
+.system .svc .svh { display: flex; align-items: center; gap: 10px; }
+.system .svc .svh .kpi-ic { width: 32px; height: 32px; border-radius: 10px; }
+.system .svc .svh .kpi-ic .ic { width: 18px; height: 18px; }
+.system .svc .lk { font-size: 13px; }
+
+/* Places to go: the parts of the system as cards. */
+.jump { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); }
+.jump a { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); text-decoration: none; }
+.jump a:hover { border-color: var(--int); background: var(--inb); }
+.jump a strong { display: block; }
+.jump a small { color: var(--mut); font-size: 12.5px; line-height: 1.45; }
+
+/* Tables: a sticky, quiet head, rows that light up under the pointer. */
+.system .scroll { border: 1px solid var(--line); border-radius: 14px; overflow: auto; max-height: 70vh; }
+.system .scroll > table { border-collapse: separate; border-spacing: 0; }
+.system .scroll thead th { position: sticky; top: 0; z-index: 1; background: var(--soft); font-size: 12px; text-transform: none; padding: 9px 12px; border-bottom: 1px solid var(--line); }
+.system .scroll td { padding: 10px 12px; }
+.system .scroll tbody tr:hover > td { background: var(--soft); }
+.system .scroll tbody tr:last-child > td { border-bottom: 0; }
+.system td.num, .system th.num { text-align: end; }
+
+/* Tabs */
+.systabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); overflow-x: auto; }
+.systabs button { border: 0; background: none; padding: 10px 14px; font-weight: 600; color: var(--mut); border-bottom: 2px solid transparent; margin-bottom: -1px; display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; min-height: 44px; }
+.systabs button:hover { color: var(--ink); }
+.systabs button[aria-selected="true"] { color: var(--int); border-bottom-color: var(--int); }
+.systabs .cnt { background: var(--soft); color: var(--mut); border-radius: 999px; padding: 0 8px; font-size: 12px; }
+.systabs button[aria-selected="true"] .cnt { background: var(--inb); color: var(--int); }
+
+.emptystate { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 8px; padding: 28px 16px; color: var(--ink); }
+.emptystate p { max-width: 52ch; }
+
+/* Filters above a list. */
+.filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }
+.filters .in { width: auto; flex: 1 1 200px; }
+.filters select.in { flex: 0 1 220px; }
+.presets { display: flex; flex-wrap: wrap; gap: 6px; margin: -4px 0 12px; }
+.presets button { border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 3px 11px; font-size: 12.5px; color: var(--mut); }
+.presets button:hover { color: var(--int); border-color: var(--int); }
+
+/* A workflow opened in the list. */
+.wfopen { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); padding: 6px 2px; }
+.facts.grid2 { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; }
+.facts.grid2 dt { color: var(--mut); font-size: 13px; }
+.facts.grid2 dd { margin: 0; overflow-wrap: anywhere; }
+.step { border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; background: var(--panel); display: grid; gap: 6px; }
+.step.paused { border-color: var(--ptt); }
+.step .row { flex-wrap: wrap; }
+.step .fail { background: var(--ndb); color: var(--ndt); border-radius: 10px; padding: 6px 10px; font-size: 13px; overflow-wrap: anywhere; }
+.points { display: grid; gap: 8px; max-height: 46vh; overflow: auto; padding: 2px; }
+.point { display: flex; gap: 12px; align-items: flex-start; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; cursor: pointer; background: var(--panel); }
+.point:has(input:checked) { border-color: var(--int); background: var(--inb); }
+.point input { margin-top: 4px; }
+.point .stepnames { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.point .stepnames code { background: var(--soft); border-radius: 6px; padding: 1px 6px; font-size: 12px; }
+
+/* Integrations */
+.apps { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); }
+.app-card { display: flex; flex-direction: column; gap: 10px; }
+.app-card .top { display: flex; gap: 12px; align-items: center; }
+.app-logo { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; font-weight: 800; font-size: 17px; color: #fff; flex: none; }
+.app-logo.slack { background: #4a154b; }
+.app-logo.confluence { background: #1868db; }
+.app-card .tools { display: flex; flex-wrap: wrap; gap: 4px; }
+.app-card .tools code { background: var(--soft); border-radius: 6px; padding: 1px 6px; font-size: 12px; }
+.app-card .foot { display: flex; gap: 8px; align-items: center; margin-top: auto; flex-wrap: wrap; }
+.platform .jump a .kpi-ic { flex: none; }
+.dlg .stepsx { counter-reset: s; list-style: none; padding: 0; margin: 0 0 14px; display: grid; gap: 10px; }
+.dlg .stepsx li { counter-increment: s; position: relative; padding-inline-start: 36px; line-height: 1.6; }
+.dlg .stepsx li::before { content: counter(s); position: absolute; inset-inline-start: 0; top: 1px; width: 24px; height: 24px; border-radius: 50%; background: var(--inb); color: var(--int); font-weight: 700; font-size: 13px; display: grid; place-items: center; }
+@media (max-width: 700px) {
+  .syshead { padding: 16px; border-radius: 18px; }
+  .facts.grid2 { grid-template-columns: 1fr; }
+}
+.system fieldset.points { border: 0; margin: 0 0 12px; }

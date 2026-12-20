@@ -2,10 +2,13 @@
 // with both its versions, so neither language can miss one.
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
+import { SYSTEM_STRINGS } from "../system/strings";
 
 export type Lang = "he" | "en";
 
 export const S = {
+  // The system area (admin mode): system/strings.ts
+  ...SYSTEM_STRINGS,
   // Shell
   appName: ["SwarmForge Studio", "SwarmForge Studio"],
   skip: ["דילוג לתוכן", "Skip to content"],

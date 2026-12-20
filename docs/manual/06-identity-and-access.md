@@ -29,7 +29,7 @@ for another org's item by id answers 404, as if it didn't exist.
 | `viewer` | read the swarms they reach and their runs, connectors (without secrets), saved model keys (without keys) and tool policy |
 | `editor` | also create swarms, edit and run the swarms they reach, add connectors |
 | `admin` | also manage members, save and delete model keys, delete connectors, set the tool policy, read and verify the audit log |
-| `system_admin` | run the deployment: `/v1/admin/*`, `/v1/deployment/*`, `/admin/deployment`, Grafana, the Temporal UI |
+| `system_admin` | run the deployment: admin mode in the web interface (`/app/system`), `/v1/admin/*`, `/v1/deployment/*`, Grafana, the Temporal UI |
 
 Each org role includes the ones below it. `system_admin` is separate:
 it counts only when granted in the platform org
@@ -152,7 +152,8 @@ when the API has a Zitadel service account.
 
 ## System administrators
 
-Grant or take back `system_admin` through the system admin API:
+In the web interface: admin mode, **System administrators** (chapter
+12). Or through the system admin API:
 
 ```bash
 API=https://api.example.com
@@ -172,7 +173,9 @@ be system administrators. See
 
 ## Sign-in methods
 
-`GET /v1/admin/identity` shows the current settings, and
+In the web interface: admin mode, **Sign-in and identity** (chapter
+12), with the steps for Google and Microsoft beside the form. Through
+the API, `GET /v1/admin/identity` shows the current settings, and
 `PATCH /v1/admin/identity/login` changes any of them:
 
 | Field | Meaning |
@@ -266,7 +269,9 @@ invitation. Set it up:
 
 - at install time, the installer's last question (Gmail or any SMTP
   server);
-- later, with `PUT /v1/admin/mail` (then `POST /v1/admin/mail/test`,
+- later, in the web interface: admin mode, **System mail** (chapter 12),
+  which checks the connection and sends a test email before saving;
+- or with `PUT /v1/admin/mail` (then `POST /v1/admin/mail/test`,
   and `POST /v1/admin/mail/disable` to turn it off);
 - with Helm, `email.configure: true`.
 
