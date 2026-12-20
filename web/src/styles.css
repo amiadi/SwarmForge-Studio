@@ -333,3 +333,35 @@ ul.schedules .note { margin: 10px 0 0; }
 /* "What's missing" before a run (pages/MissingList.tsx). */
 .note.missing { flex-direction: column; gap: 4px; }
 .note.missing ul { margin: 0; padding-inline-start: 18px; }
+
+/* A panel over the page for a short guided task (pages/Overlay.tsx), and
+   the guided "connect a sign-in provider" panel in it
+   (pages/ConnectProvider.tsx). Solid, not glass: it holds long text. */
+.ovl { position: fixed; inset: 0; z-index: 60; background: rgb(0 0 0 / 0.38); display: flex; align-items: flex-start; justify-content: center; padding: 6vh 14px; overflow-y: auto; }
+.dlg { width: min(100%, 760px); background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-card); box-shadow: 0 20px 60px rgb(0 0 0 / 0.25); outline: none; }
+.dlg-h { display: flex; gap: 12px; align-items: flex-start; padding: 16px 18px 12px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--panel); border-radius: var(--r-card) var(--r-card) 0 0; }
+.dlg-h p { margin-top: 4px; }
+.dlg-b { padding: 16px 18px 18px; display: flex; flex-direction: column; gap: 14px; }
+.dlg-b .note { margin-bottom: 0; }
+.sect h3 { margin-bottom: 8px; }
+details.sect > summary { cursor: pointer; font-weight: 600; min-height: 32px; }
+.steps { margin: 0; padding-inline-start: 22px; display: flex; flex-direction: column; gap: 10px; }
+.steps li::marker { color: var(--acc); font-weight: 700; }
+.steps li > * + * { margin-top: 6px; }
+.copyline { display: flex; gap: 8px; align-items: center; background: var(--soft); border: 1px solid var(--line); border-radius: var(--r); padding: 6px 8px; }
+.copyline code { overflow-wrap: anywhere; }
+.copyblock { position: relative; }
+.copyblock pre { margin: 0; background: var(--soft); border: 1px solid var(--line); border-radius: var(--r); padding: 10px 72px 10px 12px; max-height: 240px; overflow: auto; font-size: 12.5px; line-height: 1.45; white-space: pre; text-align: left; }
+.copyblock .btn { position: absolute; top: 6px; right: 6px; }
+.pcards { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); }
+.pcard { display: flex; gap: 10px; align-items: flex-start; text-align: start; border: 1px solid var(--edge); background: var(--panel); border-radius: var(--r-card); padding: 12px; min-height: 76px; color: var(--ink); }
+.pcard:hover { background: var(--son); }
+.pcard .lg { width: 34px; height: 34px; border-radius: 10px; font-size: 12px; }
+.pcard small { display: block; color: var(--mut); font-size: 13px; margin-top: 2px; }
+button.link { border: 0; background: none; padding: 0; color: var(--acc); font-weight: 600; text-decoration: underline; align-self: flex-start; min-height: 32px; }
+small.good { color: var(--okt); display: block; }
+@media (max-width: 640px) {
+  .ovl { padding: 0; }
+  .dlg { min-height: 100%; border-radius: 0; }
+  .dlg-h { border-radius: 0; }
+}
