@@ -86,6 +86,140 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 It answers `{"ok": true, "username", "email", "display_name", ...}`, or
 `{"ok": false, "reason": ...}`.
 
+## The guided way (web interface)
+
+Under **Organization → Sign-in** (`/app/sign-in`), **Connect a sign-in
+provider** shows a card for each kind the system supports:
+
+| Card | Protocol | What the admin brings back |
+| --- | --- | --- |
+| Microsoft Entra ID | OIDC | Directory (tenant) ID, Application (client) ID, a client secret's **Value** |
+| Google Workspace | OIDC | Client ID, Client secret |
+| Okta | OIDC | Okta domain, Client ID, Client secret |
+| Keycloak | OIDC | Server address, realm, Client ID, Client secret |
+| AD FS | SAML | The AD FS server's address |
+| Active Directory | LDAP | Domain name, a service account and its password (and the root CA, for an internal CA) |
+| OpenLDAP | LDAP | Server, base DN, bind DN and password |
+| OpenID Connect | OIDC | Any other provider: issuer, Client ID, Client secret |
+| SAML 2.0 | SAML | Any other provider: its metadata address or file |
+
+A card opens a panel over the page with:
+
+1. **What you need**, in one paragraph, before anything else.
+2. **The steps at the provider**, numbered, with the exact menu names,
+   a link to the right console page, and copy buttons for what to paste
+   there: this installation's redirect address
+   (`https://auth.<domain>/idps/callback`), and for Entra ID, AD FS and
+   Active Directory a ready script (below).
+3. **The few values to bring back**, checked as they're typed (for
+   Entra ID: a tenant id that's a domain, the tenant id pasted as the
+   client id, and a secret's id pasted instead of its value are named on
+   the spot). The issuer is built from them; the admin never types it.
+4. **Connect**, and then **Try signing in** (a real sign-in, below) or,
+   for a directory, a test with one person's user name and password. For
+   SAML, the panel then shows the two addresses to register at the
+   provider (for AD FS, a PowerShell script that does it).
+
+**The full form** of each protocol stays one click away in the panel,
+for settings the guide doesn't ask for (scopes, LDAP attributes, SAML
+binding and NameID).
+
+### Microsoft Entra ID
+
+Entra ID needs **three** values, not two: the Directory (tenant) ID as
+well as the Application (client) ID and the secret. The tenant id is what
+keeps sign-in to the organization's own people: the issuer is
+`https://login.microsoftonline.com/<tenant id>/v2.0`, and `common` or
+`organizations` there would let any Microsoft account in (and the tokens
+wouldn't match the issuer anyway). All three are on the app's **Overview**
+page, except the secret's value, which Entra shows once.
+
+The quick way is a script for **Azure Cloud Shell** (Bash), shown in the
+panel with this installation's redirect address already in it. It:
+
+- registers a single-tenant app (`az ad app create --sign-in-audience
+  AzureADMyOrg`) with the **Web** redirect URI, the `email` optional
+  claim in the ID token, and Microsoft Graph's delegated `openid`,
+  `profile`, `email` and `User.Read`;
+- creates its service principal and grants admin consent (or says to do
+  it in the portal, for an admin without that right);
+- makes a client secret for one year and prints `{"appId", "password",
+  "tenant"}`.
+
+Pasting that output into the panel fills in the three values. By hand,
+the panel lists the same steps in the Entra admin center: **App
+registrations → New registration** (single tenant), redirect URI type
+**Web**, **Certificates & secrets → New client secret** (copy the
+**Value**, not the Secret ID), **Token configuration → Add optional
+claim → ID → email**, and **API permissions → Grant admin consent**.
+
+SwarmForge then uses the generic OpenID Connect type with
+`id_token_mapping` on (Entra puts the person's details in the ID token).
+The secret expires (one year from the script); when it does, sign-in
+through Entra stops: make a new secret, remove the provider and connect
+it again.
+
+What a failed test sign-in usually means:
+
+| Entra error | Meaning |
+| --- | --- |
+| `AADSTS50011` | the redirect address isn't registered, or differs (type Web, `https://auth.<domain>/idps/callback`, with the port if it isn't 443) |
+| `AADSTS7000215`, `invalid_client` | the secret is wrong or expired, or it's the Secret ID instead of the Value |
+| `AADSTS700016`, `AADSTS90002` | the client id isn't an app in that tenant (client and tenant ids from different apps, or swapped) |
+| `AADSTS65001` | admin consent is missing |
+| `AADSTS50020`, `AADSTS50034` | the account isn't in the organization's tenant |
+
+The panel shows the same explanations under the provider's message.
+
+### Active Directory and AD FS scripts
+
+The Active Directory card fills in `ldaps://<domain>:636` and
+`DC=…` from the domain name (both can be changed), and gives a
+PowerShell line that makes a read-only `svc-swarmforge` account. The AD
+FS card asks only for the server's address (the metadata is
+`https://<host>/FederationMetadata/2007-06/FederationMetadata.xml`);
+once connected, it gives a PowerShell script for the AD FS server that
+adds the relying party trust from this installation's metadata
+(`Add-AdfsRelyingPartyTrust -MetadataUrl <sp_entity_id>`), lets everyone
+sign in (narrow it to a group in AD FS afterwards), and sends the email,
+name, UPN and a persistent NameID. Where AD FS doesn't trust the sign-in
+service's certificate, save the metadata to a file and use
+`-MetadataFile`.
+
+## A test sign-in
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" $API/v1/org/identity/providers/$ID/sign-in-test
+```
+
+For an OIDC or SAML provider, this starts a real sign-in and answers
+where to send the admin's browser: `auth_url`, or for SAML's POST binding
+`form_url` and `form_fields` to post. The admin signs in at the provider
+with their own account, and the sign-in service sends the browser back to
+`/app/sign-in?idp_test=<id>` with `&id=<sign-in id>&token=<token>` (or
+with `&error=` and `&error_description=` when it failed). Then
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  $API/v1/org/identity/providers/$ID/sign-in-test/result -d '{"intent_id": "...", "token": "..."}'
+```
+
+answers what the provider said about the person: `username`, `email`,
+`display_name`, `existing_user` (whether they already have a SwarmForge
+account linked to this provider) and `missing` (`email`, `name`: what the
+provider didn't send). No account is made and no session opened; the
+provider's tokens are never returned. The web page does both steps and
+takes the token out of the address at once. Both are audited as
+`org.identity.provider_test` (never with the token). The sign-in must have
+gone through this provider of this organization, or the answer is
+`{"ok": false}`.
+
+This is what proves a provider works: the issuer, the client id and
+secret, the redirect address and the claims. The older check
+(`POST .../test` with no body, **Quick check** on the page) only shows that
+the sign-in service can start a sign-in there, which also succeeds with a
+wrong client id or secret.
+
 ## Connect an OpenID Connect provider
 
 First register a client at the provider for this deployment:
@@ -107,13 +241,33 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
   }'
 ```
 
+The issuer is put in the form the provider's discovery document states,
+from what admins usually paste, and a few mix-ups are refused with what to
+do instead (`422`):
+
+- the discovery address itself (`…/.well-known/openid-configuration`)
+  becomes the issuer, since the sign-in service adds that part;
+- Entra ID (`login.microsoftonline.com`, `sts.windows.net`): always
+  `https://login.microsoftonline.com/<tenant id>/v2.0`, from any of its
+  addresses with the tenant id; a domain or `common`/`organizations`
+  instead of the tenant id, a client id that isn't a GUID or is the
+  tenant id, and a secret shaped like a GUID (the Secret ID) are refused,
+  and `id_token_mapping` is turned on;
+- Google: `https://accounts.google.com`, and the client id must end with
+  `.apps.googleusercontent.com`;
+- Okta: the org's address without `-admin`, keeping `/oauth2/<server>`;
+- Keycloak: cut after `/realms/<realm>`; AD FS: `https://<host>/adfs`.
+
+The provider's listing shows which of these it is (`details.preset`:
+`entra`, `google`, `okta`, `keycloak`, `adfs`, or empty).
+
 `scopes` defaults to `["openid", "profile", "email"]`;
 `id_token_mapping: true` reads the person's details from the ID token
 (Entra ID and ADFS put them there); `auto_create_users` as for LDAP. The
 issuer must be `https://`, and the sign-in service must trust its
 certificate. `POST .../providers/$ID/test` with no body checks that the
 sign-in service reaches the provider and answers where the sign-in would
-go (`sign_in_host`).
+go (`sign_in_host`); a [test sign-in](#a-test-sign-in) checks the rest.
 
 ## Connect a SAML provider
 
@@ -247,12 +401,14 @@ also offers to sign in without the organization.
 
 An org admin finds all of this under **Organization → Sign-in**
 (`/app/sign-in`): the sign-in link to share, the org's directory and
-providers (with **Test** for a directory, which asks for one person's
-user name and password, and **Check** for an OIDC or SAML provider),
-forms to connect each kind with the redirect URI to register at an OIDC
-provider and a SAML provider's entity id and ACS address (with copy
-buttons), and the sign-in rules (passwords, providers, two-step sign-in,
-back to the defaults). The lockout guard's answer shows on the page.
+providers (each OIDC or SAML one with **Try signing in** and **Quick
+check**, a directory with **Test**, which asks for one person's user name
+and password), the cards that connect a new one ([the guided
+way](#the-guided-way-web-interface)), and the sign-in rules (passwords,
+providers, two-step sign-in, back to the defaults). The lockout guard's
+answer shows on the page. When a test sign-in comes back, a panel at the
+top says whether it worked and what the provider sent, or what its error
+most likely means.
 
 People the directory created on their first sign-in, with no role yet,
 show under **Members → Waiting for a role** (`GET /v1/members/without-access`),
@@ -292,6 +448,8 @@ API's own account (`zitadel_admin_api_token` in `secrets.json`), as CI
 does, so it also runs on an install older than a day; Zitadel's
 first-start token expires a day after install (manual chapter 15).
 
-Not covered yet: a real Active Directory, Entra ID or ADFS,
+Not covered by CI: a real Active Directory, Entra ID or AD FS (an Entra
+ID tenant was connected by hand on a test install in December 2026; the
+Cloud Shell and AD FS scripts haven't been run against real ones yet),
 mapping directory groups to SwarmForge roles, and removing people who
 left the directory (planned with deprovisioning).

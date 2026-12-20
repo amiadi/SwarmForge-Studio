@@ -8,7 +8,8 @@
 # - adds the test Keycloak realm as the org's OpenID Connect provider,
 #   checks that Zitadel reaches it, then signs in through it as dana the
 #   way a browser does (Keycloak's own login form), which proves Zitadel
-#   trusts the install's CA and Keycloak sends people back to Zitadel;
+#   trusts the install's CA and Keycloak sends people back to Zitadel,
+#   with the admin's test sign-in API (sign-in-test, then its result);
 # - adds the same Keycloak realm as the org's SAML provider (from its
 #   metadata address), registers Zitadel's entity id and ACS address as a
 #   SAML client in Keycloak (through Keycloak's admin API), checks the
