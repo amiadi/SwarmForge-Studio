@@ -223,6 +223,10 @@ spec:
             httpGet:
               path: /health/ready
               port: 9000
+              {{- if ne .Values.ingress.tls.mode "none" }}
+              # With HTTPS on, the management port serves HTTPS too.
+              scheme: HTTPS
+              {{- end }}
             periodSeconds: 10
             initialDelaySeconds: 20
             failureThreshold: 60
