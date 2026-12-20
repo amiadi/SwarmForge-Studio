@@ -30,6 +30,7 @@ import { SystemOnly } from "./system/common";
 import { SystemDeploymentPage } from "./system/Deployment";
 import { SystemOrgsPage } from "./system/Orgs";
 import { SystemIdentity } from "./system/Identity";
+import { SystemIntegrations } from "./system/Integrations";
 import { SystemMail } from "./system/Mail";
 import { SystemMonitoring } from "./system/Monitoring";
 import { SystemOverview } from "./system/Overview";
@@ -254,6 +255,7 @@ export function AppRoutes() {
         <Route path="system/mail" element={<SystemOnly><SystemMail /></SystemOnly>} />
         <Route path="system/monitoring" element={<SystemOnly><SystemMonitoring /></SystemOnly>} />
         <Route path="system/workflows" element={<SystemOnly><SystemWorkflows /></SystemOnly>} />
+        <Route path="system/integrations" element={<SystemOnly><SystemIntegrations /></SystemOnly>} />
         <Route path="system/deployment" element={<SystemOnly><SystemDeploymentPage /></SystemOnly>} />
         <Route path="*" element={<NotFound />} />
       </Route>

@@ -6,7 +6,8 @@ import { useState } from "react";
 import { api } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { useSession } from "../lib/session";
-import { ErrorNote, Loading, PageHead } from "../pages/common";
+import { ErrorNote, Loading } from "../pages/common";
+import { SysHead } from "./common";
 
 interface SystemAdmin {
   user_id: string;
@@ -43,7 +44,7 @@ export function SystemAdmins() {
   const name = (a: SystemAdmin) => a.display_name || a.email || a.username || a.user_id;
   return (
     <div className="wrap system">
-      <PageHead title={t("saTitle")} sub={t("saSub")} />
+      <SysHead icon="shield" title={t("saTitle")} sub={t("saSub")} />
       <ErrorNote error={admins.error} onRetry={() => admins.refetch()} />
       <section className="panel">
         {admins.isLoading ? (

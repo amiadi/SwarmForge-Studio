@@ -6,9 +6,9 @@ import { useEffect, useState } from "react";
 import { api } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import type { Key } from "../lib/i18n";
-import { ErrorNote, Loading, PageHead } from "../pages/common";
+import { ErrorNote, Loading } from "../pages/common";
 import { TimeLine } from "./Chart";
-import { HealthBadge } from "./common";
+import { HealthBadge, SysHead } from "./common";
 import type { AdminOverview, AlertRecipients, AlertRule, MonitoringRead, Series } from "./types";
 
 const CHARTS = ["runs_started", "runs_failed", "llm_tokens", "model_latency_p95", "api_requests", "api_errors"] as const;
@@ -222,13 +222,13 @@ export function SystemMonitoring() {
   const m = monitoring.data;
   return (
     <div className="wrap system">
-      <PageHead title={t("monTitle")} sub={t("monSub")}>
+      <SysHead icon="chart" title={t("monTitle")} sub={t("monSub")}>
         {grafana && (
           <a className="btn" href={grafana} target="_blank" rel="noreferrer">
             {t("monOpenGrafana")} ↗
           </a>
         )}
-      </PageHead>
+      </SysHead>
       <ErrorNote error={monitoring.error} onRetry={() => monitoring.refetch()} />
       {monitoring.isLoading && <Loading />}
       {m && !m.configured && (

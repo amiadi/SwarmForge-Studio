@@ -9,7 +9,7 @@ records which org the user was signed in to when they connected.
 import uuid
 from datetime import datetime
 
-from sqlalchemy import JSON, DateTime, ForeignKey, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.api.db import Base
@@ -91,3 +91,25 @@ class IntegrationUpdate(Base):
     payload: Mapped[dict] = mapped_column(JSON, default=dict)
     occurred_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class IntegrationApp(Base):
+    """The platform's own OAuth app for one service, as a system admin set
+    it in the admin area (migration 0018). It wins over the environment
+    variables (app/integrations/config.py); with no row the environment
+    is used. `enabled` False turns the service off for everyone: it
+    can't be connected and its tools don't load, though people's saved
+    connections stay.
+
+    `encrypted_secrets` is `{"client_secret", "signing_secret"}` as JSON,
+    encrypted with the secrets key like every other stored secret.
+    """
+
+    __tablename__ = "integration_apps"
+
+    provider: Mapped[str] = mapped_column(String(50), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    client_id: Mapped[str | None] = mapped_column(String(255), default=None)
+    encrypted_secrets: Mapped[str | None] = mapped_column(Text, default=None)
+    updated_by: Mapped[str | None] = mapped_column(String(255), default=None)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

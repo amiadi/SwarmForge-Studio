@@ -189,9 +189,7 @@ class DatabaseTurnJournal:
                 f"the activity for step {self.step} of run {self.run_id} already ended"
             )
         state = encode_messages(list(messages[self._LEADING_MESSAGES :]))
-        future = asyncio.run_coroutine_threadsafe(
-            self._upsert(round, in_doubt, state), self._loop
-        )
+        future = asyncio.run_coroutine_threadsafe(self._upsert(round, in_doubt, state), self._loop)
         future.result(timeout=SAVE_TIMEOUT_SECONDS)
 
     async def _upsert(self, round: int, in_doubt: str | None, state: str) -> None:

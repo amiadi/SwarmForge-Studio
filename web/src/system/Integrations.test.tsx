@@ -1,0 +1,92 @@
+// System-wide integrations: each service's app set from the page with a
+// guide, a switch for everyone, and the system's own parts beside them.
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { resetConfigForTests } from "../lib/auth";
+import { SIGNED_IN, mockApi, renderAt } from "../test-utils";
+
+beforeEach(() => {
+  resetConfigForTests();
+  sessionStorage.setItem("sf.tokens", JSON.stringify({ access_token: "tok", expires_at: Date.now() + 600_000 }));
+  localStorage.setItem("sf.adminMode", "on");
+});
+
+afterEach(() => {
+  sessionStorage.clear();
+  localStorage.clear();
+  vi.restoreAllMocks();
+});
+
+const ROOT = {
+  ...SIGNED_IN,
+  "/v1/me": { user_id: "u1", org_id: "org-1", roles: ["admin"], system_admin: true },
+  "/v1/admin/overview": {
+    services: [{ name: "temporal", status: "ok", detail: null }],
+    attention: [],
+    consoles: { zitadel: null, grafana: null, temporal_ui: null },
+  },
+};
+
+const SLACK = {
+  provider: "slack",
+  display_name: "Slack",
+  enabled: true,
+  available: false,
+  source: "none",
+  client_id: null,
+  has_client_secret: false,
+  uses_signing_secret: true,
+  has_signing_secret: false,
+  redirect_uri: "https://api.sf.internal/v1/integrations/slack/callback",
+  events_url: "https://api.sf.internal/v1/integrations/slack/events",
+  tools: ["slack_post_message"],
+  scopes: ["channels:read", "chat:write"],
+  connected_users: 0,
+  updated_by: null,
+  updated_at: null,
+};
+const CONFLUENCE = { ...SLACK, provider: "confluence", display_name: "Confluence", source: "environment", available: true, client_id: "env-id", has_client_secret: true, uses_signing_secret: false, events_url: null, redirect_uri: "https://api.sf.internal/v1/integrations/confluence/callback", tools: ["confluence_search"], scopes: ["read:me"], connected_users: 3 };
+
+describe("system integrations", () => {
+  it("sets up a service's app from the guide, and turns one off for everyone", async () => {
+    const sent: { path: string; body: unknown }[] = [];
+    mockApi({
+      ...ROOT,
+      "/v1/admin/integrations": [SLACK, CONFLUENCE],
+      "/v1/admin/integrations/slack": (path: string, init?: RequestInit) => {
+        sent.push({ path, body: JSON.parse(String(init?.body)) });
+        return { ...SLACK, source: "admin", available: true };
+      },
+      "/v1/admin/integrations/confluence": (path: string, init?: RequestInit) => {
+        sent.push({ path, body: JSON.parse(String(init?.body)) });
+        return { ...CONFLUENCE, enabled: false, available: false };
+      },
+    });
+    renderAt("/system/integrations");
+    const slack = (await screen.findByRole("heading", { name: "Slack" })).closest("article")!;
+    expect(within(slack).getByText("Not set up")).toBeInTheDocument();
+    const confluence = screen.getByRole("heading", { name: "Confluence" }).closest("article")!;
+    expect(within(confluence).getByText("From the installation's environment")).toBeInTheDocument();
+    expect(within(confluence).getByText("3")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Durable runs \(Temporal\)/ })).toHaveAttribute("href", "/system/workflows");
+
+    await userEvent.click(within(slack).getByRole("button", { name: "Set up" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(SLACK.redirect_uri)).toBeInTheDocument();
+    expect(within(dialog).getByText("channels:read,chat:write")).toBeInTheDocument();
+    expect(within(dialog).getByText(SLACK.events_url)).toBeInTheDocument();
+    await userEvent.type(within(dialog).getByLabelText("Client ID"), "123.456");
+    await userEvent.type(within(dialog).getByLabelText("Client secret"), "shh");
+    await userEvent.type(within(dialog).getByLabelText("Signing secret"), "sign");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(sent[0]).toEqual({
+        path: "/v1/admin/integrations/slack",
+        body: { enabled: true, client_id: "123.456", client_secret: "shh", signing_secret: "sign" },
+      }),
+    );
+
+    await userEvent.click(within(confluence).getByRole("checkbox", { name: "Available to every organization" }));
+    await waitFor(() => expect(sent[1]).toEqual({ path: "/v1/admin/integrations/confluence", body: { enabled: false, client_id: null } }));
+  });
+});

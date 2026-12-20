@@ -13,16 +13,28 @@ from __future__ import annotations
 
 import base64
 import binascii
+import re
+import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from temporalio.api.enums.v1 import NamespaceState, PendingActivityState, TaskQueueType
+from temporalio.api.common.v1 import WorkflowExecution as ExecutionRef
+from temporalio.api.enums.v1 import (
+    EventType,
+    NamespaceState,
+    PendingActivityState,
+    TaskQueueType,
+)
 from temporalio.api.namespace.v1 import NamespaceConfig
 from temporalio.api.taskqueue.v1 import TaskQueue
 from temporalio.api.workflowservice.v1 import (
     DescribeNamespaceRequest,
     DescribeTaskQueueRequest,
     GetSystemInfoRequest,
+    PauseActivityRequest,
+    ResetActivityRequest,
+    ResetWorkflowExecutionRequest,
+    UnpauseActivityRequest,
     UpdateNamespaceRequest,
 )
 from temporalio.client import Client, WorkflowExecution, WorkflowExecutionStatus
@@ -52,6 +64,15 @@ _STATUS_QUERY = {
 }
 MIN_RETENTION_DAYS = 1
 MAX_RETENTION_DAYS = 365
+ACTIVITY_ACTIONS = ("pause", "unpause", "reset")
+IDENTITY = "swarmforge-system-admin"
+# How much history a reset-point list reads, and how many points it
+# returns: enough for any run a person would pick a step from.
+MAX_HISTORY_EVENTS = 5000
+MAX_RESET_POINTS = 200
+MAX_QUERY_LENGTH = 500
+_TYPE_NAME = re.compile(r"^[A-Za-z0-9_.:-]{1,200}$")
+_ID_PREFIX = re.compile(r"^[A-Za-z0-9_.:@/-]{1,200}$")
 
 
 def status_name(status: WorkflowExecutionStatus | None) -> str:
@@ -76,6 +97,45 @@ def _workflow(execution: WorkflowExecution) -> dict[str, Any]:
         "closed_at": _iso(execution.close_time),
         "history_length": execution.history_length,
     }
+
+
+def _ts(message: Any, field: str) -> str | None:
+    return (
+        _iso(getattr(message, field).ToDatetime(tzinfo=timezone.utc))
+        if message.HasField(field)
+        else None
+    )
+
+
+def build_query(
+    status: str | None,
+    workflow_type: str | None = None,
+    id_prefix: str | None = None,
+    query: str | None = None,
+) -> str | None:
+    """One visibility query from the list page's filters. The free-form
+    `query` is Temporal's own list-filter language, for system admins
+    only; the other parts are checked so they can't change its meaning."""
+    parts: list[str] = []
+    if status:
+        if status not in _STATUS_QUERY:
+            raise ValueError(f"status must be one of {', '.join(_STATUS_QUERY)}")
+        parts.append(f"ExecutionStatus='{_STATUS_QUERY[status]}'")
+    if workflow_type:
+        if not _TYPE_NAME.match(workflow_type):
+            raise ValueError("workflow type may hold letters, digits and _ . : - only")
+        parts.append(f"WorkflowType='{workflow_type}'")
+    if id_prefix:
+        if not _ID_PREFIX.match(id_prefix):
+            raise ValueError("a workflow id search may hold letters, digits and _ . : @ / - only")
+        parts.append(f"WorkflowId STARTS_WITH '{id_prefix}'")
+    if query:
+        query = query.strip()
+        if len(query) > MAX_QUERY_LENGTH:
+            raise ValueError(f"the query is longer than {MAX_QUERY_LENGTH} characters")
+        if query:
+            parts.append(f"({query})" if parts else query)
+    return " AND ".join(parts) or None
 
 
 def _rpc(exc: RPCError) -> UpstreamError:
@@ -135,11 +195,25 @@ class TemporalAdmin:
                     for p in described.pollers
                 ]
             running = await self.client.count_workflows("ExecutionStatus='Running'")
-            failed = await self.client.count_workflows(
-                "ExecutionStatus='Failed' AND CloseTime > '" + _since(timedelta(days=1)) + "'"
-            )
+            day = _since(timedelta(days=1))
+            closed: dict[str, int] = {}
+            for name, value in (
+                ("failed", "Failed"),
+                ("completed", "Completed"),
+                ("canceled", "Canceled"),
+                ("terminated", "Terminated"),
+                ("timed_out", "TimedOut"),
+            ):
+                counted = await self.client.count_workflows(
+                    f"ExecutionStatus='{value}' AND CloseTime > '{day}'"
+                )
+                closed[name] = counted.count
         except RPCError as exc:
             raise _rpc(exc) from exc
+        try:
+            version = await self.server_version()
+        except Exception:  # noqa: BLE001 - the version is a nice-to-have
+            version = None
         retention = namespace.config.workflow_execution_retention_ttl
         return {
             "healthy": bool(healthy),
@@ -153,7 +227,11 @@ class TemporalAdmin:
             "task_queue": task_queue,
             "workers": pollers,
             "running_workflows": running.count,
-            "failed_last_day": failed.count,
+            "failed_last_day": closed["failed"],
+            "closed_last_day": closed,
+            "server_version": version,
+            "namespace_description": namespace.namespace_info.description or None,
+            "namespace_owner": namespace.namespace_info.owner_email or None,
         }
 
     async def server_version(self) -> str | None:
@@ -177,13 +255,16 @@ class TemporalAdmin:
             raise _rpc(exc) from exc
 
     async def list_workflows(
-        self, status: str | None, limit: int, page_token: str | None
+        self,
+        status: str | None,
+        limit: int,
+        page_token: str | None,
+        *,
+        workflow_type: str | None = None,
+        id_prefix: str | None = None,
+        query: str | None = None,
     ) -> tuple[list[dict[str, Any]], str | None]:
-        query = None
-        if status:
-            if status not in _STATUS_QUERY:
-                raise ValueError(f"status must be one of {', '.join(_STATUS_QUERY)}")
-            query = f"ExecutionStatus='{_STATUS_QUERY[status]}'"
+        query = build_query(status, workflow_type, id_prefix, query)
         token = None
         if page_token:
             try:
@@ -210,7 +291,15 @@ class TemporalAdmin:
         raw = description.raw_description
         result["pending_activities"] = [
             {
+                "activity_id": a.activity_id,
                 "type": a.activity_type.name,
+                "paused": bool(getattr(a, "paused", False)),
+                "maximum_attempts": a.maximum_attempts,
+                "scheduled_at": _ts(a, "scheduled_time"),
+                "last_started_at": _ts(a, "last_started_time"),
+                "last_heartbeat_at": _ts(a, "last_heartbeat_time"),
+                "next_attempt_at": _ts(a, "next_attempt_schedule_time"),
+                "last_worker": a.last_worker_identity or None,
                 "state": PendingActivityState.Name(a.state)
                 .removeprefix("PENDING_ACTIVITY_STATE_")
                 .lower(),
@@ -222,6 +311,152 @@ class TemporalAdmin:
             for a in raw.pending_activities
         ]
         return result
+
+    async def reset_points(self, workflow_id: str) -> list[dict[str, Any]]:
+        """The places a run can be reset to: each completed workflow
+        task, with the steps (activities) the run started right after it,
+        so a person picks "start again before step N" rather than an
+        event number. The newest point comes first."""
+        points: list[dict[str, Any]] = []
+        seen = 0
+        try:
+            async for event in self.client.get_workflow_handle(workflow_id).fetch_history_events():
+                seen += 1
+                if seen > MAX_HISTORY_EVENTS:
+                    break
+                kind = event.event_type
+                if kind == EventType.EVENT_TYPE_WORKFLOW_TASK_COMPLETED:
+                    points.append(
+                        {
+                            "event_id": event.event_id,
+                            "time": _iso(event.event_time.ToDatetime(tzinfo=timezone.utc)),
+                            "steps": [],
+                        }
+                    )
+                elif kind == EventType.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED and points:
+                    steps = points[-1]["steps"]
+                    if len(steps) < 10:
+                        steps.append(
+                            event.activity_task_scheduled_event_attributes.activity_type.name
+                        )
+        except RPCError as exc:
+            if exc.status == RPCStatusCode.NOT_FOUND:
+                raise AdminNotFound(f"no workflow with id {workflow_id!r}") from exc
+            raise _rpc(exc) from exc
+        for number, point in enumerate(points, start=1):
+            point["number"] = number
+        return list(reversed(points))[:MAX_RESET_POINTS]
+
+    async def reset(self, workflow_id: str, event_id: int, reason: str) -> str:
+        """Starts the workflow again from a reset point. Temporal ends the
+        current run and starts a new run with the same workflow id, which
+        replays everything up to that point and carries on from there.
+        Returns the new run's id."""
+        points = {p["event_id"] for p in await self.reset_points(workflow_id)}
+        if event_id not in points:
+            raise ValueError("that isn't one of this workflow's reset points")
+        try:
+            response = await self.client.workflow_service.reset_workflow_execution(
+                ResetWorkflowExecutionRequest(
+                    namespace=self.namespace,
+                    workflow_execution=ExecutionRef(workflow_id=workflow_id),
+                    reason=reason,
+                    workflow_task_finish_event_id=event_id,
+                    request_id=str(uuid.uuid4()),
+                    identity=IDENTITY,
+                )
+            )
+        except RPCError as exc:
+            raise _rpc(exc) from exc
+        return str(response.run_id)
+
+    async def activity(self, workflow_id: str, activity_id: str, action: str) -> None:
+        """Pauses a step that keeps failing, lets it go on, or resets it
+        (attempts back to 1, run again now). Temporal's activity
+        operations, a public preview from server 1.28."""
+        if action not in ACTIVITY_ACTIONS:
+            raise ValueError(f"action must be one of {', '.join(ACTIVITY_ACTIONS)}")
+        execution = ExecutionRef(workflow_id=workflow_id)
+        service = self.client.workflow_service
+        ns, who = self.namespace, IDENTITY
+        try:
+            if action == "pause":
+                await service.pause_activity(
+                    PauseActivityRequest(
+                        namespace=ns,
+                        execution=execution,
+                        identity=who,
+                        id=activity_id,
+                        reason="paused by a system admin",
+                    )
+                )
+            elif action == "unpause":
+                await service.unpause_activity(
+                    UnpauseActivityRequest(
+                        namespace=ns,
+                        execution=execution,
+                        identity=who,
+                        id=activity_id,
+                        reset_attempts=True,
+                    )
+                )
+            else:
+                await service.reset_activity(
+                    ResetActivityRequest(
+                        namespace=ns,
+                        execution=execution,
+                        identity=who,
+                        id=activity_id,
+                        reset_heartbeat=True,
+                    )
+                )
+        except RPCError as exc:
+            if exc.status == RPCStatusCode.NOT_FOUND:
+                raise AdminNotFound(
+                    f"no pending step {activity_id!r} in workflow {workflow_id!r}"
+                ) from exc
+            if exc.status in (RPCStatusCode.UNIMPLEMENTED, RPCStatusCode.PERMISSION_DENIED):
+                raise UpstreamError(
+                    SERVICE,
+                    501,
+                    "this Temporal server doesn't allow step operations "
+                    f"(they need server 1.28 or later): {exc.message[:200]}",
+                ) from exc
+            raise _rpc(exc) from exc
+
+    async def schedules(self, limit: int = 200) -> list[dict[str, Any]]:
+        result: list[dict[str, Any]] = []
+        try:
+            async for entry in await self.client.list_schedules(page_size=100):
+                state = entry.schedule.state if entry.schedule else None
+                action = entry.schedule.action if entry.schedule else None
+                info = entry.info
+                recent = info.recent_actions[-1] if info and info.recent_actions else None
+                result.append(
+                    {
+                        "schedule_id": entry.id,
+                        "workflow_type": getattr(action, "workflow", None),
+                        "paused": bool(state and state.paused),
+                        "note": (state.note or None) if state else None,
+                        "next_runs": [_iso(t) for t in (info.next_action_times if info else [])][
+                            :3
+                        ],
+                        "last_run_at": _iso(recent.started_at) if recent else None,
+                    }
+                )
+                if len(result) >= limit:
+                    break
+        except RPCError as exc:
+            raise _rpc(exc) from exc
+        return result
+
+    async def trigger_schedule(self, schedule_id: str) -> None:
+        try:
+            await self.client.get_schedule_handle(schedule_id).trigger()
+        except RPCError as exc:
+            if exc.status == RPCStatusCode.NOT_FOUND:
+                raise AdminNotFound(f"no schedule with id {schedule_id!r}") from exc
+            raise _rpc(exc) from exc
 
     async def cancel(self, workflow_id: str) -> None:
         await self._stop(workflow_id, terminate=False, reason=None)

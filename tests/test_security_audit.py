@@ -110,9 +110,7 @@ async def test_failed_write_is_logged_not_raised(caplog):
         raise RuntimeError("database is down")
 
     with caplog.at_level(logging.ERROR):
-        result = await audit.record_event(
-            org_id=ORG, action="x", session_factory=broken_factory
-        )
+        result = await audit.record_event(org_id=ORG, action="x", session_factory=broken_factory)
     assert result is None
     assert "AUDIT WRITE FAILED" in caplog.text
 

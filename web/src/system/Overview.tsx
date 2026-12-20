@@ -6,10 +6,11 @@ import { Link } from "react-router-dom";
 import { api } from "../lib/api";
 import { S, useI18n } from "../lib/i18n";
 import type { Key } from "../lib/i18n";
-import { ErrorNote, Loading, PageHead } from "../pages/common";
+import { ErrorNote, Loading } from "../pages/common";
 import { Icon } from "../shell/icons";
+import type { IconName } from "../shell/icons";
 import { DayBars, formatMoney, formatNumber } from "./Chart";
-import { HealthBadge, consoleFor, serviceName } from "./common";
+import { Chip, HealthBadge, Kpi, SysHead, consoleFor, serviceName } from "./common";
 import type { AdminOverview, AttentionItem, Consoles, SystemStats } from "./types";
 
 const RANGES = [7, 14, 30, 90];
@@ -33,16 +34,29 @@ function fixFor(item: AttentionItem): { to?: string; href?: string } | null {
 function Attention({ overview }: { overview: AdminOverview }) {
   const { t } = useI18n();
   const items = overview.attention;
-  if (!items.length) {
-    return (
-      <div className="note good" role="status">
-        <span className="grow">{t("sysAllGood")}</span>
-      </div>
-    );
-  }
+  const bar = (
+    <div className={`statusbar ${items.length ? "need" : "ok"}`} role="status">
+      <span className="big">
+        <span className="sysicon" aria-hidden="true">
+          <Icon name={items.length ? "alert" : "check"} />
+        </span>
+        {items.length ? t("sysNeedsCount", { n: items.length }) : t("sysAllGood")}
+      </span>
+      <span className="dots">
+        {overview.services.map((service) => (
+          <span key={service.name}>
+            <i className={service.status} aria-hidden="true" />
+            {serviceName(service.name, t)}
+          </span>
+        ))}
+      </span>
+    </div>
+  );
+  if (!items.length) return bar;
   return (
     <section className="panel attention" aria-labelledby="att-title">
-      <h2 id="att-title">{t("sysNeedsCount", { n: items.length })}</h2>
+      {bar}
+      <h2 id="att-title" style={{ margin: "14px 0 8px" }}>{t("sysNeedsTitle")}</h2>
       <ul className="list">
         {items.map((item, i) => {
           const message = `att_${item.code}` in S ? t(`att_${item.code}` as Key, { title: item.message }) : item.message;
@@ -73,6 +87,15 @@ function Attention({ overview }: { overview: AdminOverview }) {
   );
 }
 
+const SERVICE_ICON: Record<string, IconName> = {
+  postgres: "server",
+  temporal: "flow",
+  zitadel: "lock",
+  grafana: "chart",
+  mail: "mail",
+  workers: "cpu",
+};
+
 function Health({ overview }: { overview: AdminOverview }) {
   const { t } = useI18n();
   return (
@@ -84,7 +107,10 @@ function Health({ overview }: { overview: AdminOverview }) {
           const page = ({ grafana: "/system/monitoring", temporal: "/system/workflows", mail: "/system/mail" } as Record<string, string>)[service.name];
           return (
             <div key={service.name} className={`svc ${service.status}`}>
-              <div className="row">
+              <div className="svh">
+                <span className="kpi-ic info" aria-hidden="true">
+                  <Icon name={SERVICE_ICON[service.name] ?? "server"} />
+                </span>
                 <strong className="grow">{serviceName(service.name, t)}</strong>
                 <HealthBadge status={service.status} />
               </div>
@@ -106,23 +132,6 @@ function Health({ overview }: { overview: AdminOverview }) {
         })}
       </div>
     </section>
-  );
-}
-
-function Tile({ value, label, to, hint }: { value: string; label: string; to?: string; hint?: string }) {
-  const body = (
-    <>
-      <b className="num">{value}</b>
-      <span>{label}</span>
-      {hint && <small className="muted">{hint}</small>}
-    </>
-  );
-  return to ? (
-    <Link className="panel stat card" to={to}>
-      {body}
-    </Link>
-  ) : (
-    <div className="panel stat">{body}</div>
   );
 }
 
@@ -159,20 +168,22 @@ function Use() {
           <span className="grow">{t("identityMissing", { why: s.identity_note })}</span>
         </div>
       )}
-      <div className="stats">
-        <Tile value={n(s?.totals.organizations)} label={t("stOrgs")} to="/system/orgs" />
-        <Tile value={n(s?.totals.users)} label={t("stUsers")} />
-        <Tile value={n(s?.totals.runs_active)} label={t("stActive")} />
-        <Tile value={n(s?.window.runs)} label={`${t("stRuns")} · ${t("sysDays", { n: days })}`} />
-        <Tile value={failRate} label={t("stFailRate")} />
-        <Tile value={n(s ? s.window.input_tokens + s.window.output_tokens : undefined)} label={t("stTokens")} />
-        <Tile value={s ? formatMoney(s.window.cost_usd, lang) : "–"} label={t("stCost")} hint={t("stCostHint")} />
-        <Tile value={n(s?.totals.swarms)} label={t("stSwarms")} />
+      <div className="kpis">
+        <Kpi icon="building" tone="info" value={n(s?.totals.organizations)} label={t("stOrgs")} to="/system/orgs" />
+        <Kpi icon="users" value={n(s?.totals.users)} label={t("stUsers")} />
+        <Kpi icon="play" tone={s?.totals.runs_active ? "ok" : "plain"} value={n(s?.totals.runs_active)} label={t("stActive")} to="/system/workflows?tab=workflows" />
+        <Kpi icon="run" value={n(s?.window.runs)} label={`${t("stRuns")} · ${t("sysDays", { n: days })}`} spark={s?.daily.map((d) => d.runs)} />
+        <Kpi icon="alert" tone={s && s.window.failed ? "warn" : "plain"} value={failRate} label={t("stFailRate")} spark={s?.daily.map((d) => d.failed)} />
+        <Kpi icon="cpu" value={n(s ? s.window.input_tokens + s.window.output_tokens : undefined)} label={t("stTokens")} spark={s?.daily.map((d) => d.tokens)} />
+        <Kpi icon="chart" value={s ? formatMoney(s.window.cost_usd, lang) : "–"} label={t("stCost")} hint={t("stCostHint")} spark={s?.daily.map((d) => d.cost_usd)} />
+        <Kpi icon="swarm" value={n(s?.totals.swarms)} label={t("stSwarms")} />
       </div>
       {stats.isLoading ? (
         <Loading />
       ) : s && s.window.runs === 0 && s.window.model_calls === 0 ? (
-        <p className="empty panel">{t("noUseYet")}</p>
+        <div className="panel">
+          <p className="empty">{t("noUseYet")}</p>
+        </div>
       ) : s ? (
         <>
           <div className="cols even">
@@ -247,6 +258,41 @@ function Use() {
   );
 }
 
+const PLACES: { to: string; icon: IconName; title: Key; about: Key }[] = [
+  { to: "/system/orgs", icon: "building", title: "sysNavOrgs", about: "jmpOrgs" },
+  { to: "/system/identity", icon: "lock", title: "sysNavIdentity", about: "jmpIdentity" },
+  { to: "/system/admins", icon: "shield", title: "sysNavAdmins", about: "jmpAdmins" },
+  { to: "/system/mail", icon: "mail", title: "sysNavMail", about: "jmpMail" },
+  { to: "/system/monitoring", icon: "chart", title: "sysNavMonitoring", about: "jmpMonitoring" },
+  { to: "/system/workflows", icon: "flow", title: "sysNavWorkflows", about: "jmpTemporal" },
+  { to: "/system/integrations", icon: "puzzle", title: "sysNavIntegrations", about: "jmpIntegrations" },
+  { to: "/system/deployment", icon: "server", title: "sysNavDeployment", about: "jmpDeployment" },
+];
+
+function Places() {
+  const { t } = useI18n();
+  return (
+    <section className="panel" aria-labelledby="places-title">
+      <div className="ph">
+        <h2 id="places-title">{t("jmpTitle")}</h2>
+      </div>
+      <nav className="jump" aria-labelledby="places-title">
+        {PLACES.map((place) => (
+          <Link key={place.to} to={place.to}>
+            <span className="kpi-ic info" aria-hidden="true">
+              <Icon name={place.icon} />
+            </span>
+            <span className="grow">
+              <strong>{t(place.title)}</strong>
+              <small>{t(place.about)}</small>
+            </span>
+          </Link>
+        ))}
+      </nav>
+    </section>
+  );
+}
+
 function ConsoleLinks({ consoles }: { consoles: Consoles }) {
   const { t } = useI18n();
   const links = (
@@ -282,13 +328,17 @@ export function SystemOverview() {
   const checkedAt = overview.dataUpdatedAt ? new Date(overview.dataUpdatedAt).toISOString() : null;
   return (
     <div className="wrap system">
-      <PageHead title={t("sysTitle")} sub={t("sysSub")}>
-        {checkedAt && <span className="muted">{t("sysChecked", { when: relative(checkedAt) })}</span>}
+      <SysHead
+        icon="pulse"
+        title={t("sysTitle")}
+        sub={t("sysSub")}
+        meta={checkedAt && <Chip label={t("sysCheckedLabel")} value={relative(checkedAt)} />}
+      >
         <button className="btn" onClick={() => overview.refetch()} disabled={overview.isFetching}>
           <Icon name="pulse" />
           {t("sysRecheck")}
         </button>
-      </PageHead>
+      </SysHead>
       <ErrorNote error={overview.error} onRetry={() => overview.refetch()} />
       {overview.isLoading && <Loading />}
       {overview.data && (
@@ -298,6 +348,7 @@ export function SystemOverview() {
         </>
       )}
       <Use />
+      <Places />
       {overview.data && <ConsoleLinks consoles={overview.data.consoles} />}
     </div>
   );

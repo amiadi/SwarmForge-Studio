@@ -8,8 +8,8 @@ import { api } from "../lib/api";
 import { idClaims } from "../lib/auth";
 import { useI18n } from "../lib/i18n";
 import type { Key } from "../lib/i18n";
-import { ErrorNote, Loading, PageHead } from "../pages/common";
-import { CopyButton } from "./common";
+import { ErrorNote, Loading } from "../pages/common";
+import { CopyButton, SysHead } from "./common";
 
 type Provider = "gmail" | "m365" | "smtp";
 
@@ -260,7 +260,7 @@ export function SystemMail() {
   const cards: Provider[] = ["gmail", "m365", "smtp"];
   return (
     <div className="wrap system">
-      <PageHead title={t("smTitle")} sub={t("smSub")} />
+      <SysHead icon="mail" title={t("smTitle")} sub={t("smSub")} />
       <ErrorNote error={status.error} onRetry={() => status.refetch()} />
       {status.isLoading && <Loading />}
       {status.data && !status.data.settings_configured && (

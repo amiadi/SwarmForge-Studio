@@ -40,6 +40,7 @@ from app.api.routers import (
     access,
     account,
     admin,
+    admin_integrations,
     admin_system,
     api_keys,
     attention,
@@ -154,6 +155,7 @@ app.include_router(security.router)
 app.include_router(deployment.router)
 app.include_router(admin.router)
 app.include_router(admin_system.router)
+app.include_router(admin_integrations.router)
 app.include_router(me_router.router)
 app.include_router(account.router)
 app.include_router(signup_router.router)

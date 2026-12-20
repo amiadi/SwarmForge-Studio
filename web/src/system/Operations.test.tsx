@@ -149,14 +149,83 @@ describe("workflows", () => {
       "/v1/admin/workflows": { items: [WF], next_page_token: null },
     });
     renderAt("/system/workflows");
-    expect(await screen.findByText("worker-1@host")).toBeInTheDocument();
+    // The overview tab: workers (one process takes both kinds) and the namespace.
+    expect((await screen.findAllByText("worker-1@host")).length).toBe(2);
     expect(screen.getByText("Workflows: 1")).toBeInTheDocument();
-    expect(await screen.findByRole("button", { name: "swarmforge-run-r1-abc" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Acme · The run/ })).toBeInTheDocument();
-
     await userEvent.selectOptions(screen.getByLabelText("How long finished workflows are kept"), "7");
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(patched).toEqual([{ retention_days: 7 }]));
+
+    await userEvent.click(screen.getByRole("tab", { name: /Workflows/ }));
+    expect(await screen.findByRole("button", { name: "swarmforge-run-r1-abc" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Acme · The run/ })).toBeInTheDocument();
+  });
+
+  it("searches, pauses a failing step and runs a workflow again from a step", async () => {
+    const asked: string[] = [];
+    const sent: { path: string; body: unknown }[] = [];
+    const post = (path: string, init?: RequestInit) => {
+      sent.push({ path, body: JSON.parse(String(init?.body ?? "{}")) });
+      return path.endsWith("/reset") ? { workflow_id: WF.workflow_id, new_run_id: "t2" } : { status: "ok" };
+    };
+    mockApi({
+      ...ROOT,
+      "/v1/admin/temporal": TEMPORAL,
+      "/v1/admin/workflows": (path: string) => {
+        asked.push(path);
+        return { items: [WF], next_page_token: null };
+      },
+      "/v1/admin/workflows/swarmforge-run-r1-abc": {
+        ...WF,
+        pending_activities: [
+          { activity_id: "7", type: "run_agent_turn", state: "scheduled", paused: false, attempt: 4, maximum_attempts: 10, last_failure: "model timed out" },
+        ],
+      },
+      "/v1/admin/workflows/swarmforge-run-r1-abc/activities/7": post,
+      "/v1/admin/workflows/swarmforge-run-r1-abc/reset-points": [
+        { number: 2, event_id: 14, time: null, steps: ["run_agent_turn"] },
+        { number: 1, event_id: 4, time: null, steps: [] },
+      ],
+      "/v1/admin/workflows/swarmforge-run-r1-abc/reset": post,
+    });
+    renderAt("/system/workflows?tab=workflows");
+    await screen.findByRole("button", { name: "swarmforge-run-r1-abc" });
+    await userEvent.selectOptions(screen.getByLabelText("Type"), "ScheduledRunWorkflow");
+    await waitFor(() => expect(asked.some((p) => p.includes("type=ScheduledRunWorkflow"))).toBe(true));
+
+    await userEvent.click(screen.getByRole("button", { name: "swarmforge-run-r1-abc" }));
+    expect(await screen.findByText("Attempt 4 of 10")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Pause step" }));
+    await waitFor(() => expect(sent[0]).toEqual({ path: "/v1/admin/workflows/swarmforge-run-r1-abc/activities/7", body: { action: "pause" } }));
+
+    await userEvent.click(screen.getByRole("button", { name: "Run again from a step" }));
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.click(await within(dialog).findByRole("radio", { name: /Point 2/ }));
+    await userEvent.type(within(dialog).getByLabelText("Why? (kept in the audit log)"), "model was down");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Run again" }));
+    await waitFor(() => expect(sent[1]).toEqual({ path: "/v1/admin/workflows/swarmforge-run-r1-abc/reset", body: { event_id: 14, reason: "model was down" } }));
+    expect(await within(dialog).findByText(/Its new Temporal run: t2/)).toBeInTheDocument();
+  });
+
+  it("lists schedules with their swarm, and runs one now", async () => {
+    const fired: string[] = [];
+    mockApi({
+      ...ROOT,
+      "/v1/admin/temporal": TEMPORAL,
+      "/v1/admin/temporal/schedules": [
+        { schedule_id: "swarmforge-schedule-s1", workflow_type: "ScheduledRunWorkflow", paused: false, note: null, next_runs: ["2026-12-21T07:00:00Z"], last_run_at: null, swarmforge_schedule_id: "s1", name: "mornings", swarm_id: "w1", swarm_name: "Daily digest", org_id: "org-1" },
+      ],
+      "/v1/admin/temporal/schedules/swarmforge-schedule-s1/trigger": (path: string) => {
+        fired.push(path);
+        return { status: "triggered" };
+      },
+    });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    renderAt("/system/workflows?tab=schedules");
+    expect(await screen.findByText("Daily digest")).toBeInTheDocument();
+    expect(screen.getByText("On")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Run now" }));
+    await waitFor(() => expect(fired).toEqual(["/v1/admin/temporal/schedules/swarmforge-schedule-s1/trigger"]));
   });
 
   it("opens a workflow from a run's page, and terminates it with a reason", async () => {

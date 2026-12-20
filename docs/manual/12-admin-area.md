@@ -55,7 +55,13 @@ installation versions. Choosing a system task turns admin mode on.
 
 `/app/system`. Top to bottom, in the order an administrator needs it:
 
-1. **What needs attention**, or a green line saying everything works.
+Every system page opens with the same head: an icon in the admin blue,
+what the page is for, and facts about the installation (a version, a
+namespace, when it was last checked).
+
+1. **The status line**: everything works, or how many things need
+   attention, with a dot for each part of the system. Under it, **what
+   needs attention**.
    Each item says what is wrong in plain words, what to do about it, and
    where there is one, a **Fix** button to the right place (Monitoring
    for an alert that fires or has no recipient, Workflows when no worker
@@ -71,15 +77,17 @@ installation versions. Choosing a system task turns admin mode on.
    30 seconds; **Check again** checks now.
 3. **Use**, for the last 7, 14, 30 or 90 days (in your browser's time
    zone):
-   - tiles: organizations (opens the list), users, runs running now,
-     runs in the range, failure rate (failed out of finished), tokens,
-     estimated cost, and swarms;
+   - key figures: organizations (opens the list), users, runs running
+     now (opens Temporal), runs in the range, failure rate (failed out of
+     finished), tokens, estimated cost, and swarms; the ones counted by
+     day have a thin trend line for the range;
    - **Runs per day** (the failed part of each bar in red) and **Tokens
      per day**, each with a tooltip on hover and **Show as a table** for
      the same numbers;
    - **Busiest spaces** (organizations and personal spaces) and **Models
      in use**, with calls, tokens and estimated cost.
-4. **The tools themselves**: Zitadel, Grafana and the Temporal UI, which
+4. **Run the system**: a card for each system page, with what it's for.
+5. **The tools themselves**: Zitadel, Grafana and the Temporal UI, which
    open with the same sign-in.
 
 Cost is estimated from list prices, as on a run's page (chapter 11): a
@@ -237,31 +245,104 @@ here. API: `GET/PUT /v1/admin/mail`, `POST /v1/admin/mail/check`,
 The overview's alert items and Grafana's health card lead here. Changes
 are written to the audit log (`admin.monitoring.*`). More in chapter 9.
 
-## Workflows
+## Temporal
 
-`/app/system/workflows`: Temporal inside the system area. Every run is a
-Temporal workflow.
+`/app/system/workflows` (**Temporal** in the menu): the engine every run
+goes through, inside the system area. The head shows whether it works,
+the server's version, the namespace and how long it keeps finished
+workflows, with **Open in Temporal** for the Temporal UI. Three tabs:
 
-- **The namespace**: its health, workflows running now and failed in 24
-  hours, and the **workers** taking runs (a red note when none is, since
-  then new runs won't start).
-- **How long finished workflows are kept** (1 to 365 days): after that
-  Temporal deletes their history; the runs stay in SwarmForge.
-- **Workflows**, running ones first, filtered by state (running, failed,
-  completed, cancelled, terminated, timed out, all), 50 at a time with
-  **More**. Each row shows its space and, where you're a member of that
-  space, a link to the run's own page. A row opens to its pending
-  activities (with the attempt and the last failure, which is usually
-  why a run is stuck), **Open in Temporal** (the workflow's history in
-  the Temporal UI), and for a running one:
+**Overview**
+
+- Key figures: workflows running now, and in the last 24 hours how many
+  completed, failed, and were cancelled, terminated or timed out. Each
+  opens the workflow list in that state. And how many workers are
+  connected.
+- **Workers**: every worker process and whether it takes workflows,
+  activities or both, with when it was last seen. A red note when none
+  is, since then new runs won't start.
+- **The namespace**: its state, and **How long finished workflows are
+  kept** (1 to 365 days); after that Temporal deletes their history,
+  and the runs stay in SwarmForge.
+
+**Workflows**
+
+- Filter by state (running, failed, completed, cancelled, terminated,
+  timed out, all), by type (`SwarmWorkflow` for runs,
+  `ScheduledRunWorkflow` for a schedule firing), by the start of the
+  workflow id, or with any Temporal list query (for example
+  `StartTime > '2026-12-01T00:00:00Z'`). Ready searches: failed today,
+  running over an hour, scheduled runs.
+- 50 at a time with **More**. Each row shows its space and, where you're
+  a member of that space, a link to the run's own page.
+- A row opens to its facts and its **pending steps** (activities): the
+  attempt out of how many, when it last started and when the next try
+  is, which worker took it, and the last failure (usually why a run is
+  stuck). For a step of a running workflow:
+  - **Pause step**: Temporal stops retrying it without stopping the run;
+    **Resume step** lets it go on, starting its attempts again.
+  - **Retry now**: tries it again at once, attempts back to 1.
+  These are Temporal's activity operations, a public preview that needs
+  Temporal server 1.28 or later; an older server answers 501.
+- **Run again from a step**: lists the points the workflow can go back
+  to (each completed workflow task, newest first, with the steps the run
+  started right after it). Pick one and give a reason (kept in the audit
+  log). Temporal ends the current run and starts a new run with the same
+  workflow id, which replays everything up to the point and runs the
+  steps after it again. Tools that write outside (mail, Slack, GitHub)
+  are guarded by the turn journal (chapter 11): when it's unclear whether
+  a write already went out, the run stops instead of sending again.
+- **Open in Temporal** (the workflow's history in the Temporal UI), and
+  for a running one:
   - **Cancel**: asks the workflow to stop; the run ends as cancelled once
     its current step finishes.
   - **Terminate now**: stops it at once, mid-step; needs a reason, which
     is kept in the audit log. Only when cancelling doesn't help.
 
+**Schedules**
+
+Every Temporal schedule, with the swarm, schedule name and space it
+belongs to, its next and last run, and whether it's on. **Run now**
+fires it once, outside its timetable. Pausing and editing stay on the
+swarm's page, so the swarm's own settings remain the true ones.
+
 And back: a system administrator's run page (chapter 11) has **In system
 workflows**, which opens this page at that run's workflow. API:
-`/v1/admin/temporal`, `/v1/admin/workflows` (chapter 10).
+`/v1/admin/temporal`, `/v1/admin/workflows`, `/v1/admin/temporal/schedules`
+(chapter 10).
+
+## Integrations
+
+`/app/system/integrations`: everything the installation connects to, in
+one place.
+
+**Services people connect** (Slack and Atlassian Confluence). Each person
+connects their own account on **Connections** (chapter 11), through one
+app the system registers with the service. Here a system administrator:
+
+- sees each service's state: **Available**, **Not set up** or **Off for
+  everyone**, where its app comes from (set here, or the installation's
+  environment variables), how many people connected it, and its tools;
+- **Set up** or **Edit**: a guide beside the form, step by step in the
+  service's own console, with the addresses and permissions to paste
+  (the callback address, Slack's user token scopes and events address,
+  Atlassian's scopes), then the app's client ID and secret (and Slack's
+  signing secret, needed only for inbox updates). Secrets are stored
+  encrypted and never shown again; leave a field empty to keep it;
+- turns a service **off for everyone**: it can't be connected and its
+  tools don't load in runs (a run that asks for one stops and says why),
+  while saved connections stay for when it's back on;
+- **Back to the environment**: forgets what was set here, so the
+  `SWARMFORGE_SLACK_*` and `SWARMFORGE_ATLASSIAN_*` values apply again.
+
+What's set here wins over the environment, and every API process reads
+it again within 30 seconds.
+
+**The system's own parts**: sign-in (Zitadel), durable runs (Temporal),
+monitoring (Grafana), system mail and the database, each with its state
+and a link to the page that manages it.
+
+API: `/v1/admin/integrations` (chapter 10).
 
 ## Tests for the admin area
 
@@ -279,5 +360,11 @@ After installing or updating, as a system administrator:
    and its organization's row in **Organizations**.
 5. Open `<api>/admin/deployment`: the browser lands on **Installation
    and versions**, and every part shows **Same**.
+6. On **Temporal**, open a running workflow's step and **Pause step**,
+   then **Resume step**; the Temporal UI shows the step paused and then
+   running again.
+7. On **Integrations**, set up Slack with a test app and connect it from
+   **Connections**; turn Slack off and check that **Connect** says it's
+   turned off.
 
 *Add these to chapter 15 when stage 4 is done.*

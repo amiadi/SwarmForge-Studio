@@ -5,8 +5,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "../lib/api";
 import { useI18n } from "../lib/i18n";
-import { ErrorNote, Loading, PageHead } from "../pages/common";
-import { CopyButton, serviceName } from "./common";
+import { ErrorNote, Loading } from "../pages/common";
+import { CopyButton, SysHead, serviceName } from "./common";
 import type { ComponentVersion, SystemDeployment, SystemVersions } from "./types";
 
 function VersionBadge({ version }: { version: ComponentVersion }) {
@@ -175,7 +175,7 @@ export function SystemDeploymentPage() {
   const { t } = useI18n();
   return (
     <div className="wrap system">
-      <PageHead title={t("depTitle")} sub={t("depSub")} />
+      <SysHead icon="server" title={t("depTitle")} sub={t("depSub")} />
       <Versions />
       <Addresses />
     </div>

@@ -16,7 +16,9 @@ from typing import Any
 
 Scope = MutableMapping[str, Any]
 Message = MutableMapping[str, Any]
-ASGIApp = Callable[[Scope, Callable[[], Awaitable[Message]], Callable[[Message], Awaitable[None]]], Awaitable[None]]  # noqa: E501
+ASGIApp = Callable[
+    [Scope, Callable[[], Awaitable[Message]], Callable[[Message], Awaitable[None]]], Awaitable[None]
+]  # noqa: E501
 
 _DOCS_PATHS = ("/docs", "/redoc", "/openapi.json")
 # app/api/routers/deployment.py's static admin page: inline script/style,

@@ -352,7 +352,7 @@ expect "$(call_key "$work/viewer_key" POST /v1/api-keys '{"name": "from a key"}'
     "POST /v1/api-keys with an API key"
 expect "$(call_key "$work/viewer_key" GET /v1/members)" 403 "GET /v1/members with a viewer key"
 # The system area (chapter 12) is for system admins only, whatever an org role.
-for path in /v1/admin/stats /v1/admin/orgs /v1/admin/versions /v1/admin/deployment; do
+for path in /v1/admin/stats /v1/admin/orgs /v1/admin/versions /v1/admin/deployment /v1/admin/integrations /v1/admin/temporal/schedules; do
     expect "$(call "GET" "$path")" 403 "GET $path as someone who isn't a system admin"
 done
 expect "$(call DELETE "/v1/api-keys/$viewer_key_id")" 204 "DELETE /v1/api-keys/{id}"

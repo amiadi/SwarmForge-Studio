@@ -6,9 +6,9 @@ import { Fragment, useMemo, useState } from "react";
 import { api } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import type { Key } from "../lib/i18n";
-import { ErrorNote, Loading, PageHead } from "../pages/common";
+import { ErrorNote, Loading } from "../pages/common";
 import { formatMoney, formatNumber } from "./Chart";
-import { CopyButton } from "./common";
+import { CopyButton, SysHead } from "./common";
 import type { AdminOverview, SystemOrg, SystemOrgs } from "./types";
 
 type Filter = "all" | "active" | "idle" | "inactive";
@@ -96,7 +96,7 @@ export function SystemOrgsPage() {
   ];
   return (
     <div className="wrap system">
-      <PageHead title={t("orgsTitle")} sub={t("orgsSub")} />
+      <SysHead icon="building" title={t("orgsTitle")} sub={t("orgsSub")} />
       <ErrorNote error={orgs.error} onRetry={() => orgs.refetch()} />
       {orgs.data && !orgs.data.names_available && (
         <div className="note" role="status">

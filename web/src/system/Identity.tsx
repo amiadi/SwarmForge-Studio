@@ -8,8 +8,8 @@ import { api } from "../lib/api";
 import { loadConfig } from "../lib/auth";
 import { useI18n } from "../lib/i18n";
 import type { Key } from "../lib/i18n";
-import { ErrorNote, Loading, PageHead } from "../pages/common";
-import { CopyButton } from "./common";
+import { ErrorNote, Loading } from "../pages/common";
+import { CopyButton, SysHead } from "./common";
 
 interface LoginSettings {
   password_login: boolean;
@@ -265,7 +265,7 @@ export function SystemIdentity() {
   const data = identity.data;
   return (
     <div className="wrap system">
-      <PageHead title={t("idTitle")} sub={t("idSub")} />
+      <SysHead icon="lock" title={t("idTitle")} sub={t("idSub")} />
       <ErrorNote error={identity.error} onRetry={() => identity.refetch()} />
       {identity.isLoading && <Loading />}
       {data && !data.settings_configured && (

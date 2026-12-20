@@ -62,7 +62,9 @@ def test_sign_system_assertion_produces_a_verifiable_rs256_jwt():
     before = int(time.time())
     token = zitadel_system._sign_system_assertion("sys-user", private_pem, "http://localhost:8081")
 
-    claims = jwt.decode(token, key.public_key(), algorithms=["RS256"], audience="http://localhost:8081")
+    claims = jwt.decode(
+        token, key.public_key(), algorithms=["RS256"], audience="http://localhost:8081"
+    )
     assert claims["iss"] == "sys-user"
     assert claims["sub"] == "sys-user"
     assert claims["aud"] == "http://localhost:8081"

@@ -8,5 +8,6 @@ def main() -> None:
     message = get_hello_message()
     print(message)
 
+
 if __name__ == "__main__":
     main()

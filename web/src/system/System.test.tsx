@@ -133,14 +133,15 @@ describe("system overview", () => {
     localStorage.setItem("sf.adminMode", "on");
     mockApi({ ...ROOT, "/v1/admin/overview": OVERVIEW, "/v1/admin/stats": STATS });
     renderAt("/system");
-    const attention = await screen.findByRole("heading", { name: "2 things need attention" });
+    const attention = await screen.findByRole("heading", { name: "What needs attention" });
     const panel = attention.closest("section")!;
+    expect(within(panel).getByRole("status")).toHaveTextContent("2 things need attention");
     expect(within(panel).getByText(/No worker is taking runs from Temporal/)).toBeInTheDocument();
     expect(within(panel).getByText("Alert firing: Runs failing")).toBeInTheDocument();
     const fixes = within(panel).getAllByRole("link", { name: "Fix" });
     expect(fixes.map((a) => a.getAttribute("href"))).toEqual(["/system/workflows", "/system/monitoring"]);
 
-    expect(screen.getByText("Run engine (Temporal)")).toBeInTheDocument();
+    expect(screen.getAllByText("Run engine (Temporal)").length).toBeGreaterThan(1); // status line and tile
     expect(screen.getByText("Partly working")).toBeInTheDocument();
     expect(screen.getByText("Not set up")).toBeInTheDocument();
 

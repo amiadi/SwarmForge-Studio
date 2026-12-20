@@ -74,10 +74,27 @@ check from outside.
 | --- | --- |
 | Namespace health, workers, how long finished workflows are kept | `GET /v1/admin/temporal` |
 | Change how long finished workflows are kept (1 to 365 days) | `PATCH /v1/admin/temporal` with `{"retention_days"}` |
-| List runs, with the org each belongs to | `GET /v1/admin/workflows` |
+| List runs, with the org each belongs to | `GET /v1/admin/workflows`, filtered with `status`, `type`, `id_prefix` or a Temporal list `query` |
 | Inspect one | `GET /v1/admin/workflows/{id}` |
 | Stop one cleanly | `POST /v1/admin/workflows/{id}/cancel` |
 | Stop one at once | `POST /v1/admin/workflows/{id}/terminate` |
+| Where it can start again from | `GET /v1/admin/workflows/{id}/reset-points` |
+| Start it again from one of them | `POST /v1/admin/workflows/{id}/reset` with `{"event_id", "reason"}` |
+| Pause, resume or retry a pending step | `POST /v1/admin/workflows/{id}/activities/{activity_id}` with `{"action": "pause"}`, `"unpause"` or `"reset"` (Temporal 1.28+) |
+| Every schedule, with its swarm | `GET /v1/admin/temporal/schedules` |
+| Fire a schedule once now | `POST /v1/admin/temporal/schedules/{id}/trigger` |
+
+### Integrations
+
+| Task | Call |
+| --- | --- |
+| Each service's app (Slack, Confluence), where it comes from, who connected it | `GET /v1/admin/integrations` |
+| Set a service's app, or turn the service off for everyone | `PUT /v1/admin/integrations/{provider}` with `{"enabled", "client_id", "client_secret", "signing_secret"}` (a secret left out is kept) |
+| Go back to the environment variables | `DELETE /v1/admin/integrations/{provider}` |
+
+The app is stored encrypted with the secrets key, and
+`python -m app.security.secrets_cli` re-encrypts it with the others when
+keys are rotated.
 
 Keep Temporal's retention in mind when rotating encryption keys
 (chapter 8): workflow histories written under an old key can't be read

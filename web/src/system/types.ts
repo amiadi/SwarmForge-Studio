@@ -169,6 +169,10 @@ export interface TemporalRead {
   workers: Record<string, { identity: string; last_seen: string | null }[]>;
   running_workflows: number;
   failed_last_day: number;
+  closed_last_day?: Record<string, number>;
+  server_version?: string | null;
+  namespace_description?: string | null;
+  namespace_owner?: string | null;
 }
 
 export interface WorkflowRead {
@@ -184,8 +188,63 @@ export interface WorkflowRead {
   org_id: string | null;
 }
 
+export interface PendingActivity {
+  activity_id?: string;
+  type: string;
+  state: string;
+  paused?: boolean;
+  attempt: number;
+  maximum_attempts?: number;
+  last_failure: string | null;
+  scheduled_at?: string | null;
+  last_started_at?: string | null;
+  last_heartbeat_at?: string | null;
+  next_attempt_at?: string | null;
+  last_worker?: string | null;
+}
+
 export interface WorkflowDetail extends WorkflowRead {
-  pending_activities: { type: string; state: string; attempt: number; last_failure: string | null }[];
+  pending_activities: PendingActivity[];
+}
+
+export interface ResetPoint {
+  number: number;
+  event_id: number;
+  time: string | null;
+  steps: string[];
+}
+
+export interface TemporalSchedule {
+  schedule_id: string;
+  workflow_type: string | null;
+  paused: boolean;
+  note: string | null;
+  next_runs: (string | null)[];
+  last_run_at: string | null;
+  swarmforge_schedule_id: string | null;
+  name: string | null;
+  swarm_id: string | null;
+  swarm_name: string | null;
+  org_id: string | null;
+}
+
+export interface IntegrationApp {
+  provider: string;
+  display_name: string;
+  enabled: boolean;
+  available: boolean;
+  source: "admin" | "environment" | "none";
+  client_id: string | null;
+  has_client_secret: boolean;
+  uses_signing_secret: boolean;
+  has_signing_secret: boolean;
+  redirect_uri: string;
+  events_url: string | null;
+  tools: string[];
+  scopes: string[];
+  connected_users: number;
+  updated_by: string | null;
+  updated_at: string | null;
 }
 
 export interface WorkflowPage {

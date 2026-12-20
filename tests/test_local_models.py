@@ -20,11 +20,23 @@ from app.providers.local_models import native_base, openai_base, prefix_of, rout
     ("model", "api_base", "expected"),
     [
         # A bare Ollama name, either address: the OpenAI-compatible API.
-        ("llama3.2:latest", "http://ollama:11434", ("openai/llama3.2:latest", "http://ollama:11434/v1")),
-        ("llama3.2:latest", "http://ollama:11434/v1", ("openai/llama3.2:latest", "http://ollama:11434/v1")),
+        (
+            "llama3.2:latest",
+            "http://ollama:11434",
+            ("openai/llama3.2:latest", "http://ollama:11434/v1"),
+        ),
+        (
+            "llama3.2:latest",
+            "http://ollama:11434/v1",
+            ("openai/llama3.2:latest", "http://ollama:11434/v1"),
+        ),
         # Ollama's own API: the server's root, whichever was saved.
         ("ollama/llama3.2", "http://ollama:11434/v1", ("ollama/llama3.2", "http://ollama:11434")),
-        ("ollama_chat/llama3.2", "http://ollama:11434/", ("ollama_chat/llama3.2", "http://ollama:11434")),
+        (
+            "ollama_chat/llama3.2",
+            "http://ollama:11434/",
+            ("ollama_chat/llama3.2", "http://ollama:11434"),
+        ),
         # vLLM's served names can hold a slash of their own.
         (
             "meta-llama/Llama-3.1-8B",
@@ -60,7 +72,10 @@ def test_native_ollama_name_with_a_v1_address_calls_the_servers_root(mock_comple
         credential=credential,
     )
     _, kwargs = mock_completion.call_args
-    assert (kwargs["model"], kwargs["api_base"]) == ("ollama/llama3.2:latest", "http://ollama:11434")
+    assert (kwargs["model"], kwargs["api_base"]) == (
+        "ollama/llama3.2:latest",
+        "http://ollama:11434",
+    )
     assert result.model == "ollama/llama3.2:latest"
 
 

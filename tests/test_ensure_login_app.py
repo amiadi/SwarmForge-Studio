@@ -43,9 +43,7 @@ def test_find_app_id_returns_none_when_not_found(mock_request):
 
 @patch("httpx.request")
 def test_create_app_registers_a_public_pkce_client_with_role_assertion(mock_request):
-    mock_request.return_value = _fake_response(
-        {"appId": "app-1", "clientId": "client-1"}
-    )
+    mock_request.return_value = _fake_response({"appId": "app-1", "clientId": "client-1"})
 
     client_id = login_app.create_app(
         "pat", "project-1", "SwarmForge Sample App", ["localhost", "192.168.1.50"]
@@ -102,8 +100,6 @@ def test_update_redirect_uris_patches_the_existing_app(mock_request):
 
 @patch("httpx.request")
 def test_get_client_id_reads_from_the_existing_app(mock_request):
-    mock_request.return_value = _fake_response(
-        {"app": {"oidcConfig": {"clientId": "client-9"}}}
-    )
+    mock_request.return_value = _fake_response({"app": {"oidcConfig": {"clientId": "client-9"}}})
 
     assert login_app.get_client_id("pat", "project-1", "app-1") == "client-9"
