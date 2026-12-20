@@ -701,15 +701,17 @@ class OrgIdentity:
         if str(info.get("idpId", "")) != idp_id:
             return {"ok": False, "reason": "that sign-in went through another provider"}
         raw = _flat(info.get("rawInformation") or {})
-        email = _first(raw, *_EMAIL_CLAIMS)
-        display_name = _first(raw, *_NAME_CLAIMS)
+        email = _first(raw, *_EMAIL_CLAIMS, *(c.lower() for c in _EMAIL_CLAIMS))
+        display_name = _first(raw, *_NAME_CLAIMS, *(c.lower() for c in _NAME_CLAIMS))
         missing = [name for name, value in (("email", email), ("name", display_name)) if not value]
         return {
             "ok": True,
             "username": info.get("userName") or _first(raw, "preferred_username", "upn") or "",
             "email": email,
             "display_name": display_name,
-            "existing_user": bool(found.get("userId") or info.get("userId")),
+            # The SwarmForge user already linked to this person, if any
+            # (idpInformation.userId is their id at the provider).
+            "existing_user": bool(found.get("userId")),
             "missing": missing,
         }
 
@@ -827,14 +829,21 @@ _NAME_CLAIMS = (
 
 
 def _flat(raw: dict) -> dict:
-    """The claims, with a SAML response's attributes (nested under
-    `Attributes` or `attributes`) brought to the top."""
-    out = dict(raw)
-    for key in ("Attributes", "attributes"):
-        nested = raw.get(key)
-        if isinstance(nested, dict):
-            for name, value in nested.items():
-                out.setdefault(str(name), value)
+    """The claims, with nested ones (a SAML response's attributes) brought
+    to the top, and each also under its name in lower case; the first
+    one found under a name wins."""
+    out: dict[str, Any] = {}
+
+    def walk(node: dict, depth: int) -> None:
+        for name, value in node.items():
+            if isinstance(value, dict):
+                if depth < 3:
+                    walk(value, depth + 1)
+                continue
+            out.setdefault(str(name), value)
+            out.setdefault(str(name).lower(), value)
+
+    walk(raw, 0)
     return out
 
 

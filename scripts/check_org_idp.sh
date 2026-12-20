@@ -276,13 +276,13 @@ if ! jq -e --arg host "$kc_host" '.ok and .sign_in_host == $host' "$work/out" >/
 fi
 echo "Zitadel reaches Keycloak"
 
-# A whole sign-in through Keycloak as a browser does: start it at Zitadel,
-# fill in Keycloak's own login form, follow Keycloak back to Zitadel,
-# then read what Zitadel learned.
-back="https://org-idp-check.invalid/done"
-started=$(zitadel POST /v2/idp_intents \
-    "{\"idpId\": \"$oidc_id\", \"urls\": {\"successUrl\": \"$back\", \"failureUrl\": \"$back\"}}")
-auth_url=$(printf '%s' "$started" | jq -r .authUrl)
+# The admin's test sign-in, as a browser does it: start it with the
+# sign-in API, fill in Keycloak's own login form, follow Keycloak back to
+# Zitadel and Zitadel back to the Sign-in page, then have the API read
+# what the provider said.
+code=$(api POST "/providers/$oidc_id/sign-in-test")
+expect 200 "$code" "POST .../sign-in-test (Keycloak)"
+auth_url=$(jq -r '.auth_url // empty' "$work/out")
 jar="$work/cookies"
 # shellcheck disable=SC2086
 curl -fsS -c "$jar" -b "$jar" $opts "$auth_url" >"$work/form.html"
@@ -307,20 +307,34 @@ case "$to_zitadel" in
 esac
 # shellcheck disable=SC2086
 done_url=$(curl -sS -o /dev/null -w '%{redirect_url}' $opts "$to_zitadel")
-intent=$(printf '%s' "$done_url" | sed -n 's/.*[?&]id=\([^&]*\).*/\1/p')
-token=$(printf '%s' "$done_url" | sed -n 's/.*[?&]token=\([^&]*\).*/\1/p')
-if [ -z "$intent" ] || [ -z "$token" ]; then
-    echo "Zitadel didn't finish the sign-in (it went to: ${done_url%%\?*})"; exit 1
-fi
-zitadel POST "/v2/idp_intents/$intent" "{\"idpIntentToken\": \"$token\"}" >"$work/intent.json"
-if ! jq -e --arg mail "dana@acme.$DOMAIN" '.idpInformation.rawInformation.email == $mail' \
-    "$work/intent.json" >/dev/null; then
-    echo "Zitadel didn't learn who signed in:"
-    jq '{idp: .idpInformation.idpId, user: .idpInformation.userName,
-        claims: (.idpInformation.rawInformation // {} | keys)}' "$work/intent.json"
+# Read the test sign-in that came back to DONE_URL through PROVIDER_ID,
+# with the sign-in API; the answer in $work/out.
+finish_test() {
+    case "$1" in
+        https://*"/app/sign-in?idp_test=$2&"*) ;;
+        *) echo "Zitadel didn't send the test sign-in back to the Sign-in page (it went to: ${1%%\?*})"; exit 1 ;;
+    esac
+    query="${1#*\?}"
+    jq -n --arg q "$query" '$q | split("&") | map(split("=") | {(.[0]): (.[1:] | join("="))}) | add
+        | {intent_id: .id, token: .token}' >"$work/finish.json"
+    # The values are as Zitadel put them in the address (URL-encoded).
+    python3 -c 'import json, sys, urllib.parse as u
+d = json.load(open(sys.argv[1]))
+d = {k: u.unquote_plus(v or "") for k, v in d.items()}
+json.dump(d, open(sys.argv[1], "w"))' "$work/finish.json"
+    if ! jq -e '(.intent_id | length) > 0 and (.token | length) > 0' "$work/finish.json" >/dev/null; then
+        echo "Zitadel didn't finish the sign-in (it went to: ${1%%\?*})"; exit 1
+    fi
+    code=$(api POST "/providers/$2/sign-in-test/result" -d "@$work/finish.json")
+    expect 200 "$code" "POST .../sign-in-test/result"
+}
+finish_test "$done_url" "$oidc_id"
+if ! jq -e --arg mail "dana@acme.$DOMAIN" '.ok and .email == $mail' \
+    "$work/out" >/dev/null; then
+    echo "The test sign-in through Keycloak didn't say who signed in:"; cat "$work/out"; echo
     exit 1
 fi
-echo "dana signed in through Keycloak, and Zitadel knows her as dana@acme.$DOMAIN"
+echo "dana signed in through Keycloak, and the test sign-in shows her as dana@acme.$DOMAIN"
 
 # --- the SAML provider (the same Keycloak realm) --------------------------------
 jq -n --arg url "$keycloak/realms/acme/protocol/saml/descriptor" \
@@ -377,12 +391,12 @@ echo "a SAML sign-in starts at Keycloak"
 # The whole sign-in as a browser does: Zitadel sends the request to
 # Keycloak (redirect binding), dana fills in Keycloak's form, Keycloak's
 # page posts the signed answer to Zitadel's ACS address.
-started=$(zitadel POST /v2/idp_intents \
-    "{\"idpId\": \"$saml_id\", \"urls\": {\"successUrl\": \"$back\", \"failureUrl\": \"$back\"}}")
-auth_url=$(printf '%s' "$started" | jq -r '.authUrl // empty')
+code=$(api POST "/providers/$saml_id/sign-in-test")
+expect 200 "$code" "POST .../sign-in-test (SAML)"
+auth_url=$(jq -r '.auth_url // empty' "$work/out")
 case "$auth_url" in
     "$keycloak"/*) ;;
-    *) echo "Zitadel didn't send the SAML sign-in to Keycloak: $(printf '%s' "$started" | jq -c 'keys')"; exit 1 ;;
+    *) echo "Zitadel didn't send the SAML sign-in to Keycloak: $(jq -c 'keys' "$work/out")"; exit 1 ;;
 esac
 jar="$work/saml-cookies"
 # shellcheck disable=SC2086
@@ -407,22 +421,13 @@ fi
 done_url=$(curl -sS -o /dev/null -w '%{redirect_url}' $opts \
     --data-urlencode "SAMLResponse@$work/saml-response" \
     --data-urlencode "RelayState@$work/relay-state" "$acs")
-intent=$(printf '%s' "$done_url" | sed -n 's/.*[?&]id=\([^&]*\).*/\1/p')
-token=$(printf '%s' "$done_url" | sed -n 's/.*[?&]token=\([^&]*\).*/\1/p')
-if [ -z "$intent" ] || [ -z "$token" ]; then
-    echo "Zitadel didn't finish the SAML sign-in (it went to: ${done_url%%\?*})"; exit 1
-fi
-zitadel POST "/v2/idp_intents/$intent" "{\"idpIntentToken\": \"$token\"}" >"$work/saml-intent.json"
-if ! jq -e --arg idp "$saml_id" --arg mail "dana@acme.$DOMAIN" '.idpInformation.idpId == $idp
-    and (.idpInformation.userId | length) > 0
-    and (.idpInformation.rawInformation | tostring | ascii_downcase | contains($mail))' \
-    "$work/saml-intent.json" >/dev/null; then
-    echo "Zitadel didn't learn who signed in through SAML:"
-    jq '{idp: .idpInformation.idpId, user: .idpInformation.userName,
-        raw: (.idpInformation.rawInformation // {} | keys)}' "$work/saml-intent.json"
+finish_test "$done_url" "$saml_id"
+if ! jq -e --arg mail "dana@acme.$DOMAIN" '.ok and (.email | ascii_downcase) == $mail' \
+    "$work/out" >/dev/null; then
+    echo "The test sign-in over SAML didn't say who signed in:"; cat "$work/out"; echo
     exit 1
 fi
-echo "dana signed in through Keycloak over SAML, and Zitadel knows her as dana@acme.$DOMAIN"
+echo "dana signed in through Keycloak over SAML, and the test sign-in shows her as dana@acme.$DOMAIN"
 
 # --- sign-in settings ----------------------------------------------------------
 # Zitadel's lists catch up with a change a moment later, so ask a few times.

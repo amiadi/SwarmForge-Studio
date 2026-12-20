@@ -932,10 +932,13 @@ async def test_saml_attributes_are_read(identity, fake):
     idp_id = await identity.add_saml(_saml())
     claims = "http://schemas.xmlsoap.org/ws/2005/05/identity/claims"
     raw = {
-        "Attributes": {
-            f"{claims}/emailaddress": ["d@acme.example"],
-            "http://schemas.microsoft.com/identity/claims/displayname": ["Dana D"],
-        }
+        "id": "G-1234",
+        "Response": {
+            "Attributes": {
+                f"{claims}/EmailAddress": ["d@acme.example"],
+                "http://schemas.microsoft.com/identity/claims/displayname": ["Dana D"],
+            }
+        },
     }
     intent = _finish_sign_in(fake, idp_id, raw)
     result = await identity.sign_in_test_result(idp_id, intent, "tok")
