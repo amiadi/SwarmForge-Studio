@@ -15,6 +15,11 @@ const PATHS = {
   menu: "M4 6h16M4 12h16M4 18h16",
   chevron: "M6 9l6 6 6-6",
   plus: "M12 5v14M5 12h14",
+  pulse: "M3 12h4l3-7 4 14 3-7h4",
+  building: "M4 21V6l8-3 8 3v15M9 21v-4h6v4M8 9h.01M12 9h.01M16 9h.01M8 13h.01M12 13h.01M16 13h.01",
+  server: "M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01",
+  chart: "M4 20V11M10 20V5M16 20v-7M21 20H3",
+  flow: "M4 5h6v5H4zM14 14h6v5h-6zM7 10v3a2 2 0 0 0 2 2h5",
 };
 
 export type IconName = keyof typeof PATHS;

@@ -28,6 +28,11 @@ be reached for the call. Every call is written to the audit log,
 success or failure, the same as any other admin action
 (app/security/audit.py).
 
+`GET /admin/deployment` now sends the browser to the web interface's
+system area (/app/system/deployment) wherever the interface is built;
+what follows describes the old page, still served without the built
+interface and as `/admin/deployment?classic=1`.
+
 `GET /admin/deployment` (no FastAPI auth dependency — it's a static HTML
 shell, not data). When `Settings.zitadel_login_client_id` is set (see
 deploy/ensure_login_app.py, which registers that OIDC app and prints
@@ -45,7 +50,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from app.api.auth import ROLE_SCOPES, AuthContext, require_system_admin
 from app.api.config import Settings, get_settings
@@ -450,7 +455,18 @@ document.getElementById('load').onclick = load;
 
 
 @router.get("/admin/deployment", response_class=HTMLResponse, include_in_schema=False)
-async def deployment_settings_page(request: Request) -> HTMLResponse:
+async def deployment_settings_page(request: Request, classic: bool = False) -> Response:
+    # The web interface's system area replaced this page (stage 4): send
+    # the browser there. This page stays for a server without the built
+    # interface, and as `?classic=1` for when the interface's own sign-in
+    # isn't working.
+    from app.api.routers import web
+
+    # Zitadel's answer to the old page's own sign-in (?code=...) comes back
+    # to this address: that one stays here.
+    callback = "code" in request.query_params or "error" in request.query_params
+    if not classic and not callback and web._dist() is not None:
+        return RedirectResponse("/app/system/deployment", status_code=307)
     client_id = get_settings().zitadel_login_client_id
     # Not a secret (see Settings.zitadel_login_client_id's docstring) —
     # still escaped, since it ends up inside a `<script>` string literal.

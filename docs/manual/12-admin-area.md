@@ -1,31 +1,163 @@
 # 12. The web interface: the admin area
 
-**Status: TBD.** This chapter will be written in stage 4 of the plan,
-when the admin area is built into the same web interface as chapter
-11, replacing the `/admin/deployment` page. Until then, system
-administrators use the system admin API (chapter 10), Grafana and the
-Temporal UI.
+**Status: in progress (stage 4).** The system area is built into the
+same web interface as chapter 11, at `<api>/app/system`, and replaces
+the old `/admin/deployment` page. Written so far: admin mode, the
+system overview (what needs attention, the health of every part, the
+installation's use), organizations, and installation and versions.
+Sign-in and identity, system mail, monitoring and workflows come in the
+next parts of stage 4; they are listed in the menu as **Soon** until
+then, and are marked **TBD** below. Until they are done, system
+administrators use the system admin API for them
+([admin-api.md](../deployment/admin-api.md), chapter 10) and each tool's
+own console, linked from the overview.
 
-The goal: system administrators run the whole deployment (Zitadel,
+The goal: system administrators run the whole installation (Zitadel,
 Temporal, Grafana and the rest) from the same interface everyone else
 uses, without switching between each tool's own console.
 
-## Planned contents
+## Who sees the admin area
 
-- **Who sees the admin area**: system administrators only, and how the
-  role is granted from it. *TBD.*
-- **Overview**: the state of every part and what needs attention.
-  *TBD.*
-- **Sign-in and identity**: sign-in methods, MFA, passkeys, Google and
-  Microsoft sign-in. *TBD.*
-- **System administrators**: granting and taking back the role. *TBD.*
-- **Email**: the mail server for invitations and its test. *TBD.*
-- **Monitoring**: health, alert rules, recipients, charts, and links
-  into Grafana. *TBD.*
-- **Workflows**: Temporal's namespace and retention, listing,
-  inspecting, cancelling and terminating runs, links into the Temporal
-  UI. *TBD.*
-- **Deployment settings**: addresses and anything that today needs the
-  `/admin/deployment` page or a re-run of the installer. *TBD.*
-- **Tests for the admin area** after a deployment, to add to
-  chapter 15. *TBD.*
+Only system administrators: people with the `system_admin` role in the
+platform org (chapter 6). Everyone else never sees the switch or the
+system menu, and opening a system page shows a short note instead. The
+API refuses every `/v1/admin/*` call from anyone else, whatever the
+interface shows.
+
+## Admin mode
+
+A system administrator is usually also a member of an organization, and
+most days works there like anyone else. So the system's powers sit
+behind one switch:
+
+- **The switch**: "System admin mode", at the top of the side menu (a
+  shield icon in the narrow menu). Only system administrators have it.
+- **When it's on**: the side menu gets the **System** group, its frame
+  turns blue, and a blue band above every page says that what you change
+  applies to the whole installation and every organization. The band's
+  button, or the switch again, turns it off and goes back home.
+- **Opening a system page** (from a link, the search or the old
+  `/admin/deployment` address) turns admin mode on by itself.
+- It is remembered on this browser only, and changes only what the
+  interface shows: every API call still checks the role.
+
+## Overview
+
+`/app/system`. Top to bottom, in the order an administrator needs it:
+
+1. **What needs attention**, or a green line saying everything works.
+   Each item says what is wrong in plain words, what to do about it, and
+   where there is one, a **Fix** button to the right place (Grafana's
+   alert list for an alert that fires, the Temporal UI when no worker is
+   taking runs, and so on). The items come from
+   `GET /v1/admin/overview`: no worker taking runs, Zitadel's settings
+   account missing, alerts with no recipient, no mail server, and every
+   alert that fires.
+2. **Service health**: one card each for the API, the database,
+   Temporal, Zitadel, Grafana and system mail, with a coloured badge
+   (Working, Partly working, Unavailable, Not set up), a short detail,
+   and a link into the tool's own console. The page checks again every
+   30 seconds; **Check again** checks now.
+3. **Use**, for the last 7, 14, 30 or 90 days (in your browser's time
+   zone):
+   - tiles: organizations (opens the list), users, runs running now,
+     runs in the range, failure rate (failed out of finished), tokens,
+     estimated cost, and swarms;
+   - **Runs per day** (the failed part of each bar in red) and **Tokens
+     per day**, each with a tooltip on hover and **Show as a table** for
+     the same numbers;
+   - **Busiest spaces** (organizations and personal spaces) and **Models
+     in use**, with calls, tokens and estimated cost.
+4. **The tools themselves**: Zitadel, Grafana and the Temporal UI, which
+   open with the same sign-in.
+
+Cost is estimated from list prices, as on a run's page (chapter 11): a
+local model counts 0 and a subscription isn't counted. Organization
+names and the user count come from Zitadel's settings account
+(`swarmforge-admin-api`); without it the page says so and shows the rest.
+Statistics are counted from this server's own tables, never from what a
+run read or wrote. API: `GET /v1/admin/stats?days=&tz=`.
+
+## Organizations
+
+`/app/system/orgs`: every organization of the installation, with its
+state in Zitadel (active or deactivated), its domain, swarms, and in the
+last 30 days its runs, failed runs and when it last ran. The platform
+org is first and marked. Search by name, domain or id, and filter to
+organizations in use, with no runs in 30 days, or deactivated. A row
+opens to the organization's id (with a copy button), when it was made,
+its schedules, tokens and estimated cost, and a link to the
+organizations list in Zitadel's console. Personal spaces aren't
+organizations and aren't listed; they count on the overview.
+
+API: `GET /v1/admin/orgs`. *Deactivating an organization and seeing its
+members from here: TBD.*
+
+## Installation and versions
+
+`/app/system/deployment` (the old `/admin/deployment` address sends the
+browser here):
+
+- **Versions**: what SwarmForge, Postgres, Temporal, Zitadel and Grafana
+  run, next to what this SwarmForge release installs (the pins in
+  `deploy/helm/swarmforge/values.yaml`, the same ones the Docker
+  installer uses), marked **Same** or **Different**. A different version
+  works, but isn't the one this release was tested with; re-running
+  `./install.sh` lines it up and keeps your data. A part the server
+  can't ask says why (for example, Zitadel's version needs its settings
+  account). API: `GET /v1/admin/versions`.
+- **Addresses**: the sign-in addresses the server accepts, the
+  addresses Zitadel answers on (the primary one marked), and **Add an
+  address**: live, with no restart, where the installation has a Zitadel
+  system user; otherwise the command to run on the server, with a copy
+  button. API: `GET /v1/admin/deployment`, `POST /v1/deployment/domains`.
+- **The old page** link opens `/admin/deployment?classic=1`, kept for a
+  server where the interface's own sign-in isn't working. A server
+  without the built interface still shows the old page.
+
+## Sign-in and identity
+
+*TBD (next part of stage 4).* Sign-in methods, MFA, passkeys, Google
+and Microsoft sign-in, with a guided setup like the organization's
+identity providers (chapter 11). Until then: chapter 6 and the API.
+
+## System administrators
+
+*TBD (next part of stage 4).* Granting and taking back the role. Until
+then: `POST /v1/admin/system-admins` (chapter 6).
+
+## System mail
+
+*TBD (next part of stage 4).* The mail server for invitations and
+password resets, and its test. Until then: `PUT /v1/admin/mail`
+(chapter 6).
+
+## Monitoring
+
+*TBD (next part of stage 4).* Health, alert rules, who gets alerts,
+charts, and links into Grafana and back. Until then: chapter 9.
+
+## Workflows
+
+*TBD (next part of stage 4).* Temporal's namespace and retention, and
+listing, inspecting, cancelling and terminating runs, with links into
+the Temporal UI and back to the run's page. Until then: chapter 10.
+
+## Tests for the admin area
+
+After installing or updating, as a system administrator:
+
+1. Open `<api>/app/`, turn on **System admin mode**: the System group
+   and the blue band appear. Turn it off: both go, and you're home.
+2. As a user who isn't a system administrator, open `<api>/app/system`:
+   a note says the page is for system admins only, and there is no
+   switch in the menu.
+3. On the overview, every service is **Working** on a healthy install;
+   stop the worker for a minute and **Check again**: Temporal shows
+   **Partly working** and the item about workers appears at the top.
+4. Start a run, then check that the run shows in **Use** (runs today)
+   and its organization's row in **Organizations**.
+5. Open `<api>/admin/deployment`: the browser lands on **Installation
+   and versions**, and every part shows **Same**.
+
+*Add these to chapter 15 when stage 4 is done.*

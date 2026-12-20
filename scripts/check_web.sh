@@ -351,6 +351,10 @@ jq -e --arg id "$user_id" '.user_id == $id and .roles == ["viewer"] and .system_
 expect "$(call_key "$work/viewer_key" POST /v1/api-keys '{"name": "from a key"}')" 403 \
     "POST /v1/api-keys with an API key"
 expect "$(call_key "$work/viewer_key" GET /v1/members)" 403 "GET /v1/members with a viewer key"
+# The system area (chapter 12) is for system admins only, whatever an org role.
+for path in /v1/admin/stats /v1/admin/orgs /v1/admin/versions /v1/admin/deployment; do
+    expect "$(call "GET" "$path")" 403 "GET $path as someone who isn't a system admin"
+done
 expect "$(call DELETE "/v1/api-keys/$viewer_key_id")" 204 "DELETE /v1/api-keys/{id}"
 expect "$(call_key "$work/viewer_key" GET /v1/me)" 401 "GET /v1/me with a revoked API key"
 expect "$(call POST /v1/api-keys '{"name": "ci-web admin key", "role": "admin", "expires_in_days": 1}')" 201 \

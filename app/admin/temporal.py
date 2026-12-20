@@ -22,6 +22,7 @@ from temporalio.api.taskqueue.v1 import TaskQueue
 from temporalio.api.workflowservice.v1 import (
     DescribeNamespaceRequest,
     DescribeTaskQueueRequest,
+    GetSystemInfoRequest,
     UpdateNamespaceRequest,
 )
 from temporalio.client import Client, WorkflowExecution, WorkflowExecutionStatus
@@ -154,6 +155,14 @@ class TemporalAdmin:
             "running_workflows": running.count,
             "failed_last_day": failed.count,
         }
+
+    async def server_version(self) -> str | None:
+        """The Temporal server's own version, as it reports it."""
+        try:
+            info = await self.client.workflow_service.get_system_info(GetSystemInfoRequest())
+        except RPCError as exc:
+            raise _rpc(exc) from exc
+        return info.server_version or None
 
     async def set_retention(self, days: int) -> None:
         if not MIN_RETENTION_DAYS <= days <= MAX_RETENTION_DAYS:

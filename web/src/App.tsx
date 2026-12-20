@@ -25,6 +25,11 @@ import { OrgSignIn } from "./pages/OrgSignIn";
 import { SignUp, useSignupInfo } from "./pages/SignUp";
 import { ToolPolicy } from "./pages/ToolPolicy";
 import { Layout } from "./shell/Layout";
+import { SystemOnly } from "./system/common";
+import { SystemDeploymentPage } from "./system/Deployment";
+import { SystemOrgsPage } from "./system/Orgs";
+import { SystemOverview } from "./system/Overview";
+import "./system/system.css";
 
 const BASE = import.meta.env.BASE_URL; // "/app/"
 
@@ -237,6 +242,9 @@ export function AppRoutes() {
         <Route path="sign-in" element={<OrgAdmin><OrgSignIn /></OrgAdmin>} />
         <Route path="policy" element={<OrgAdmin><ToolPolicy /></OrgAdmin>} />
         <Route path="audit" element={<OrgAdmin><Audit /></OrgAdmin>} />
+        <Route path="system" element={<SystemOnly><SystemOverview /></SystemOnly>} />
+        <Route path="system/orgs" element={<SystemOnly><SystemOrgsPage /></SystemOnly>} />
+        <Route path="system/deployment" element={<SystemOnly><SystemDeploymentPage /></SystemOnly>} />
         <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>

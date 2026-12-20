@@ -95,10 +95,10 @@ because they're encrypted before Temporal stores them.
 
 ### Deployment addresses
 
-`/admin/deployment` (a small page in the API) and
+**Installation and versions** in the admin area (chapter 12; the old
+`/admin/deployment` address sends the browser there) and
 `GET /v1/deployment/settings` show which addresses the API trusts.
 `POST /v1/deployment/domains` adds one live, only on a stack with a
 Zitadel system key (today, the development stack; chapter 4). On an
 installed system, addresses change by re-running the installer with new
-answers. This page is meant to be replaced by the admin area
-(chapter 12).
+answers.

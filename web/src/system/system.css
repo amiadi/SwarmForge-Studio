@@ -1,0 +1,72 @@
+/* The system area (admin mode). Its colour is the blue pair already in the
+   design language (--inb/--int, AA on every surface, src/contrast.test.ts),
+   so admin mode is plain to see without a new colour to check. */
+
+/* The switch in the side menu, for system admins only. */
+.modebtn { display: flex; align-items: center; gap: 10px; width: 100%; border: 1px solid var(--line); background: none; color: var(--mut); border-radius: var(--r); padding: 0 10px; min-height: 38px; font-size: 14px; margin-bottom: 4px; text-align: start; }
+.modebtn:hover { color: var(--ink); background: var(--son); }
+.modebtn .lbl-t { flex: 1; }
+.modebtn .tg { width: 28px; height: 16px; border-radius: 999px; background: var(--edge); position: relative; flex: none; }
+.modebtn .tg::after { content: ""; position: absolute; top: 2px; inset-inline-start: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--panel); transition: inset-inline-start 0.15s; }
+.modebtn.on { background: var(--inb); color: var(--int); border-color: transparent; font-weight: 600; }
+.modebtn.on .tg { background: var(--int); }
+.modebtn.on .tg::after { inset-inline-start: 14px; }
+.app.admin .side { border-color: var(--int); box-shadow: 0 0 0 1px var(--int), var(--shadow); }
+.app.admin .side a.active { background: var(--inb); color: var(--int); }
+@media (min-width: 901px) {
+  .app.rail .modebtn { justify-content: center; padding: 0; }
+  .app.rail .modebtn .tg { display: none; }
+}
+
+/* The band above every page in admin mode. */
+.adminband { display: flex; align-items: center; gap: 10px; background: var(--inb); color: var(--int); border-radius: var(--r-card); padding: 8px 14px; margin: 0 auto 4px; max-width: 1120px; font-size: 14px; }
+.adminband .btn { border-color: var(--int); color: var(--int); background: transparent; }
+@media (max-width: 900px) { .adminband { border-radius: 0; margin: 0; } }
+
+/* Pages */
+.system .sechead { margin: 18px 0 10px; }
+.system .cols.even { grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); margin-bottom: 12px; }
+.system .stats { margin-bottom: 12px; }
+.system .stat small { display: block; margin-top: 2px; font-size: 11px; }
+.system h3 { margin: 14px 0 6px; font-size: 14px; }
+.system .block { display: block; }
+.system .toolbar { margin-bottom: 12px; }
+.system .toolbar .in { flex: 1 1 240px; width: auto; }
+.attention .item .t { font-weight: 600; }
+.attention .item .t small { font-weight: 400; }
+.health { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); }
+.svc { border: 1px solid var(--line); border-radius: var(--r); padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; background: var(--bg); }
+.svc.unavailable { border-color: var(--ndt); }
+.svc.degraded { border-color: var(--ptt); }
+.badge .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.consoles { margin-top: 10px; }
+.orgs td { vertical-align: top; }
+.orgs td small { display: block; }
+.orgs .badge { margin-inline-start: 6px; }
+.orgs tr.more td { background: var(--soft); }
+.orgmore { display: flex; flex-wrap: wrap; gap: 10px 24px; align-items: flex-start; }
+.linkish { background: none; border: 0; padding: 0; color: var(--ink); font-weight: 600; text-align: start; cursor: pointer; }
+.linkish:hover { color: var(--acc); text-decoration: underline; }
+.addrs .item { min-height: 40px; }
+.small { font-size: 13px; margin-top: 10px; }
+
+/* Charts: thin bars on a quiet baseline; the hover tip and the table view
+   carry the numbers, so colour is never the only way to read them. */
+.chart { margin: 0; }
+.chart figcaption { font-weight: 600; margin-bottom: 8px; }
+.chart .legend { display: inline-flex; align-items: center; gap: 6px; font-weight: 400; font-size: 12px; color: var(--mut); }
+.chart .key { width: 10px; height: 10px; border-radius: 3px; display: inline-block; margin-inline-start: 6px; }
+.chart .key.acc { background: var(--acc); }
+.chart .key.bad { background: var(--ndt); }
+.chart .plot { position: relative; }
+.chart svg { width: 100%; height: 150px; display: block; overflow: visible; }
+.chart .base { stroke: var(--line); stroke-width: 1; }
+.chart .bar.acc { fill: var(--acc); }
+.chart .bar.bad { fill: var(--ndt); }
+.chart g.on .bar { opacity: 0.8; }
+.chart .hit { fill: transparent; }
+.chart text { fill: var(--mut); font-size: 10px; font-family: var(--font); }
+.chart .tip { position: absolute; top: -6px; transform: translate(-50%, -100%); background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow); border-radius: 8px; padding: 6px 9px; font-size: 12px; display: flex; flex-direction: column; white-space: nowrap; pointer-events: none; z-index: 5; }
+.tableview { margin-top: 8px; font-size: 13px; }
+.tableview summary { color: var(--mut); cursor: pointer; }
+.tableview table { margin-top: 6px; font-size: 13px; }

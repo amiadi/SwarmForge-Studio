@@ -150,6 +150,43 @@ class FakeZitadel:
         if "/grants/" in path and method == "DELETE":
             self.grants.pop(path.rsplit("/", 1)[-1], None)
             return httpx.Response(200, json={})
+        if path == "/admin/v1/instances/me":
+            return httpx.Response(
+                200,
+                json={
+                    "instance": {
+                        "version": "v4.22.0",
+                        "domains": [
+                            {"domain": "auth.test", "primary": True, "generated": False},
+                            {"domain": "x-123.zitadel.cloud", "generated": True},
+                        ],
+                    }
+                },
+            )
+        if path == "/admin/v1/orgs/_search":
+            assert body["query"]["limit"] >= 1
+            return httpx.Response(
+                200,
+                json={
+                    "result": [
+                        {
+                            "id": PLATFORM,
+                            "name": "SwarmForge Platform",
+                            "state": "ORG_STATE_ACTIVE",
+                            "details": {"creationDate": "2026-12-01T00:00:00Z"},
+                        },
+                        {
+                            "id": "o2",
+                            "name": "Acme",
+                            "state": "ORG_STATE_INACTIVE",
+                            "primaryDomain": "acme.example",
+                        },
+                    ]
+                },
+            )
+        if path == "/v2/users" and "queries" not in body:
+            assert request.headers["Authorization"] == "Bearer admin-pat"
+            return httpx.Response(200, json={"details": {"totalResult": "17"}, "result": [{}]})
         if path == "/v2/users":
             email = body["queries"][0]["emailQuery"]["emailAddress"]
             found = [
@@ -566,3 +603,19 @@ async def test_temporal_overview_reads_health_namespace_workers_and_counts():
     assert info["workers"]["workflow"][0]["identity"] == "worker-1@host"
     assert (info["running_workflows"], info["failed_last_day"]) == (2, 1)
     client.service_client.check_health.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_the_whole_instance_for_the_system_area(zitadel):
+    _, admin = zitadel
+    instance = await admin.instance()
+    assert instance["version"] == "v4.22.0"
+    assert instance["domains"][0] == {"domain": "auth.test", "primary": True, "generated": False}
+    assert instance["domains"][1]["generated"] is True
+
+    orgs = await admin.organizations()
+    assert [(o["id"], o["state"]) for o in orgs] == [(PLATFORM, "active"), ("o2", "inactive")]
+    assert orgs[1]["domain"] == "acme.example"
+    assert orgs[0]["created_at"] == "2026-12-01T00:00:00Z"
+
+    assert await admin.user_count() == 17

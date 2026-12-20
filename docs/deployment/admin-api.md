@@ -10,6 +10,10 @@ log (`/v1/audit`), without secrets.
 | Area | Endpoints | What it does |
 | --- | --- | --- |
 | Overview | `GET /overview` | Zitadel, Grafana, Temporal and the database at a glance, what needs attention, and links to each tool's own console |
+| Statistics | `GET /stats?days=&tz=` | The whole installation's use over 1 to 90 days: runs and outcomes, tokens and estimated cost, day by day in the given time zone, the busiest spaces and models, and how many organizations, users, swarms and schedules there are |
+| Organizations | `GET /orgs` | Every organization (names from Zitadel's settings account), with its swarms, schedules and use in the last 30 days |
+| Versions | `GET /versions` | What SwarmForge, Postgres, Temporal, Zitadel and Grafana run, next to what this release installs |
+| Addresses | `GET /deployment` | The sign-in addresses the API accepts, the ones Zitadel answers on, whether one can be added live, and each tool's console |
 | Sign-in (Zitadel) | `GET /identity`, `PATCH /identity/login`, `POST /identity/providers`, `DELETE /identity/providers/{id}` | Password login, self-registration, MFA, passkeys; Google and Microsoft sign-in. Turning off password login is refused while nobody could sign in another way |
 | System administrators | `GET /system-admins`, `POST /system-admins`, `DELETE /system-admins/{user_id}`, `POST /system-admins/sync` | Grant or take back `system_admin` (by user id or email, platform org users only). A grant also lets the person into Grafana and the Temporal UI at once, with no installer run. You can't take it from yourself or from the last one |
 | Email (Zitadel) | `GET /mail`, `PUT /mail`, `POST /mail/test`, `POST /mail/disable` | The mail server Zitadel sends invitations and sign-in mail with (a Gmail address and app password, or any SMTP server) |
