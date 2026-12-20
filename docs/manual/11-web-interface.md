@@ -460,16 +460,31 @@ How the organization's people sign in ([the guide](../deployment/org-sign-in.md)
 
 - **The sign-in link** to share, which opens the organization's own
   sign-in page.
-- **Directory and identity providers**: connect Active Directory or
-  another LDAP directory, or an OIDC or SAML provider (Entra ID, ADFS,
-  Okta, Keycloak, Google Workspace). The OIDC form shows the redirect
-  address to register at the provider. A SAML provider is added from its
-  metadata address or a metadata file; its row then shows the entity id
-  and ACS address to register at the provider, with copy buttons.
-  **Test** checks a directory with one person's user name and password,
-  and says whether they already have an account; **Check** checks that a
-  sign-in through an OIDC or SAML provider starts. The bind password and
-  client secret are sent once and never shown again.
+- **Directory and identity providers**: what's connected now. An OIDC
+  or SAML provider has **Try signing in**, a real sign-in with the admin's
+  own account at the provider: the browser comes back to this page, which
+  shows what the provider sent (name, email, whether that person already
+  has an account) or what its error most likely means. **Quick check**
+  only checks that a sign-in starts there. A directory has **Test**, with
+  one person's user name and password. A SAML provider's row shows the
+  entity id and ACS address to register at the provider, with copy
+  buttons.
+- **Connect a sign-in provider**: a card for each kind: Microsoft Entra
+  ID, Google Workspace, Okta, Keycloak, AD FS, Active Directory, OpenLDAP,
+  and any other OpenID Connect or SAML 2.0 provider. A card opens a panel
+  over the page with what's needed, the exact steps at the provider (menu
+  names, a link to the right console page, the redirect address to copy),
+  and a short form for the few values to bring back. Entra ID needs the
+  Directory (tenant) ID, the Application (client) ID and a secret's
+  Value, and has a script for Azure Cloud Shell that registers the app
+  and prints all three to paste back; Active Directory needs only the
+  domain name, a service account and its password; AD FS only its
+  server's address. Typical mix-ups (the tenant id as the client id, the
+  secret's id instead of its value) are named as they're typed. After
+  **Connect** the panel offers the test sign-in. **The full form** in the
+  panel has every setting of the protocol. The bind password and client
+  secret are sent once and never shown again ([the
+  guide](../deployment/org-sign-in.md#the-guided-way-web-interface)).
 - **Sign-in rules**: password sign-in, sign-in through the directory or
   provider, and two-step sign-in for everyone. Passwords can be turned
   off only after the admin has signed in through the organization's own

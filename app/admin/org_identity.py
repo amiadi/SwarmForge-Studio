@@ -151,6 +151,128 @@ class LdapSettings:
         return body
 
 
+_GUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+# Microsoft's sign-in hosts: an issuer on any of them is Entra ID.
+_MICROSOFT_HOSTS = {
+    "login.microsoftonline.com",
+    "login.microsoft.com",
+    "login.windows.net",
+    "sts.windows.net",
+}
+# Entra's multi-tenant endpoints: any Microsoft account could sign in, and
+# the tokens name the person's own tenant, so the issuer never matches.
+_MULTI_TENANT = {"common", "organizations", "consumers"}
+_OKTA_DOMAINS = (".okta.com", ".oktapreview.com", ".okta-emea.com", ".okta-gov.com")
+_DISCOVERY_SUFFIXES = (
+    "/.well-known/openid-configuration",
+    "/.well-known/oauth-authorization-server",
+)
+_KEYCLOAK_REALM = re.compile(r"^(/auth)?/realms/[^/]+")
+
+
+def oidc_preset(issuer: str) -> str:
+    """Which well-known provider an issuer belongs to ("entra", "google",
+    "okta", "keycloak", "adfs"), or "" for any other. Only for showing
+    and for the checks in `normalize_oidc`; nothing is stored."""
+    parts = urlsplit(issuer)
+    host = (parts.hostname or "").lower()
+    path = parts.path
+    if host in _MICROSOFT_HOSTS:
+        return "entra"
+    if host == "accounts.google.com":
+        return "google"
+    if host.endswith(_OKTA_DOMAINS):
+        return "okta"
+    if _KEYCLOAK_REALM.match(path):
+        return "keycloak"
+    if path.rstrip("/").lower() == "/adfs" or path.lower().startswith("/adfs/"):
+        return "adfs"
+    return ""
+
+
+def normalize_oidc(issuer: str, client_id: str, client_secret: str) -> str:
+    """The issuer as the provider's discovery document states it, from
+    what an admin is likely to paste, or ValueError saying what's wrong.
+
+    - The discovery document's own address (…/.well-known/openid-
+      configuration) becomes the issuer: the sign-in service adds that
+      part itself, so keeping it gives a 404.
+    - Entra ID: always https://login.microsoftonline.com/<tenant>/v2.0
+      with the directory (tenant) id. Without /v2.0 the document is the
+      old one, whose issuer (sts.windows.net) never matches the tokens;
+      common/organizations would let any Microsoft account in. The
+      client id is a GUID other than the tenant's, and a client secret
+      shaped like a GUID is the secret's id, not its value.
+    - Google: https://accounts.google.com, with a client id that ends in
+      .apps.googleusercontent.com.
+    - Okta: the address of the org (not its -admin console).
+    - Keycloak: up to the realm (…/realms/<realm>), without what follows.
+    - ADFS: https://<host>/adfs.
+    """
+    text = issuer.strip()
+    for suffix in _DISCOVERY_SUFFIXES:
+        if text.lower().endswith(suffix):
+            text = text[: -len(suffix)]
+    text = text.rstrip("/")
+    parts = urlsplit(text)
+    if parts.scheme != "https" or not parts.hostname:
+        raise ValueError("the issuer must be an https:// address")
+    if parts.query or parts.fragment:
+        raise ValueError("the issuer can't have a query or fragment")
+    host = parts.hostname.lower()
+    port = f":{parts.port}" if parts.port else ""
+    preset = oidc_preset(text)
+    client_id = client_id.strip()
+    if preset == "entra":
+        tenant = next((p for p in parts.path.split("/") if p), "")
+        if tenant.lower() in _MULTI_TENANT or not tenant:
+            raise ValueError(
+                "use your directory (tenant) id in the issuer, such as "
+                "https://login.microsoftonline.com/<tenant id>/v2.0; "
+                f"{tenant or 'no tenant'!r} would let any Microsoft account sign in"
+            )
+        if not _GUID.match(tenant):
+            raise ValueError(
+                "the issuer needs the directory (tenant) id, a GUID shown on the app's "
+                "Overview page in Entra ID, not a domain name"
+            )
+        if not _GUID.match(client_id):
+            raise ValueError(
+                "the client id is the Application (client) ID from the app's Overview page "
+                "in Entra ID, a GUID"
+            )
+        if client_id.lower() == tenant.lower():
+            raise ValueError(
+                "the client id is the same as the directory (tenant) id; use the "
+                "Application (client) ID from the same Overview page"
+            )
+        if _GUID.match(client_secret.strip()):
+            raise ValueError(
+                "that looks like the client secret's Secret ID; copy its Value instead "
+                "(shown once, when the secret is made)"
+            )
+        return f"https://login.microsoftonline.com/{tenant.lower()}/v2.0"
+    if preset == "google":
+        if not client_id.endswith(".apps.googleusercontent.com"):
+            raise ValueError(
+                "a Google client id ends with .apps.googleusercontent.com; copy it from "
+                "the OAuth client in Google Cloud"
+            )
+        return "https://accounts.google.com"
+    if preset == "okta":
+        labels = host.split(".")
+        labels[0] = labels[0].removesuffix("-admin")
+        path = parts.path if parts.path.startswith("/oauth2/") else ""
+        return f"https://{'.'.join(labels)}{port}{path}".rstrip("/")
+    if preset == "keycloak":
+        realm = _KEYCLOAK_REALM.match(parts.path)
+        assert realm is not None
+        return f"https://{host}{port}{realm.group(0)}"
+    if preset == "adfs":
+        return f"https://{host}{port}/adfs"
+    return text
+
+
 @dataclass
 class OidcSettings:
     """An OpenID Connect provider: its issuer (discovery at
@@ -168,13 +290,16 @@ class OidcSettings:
     auto_create_users: bool = True
 
     def validate(self) -> None:
-        parts = urlsplit(self.issuer)
-        if parts.scheme != "https" or not parts.hostname:
-            raise ValueError("the issuer must be an https:// address")
-        if parts.query or parts.fragment:
-            raise ValueError("the issuer can't have a query or fragment")
+        """Checks the settings and puts the issuer in the form its
+        discovery document states (`normalize_oidc`)."""
+        self.issuer = normalize_oidc(self.issuer, self.client_id, self.client_secret)
+        self.client_id = self.client_id.strip()
         if "openid" not in self.scopes:
             raise ValueError("the scopes must include openid")
+        if oidc_preset(self.issuer) == "entra":
+            # Entra ID puts the person's details in the ID token; its
+            # userinfo endpoint is Microsoft Graph's.
+            self.id_token_mapping = True
 
     def body(self) -> dict[str, Any]:
         return {
@@ -304,6 +429,7 @@ def _summary(provider: dict, sign_in_url: str = "") -> dict[str, Any]:
         oidc = config.get("oidc") or {}
         details = {
             "issuer": oidc.get("issuer") or "",
+            "preset": oidc_preset(str(oidc.get("issuer") or "")),
             "client_id": oidc.get("clientId") or "",
             "scopes": list(oidc.get("scopes") or []),
             "id_token_mapping": bool(oidc.get("isIdTokenMapping")),
@@ -529,6 +655,66 @@ class OrgIdentity:
             return {"ok": False, "reason": _short(started) or "Zitadel couldn't reach it"}
         return {"ok": True, "sign_in_host": urlsplit(next_url).hostname or ""}
 
+    async def start_sign_in_test(self, idp_id: str, return_url: str) -> dict[str, Any]:
+        """Starts a real sign-in through the org's OIDC or SAML provider,
+        for the admin to finish in their browser. The provider sends them
+        back to `return_url` with the sign-in's id and token
+        (`sign_in_test_result`), or with an error. Nothing is created:
+        the sign-in isn't used to open a session."""
+        provider = await self._own_provider(idp_id)
+        kind = _KINDS.get(str(provider.get("type", "")))
+        if kind not in ("oidc", "saml"):
+            raise ValueError("only an OpenID Connect or SAML provider can be tried this way")
+        status, started = await self._call(
+            "POST",
+            "/v2/idp_intents",
+            {"idpId": idp_id, "urls": {"successUrl": return_url, "failureUrl": return_url}},
+            ok=(400, 412, 500, 502, 503),
+        )
+        auth_url = started.get("authUrl") if status < 400 else None
+        if isinstance(auth_url, str) and _web_address(auth_url):
+            return {"ok": True, "auth_url": auth_url}
+        form = (started.get("formData") or {}) if status < 400 else {}
+        if isinstance(form.get("url"), str) and _web_address(form["url"]):
+            fields = form.get("fields") or {}
+            return {
+                "ok": True,
+                "form_url": form["url"],
+                "form_fields": {str(k): str(v) for k, v in fields.items()},
+            }
+        return {"ok": False, "reason": _short(started) or "Zitadel couldn't reach it"}
+
+    async def sign_in_test_result(self, idp_id: str, intent_id: str, token: str) -> dict[str, Any]:
+        """What the provider said about the person who finished the sign-in
+        started by `start_sign_in_test`, and what's missing (an email
+        address, a name). Never a token."""
+        await self._own_provider(idp_id)
+        status, found = await self._call(
+            "POST",
+            f"/v2/idp_intents/{intent_id}",
+            {"idpIntentToken": token},
+            ok=(400, 403, 404, 412),
+        )
+        if status >= 400:
+            return {"ok": False, "reason": _short(found) or "the sign-in couldn't be read"}
+        info = found.get("idpInformation") or {}
+        if str(info.get("idpId", "")) != idp_id:
+            return {"ok": False, "reason": "that sign-in went through another provider"}
+        raw = _flat(info.get("rawInformation") or {})
+        email = _first(raw, *_EMAIL_CLAIMS, *(c.lower() for c in _EMAIL_CLAIMS))
+        display_name = _first(raw, *_NAME_CLAIMS, *(c.lower() for c in _NAME_CLAIMS))
+        missing = [name for name, value in (("email", email), ("name", display_name)) if not value]
+        return {
+            "ok": True,
+            "username": info.get("userName") or _first(raw, "preferred_username", "upn") or "",
+            "email": email,
+            "display_name": display_name,
+            # The SwarmForge user already linked to this person, if any
+            # (idpInformation.userId is their id at the provider).
+            "existing_user": bool(found.get("userId")),
+            "missing": missing,
+        }
+
     # --- sign-in settings ------------------------------------------------------------
 
     async def login(self) -> dict[str, Any]:
@@ -617,6 +803,52 @@ def _first(raw: dict, *keys: str) -> str:
         if isinstance(value, str) and value:
             return value
     return ""
+
+
+# Where providers put a person's email address and name: OIDC claims,
+# LDAP attributes, and SAML attributes by their usual names.
+_EMAIL_CLAIMS = (
+    "email",
+    "mail",
+    "emailaddress",
+    "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress",
+    "urn:oid:0.9.2342.19200300.100.1.3",
+)
+_NAME_CLAIMS = (
+    "name",
+    "displayName",
+    "displayname",
+    "http://schemas.microsoft.com/identity/claims/displayname",
+    "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name",
+    "urn:oid:2.16.840.1.113730.3.1.241",
+    "given_name",
+    "givenName",
+    "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/givenname",
+    "cn",
+)
+
+
+def _flat(raw: dict) -> dict:
+    """The claims, with nested ones (a SAML response's attributes) brought
+    to the top, and each also under its name in lower case; the first
+    one found under a name wins."""
+    out: dict[str, Any] = {}
+
+    def walk(node: dict, depth: int) -> None:
+        for name, value in node.items():
+            if isinstance(value, dict):
+                if depth < 3:
+                    walk(value, depth + 1)
+                continue
+            out.setdefault(str(name), value)
+            out.setdefault(str(name).lower(), value)
+
+    walk(raw, 0)
+    return out
+
+
+def _web_address(url: str) -> bool:
+    return urlsplit(url).scheme in ("https", "http") and bool(urlsplit(url).hostname)
 
 
 def _short(body: dict) -> str:

@@ -48,6 +48,8 @@ logs today.
 | 409 on members | The last admin can't be demoted or removed; the email belongs to another org's user; or the caller has no org |
 | 412 when editing a swarm | Someone changed it since you read it. Read it again and re-apply the edit |
 | 429 | Rate limit. Wait the `Retry-After` seconds; the limits are in chapter 8 |
+| 422 when connecting an OIDC provider | The issuer, client id or secret has a known mix-up, named in the answer (for Entra ID: a domain or `common` instead of the tenant id, the tenant id as the client id, the Secret ID instead of the Value). See [an organization's own sign-in](../deployment/org-sign-in.md#microsoft-entra-id) |
+| An organization's test sign-in fails | The page shows the provider's message and what it most likely means; Entra ID's `AADSTS` codes are listed in [the guide](../deployment/org-sign-in.md#microsoft-entra-id) |
 | 501 on `/v1/members` | The member-management token is missing. Re-run the installer (with `ZITADEL_SEED_PAT` on an older install); see [members](../deployment/members.md) |
 | 501 on part of `/v1/admin/*` | That part's service token (Zitadel or Grafana) is missing. Same fix; see [the admin API guide](../deployment/admin-api.md#the-service-accounts) |
 | 502 on `/v1/admin/*` | Zitadel, Grafana or Temporal refused or couldn't be reached; the message is that tool's own |

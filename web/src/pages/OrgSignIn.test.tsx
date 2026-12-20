@@ -1,6 +1,6 @@
 // The Sign-in page (an organization's own directory and providers) and
 // giving a role to people the directory created, against a mocked API.
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { resetConfigForTests } from "../lib/auth";
 import type { OrgIdentity } from "../lib/types";
@@ -86,7 +86,7 @@ describe("sign-in page", () => {
       },
     });
     renderAt("/sign-in");
-    await userEvent.click(await screen.findByRole("button", { name: "Check" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Quick check" }));
     expect(await screen.findByText(/org_sign_in\.internal_networks/)).toBeInTheDocument();
   });
 
@@ -105,24 +105,29 @@ describe("sign-in page", () => {
     mockApi({ ...SIGNED_IN, "/v1/org/identity": { ...IDENTITY, providers: [SAML] } });
     renderAt("/sign-in");
     expect(await screen.findByText("Uni SAML")).toBeInTheDocument();
-    expect(screen.getByText("SAML")).toBeInTheDocument();
+    expect(within(screen.getByText("Uni SAML").closest("li")!).getByText("SAML")).toBeInTheDocument();
     expect(screen.getByText("https://idp.uni.example/idp/shibboleth")).toBeInTheDocument();
     expect(screen.getByText("https://auth.example/idps/idp-3/saml/metadata")).toBeInTheDocument();
     expect(screen.getByText("https://auth.example/idps/idp-3/saml/acs")).toBeInTheDocument();
   });
 
-  it("connects a SAML provider from its metadata address", async () => {
+  it("connects a SAML provider from its metadata address, then shows what to register", async () => {
     const added = vi.fn();
     mockApi({
       ...SIGNED_IN,
       "/v1/org/identity": { ...IDENTITY, providers: [] },
       "/v1/org/identity/providers/saml": (_p: string, init?: RequestInit) => {
         added(body(init));
-        return { ...AD, kind: "saml", details: {} };
+        return {
+          ...AD,
+          name: "ADFS",
+          kind: "saml",
+          details: { sp_entity_id: "https://auth.example/idps/9/saml/metadata", sp_acs_url: "https://auth.example/idps/9/saml/acs" },
+        };
       },
     });
     renderAt("/sign-in");
-    await userEvent.click(await screen.findByRole("button", { name: "Connect a SAML provider" }));
+    await userEvent.click(await screen.findByRole("button", { name: /^SAML 2\.0/ }));
     await userEvent.type(screen.getByLabelText("Name"), "ADFS");
     await userEvent.type(screen.getByLabelText("Metadata address"), "https://adfs.acme.example/md.xml");
     await userEvent.selectOptions(screen.getByLabelText("Binding"), "post");
@@ -136,6 +141,8 @@ describe("sign-in page", () => {
       name_id_format: "persistent",
       auto_create_users: true,
     });
+    expect(await screen.findByText("https://auth.example/idps/9/saml/acs")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try signing in" })).toBeInTheDocument();
   });
 
   it("says when a SAML metadata address inside the network isn't allowed yet", async () => {
@@ -149,7 +156,7 @@ describe("sign-in page", () => {
         ),
     });
     renderAt("/sign-in");
-    await userEvent.click(await screen.findByRole("button", { name: "Connect a SAML provider" }));
+    await userEvent.click(await screen.findByRole("button", { name: /^SAML 2\.0/ }));
     await userEvent.type(screen.getByLabelText("Name"), "ADFS");
     await userEvent.type(screen.getByLabelText("Metadata address"), "https://10.20.0.15/md");
     await userEvent.click(screen.getByRole("button", { name: "Add" }));
@@ -177,7 +184,7 @@ describe("sign-in page", () => {
     expect(screen.getByLabelText("Their password")).toHaveValue("");
   });
 
-  it("connects an Active Directory", async () => {
+  it("connects an Active Directory from its domain name", async () => {
     const added = vi.fn();
     mockApi({
       ...SIGNED_IN,
@@ -189,22 +196,41 @@ describe("sign-in page", () => {
     });
     renderAt("/sign-in");
     expect(await screen.findByText(/No directory or provider yet/)).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Connect Active Directory or LDAP" }));
-    await userEvent.type(screen.getByLabelText("Name"), "Acme AD");
-    await userEvent.type(screen.getByLabelText("Servers"), "ldaps://dc1.acme.example:636");
-    await userEvent.type(screen.getByLabelText("Base DN to search"), "DC=acme,DC=example");
-    await userEvent.type(screen.getByLabelText("Service account"), "svc@acme.example");
+    await userEvent.click(screen.getByRole("button", { name: /^Active Directory/ }));
+    const dialog = screen.getByRole("dialog", { name: "Connect Active Directory" });
+    expect(dialog).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText("Domain name"), "acme.example");
+    expect(screen.getByLabelText("Servers")).toHaveValue("ldaps://acme.example:636");
+    expect(screen.getByLabelText("Base DN")).toHaveValue("DC=acme,DC=example");
+    expect(screen.getByLabelText("Service account")).toHaveValue("svc-swarmforge@acme.example");
+    // The service-account script names the domain.
+    expect(screen.getByText(/svc-swarmforge@acme\.example' `/)).toBeInTheDocument();
     await userEvent.type(screen.getByLabelText("Service account password"), "s3cret");
-    await userEvent.click(screen.getByRole("button", { name: "Add" }));
+    await userEvent.click(screen.getByRole("button", { name: "Connect" }));
     await waitFor(() => expect(added).toHaveBeenCalled());
     expect(added.mock.calls[0][0]).toMatchObject({
-      name: "Acme AD",
-      servers: ["ldaps://dc1.acme.example:636"],
-      bind_dn: "svc@acme.example",
+      name: "Active Directory",
+      servers: ["ldaps://acme.example:636"],
+      base_dn: "DC=acme,DC=example",
+      bind_dn: "svc-swarmforge@acme.example",
       bind_password: "s3cret",
-      user_filters: ["sAMAccountName", "mail"],
+      user_filters: ["sAMAccountName", "userPrincipalName", "mail"],
+      root_ca_pem: null,
       auto_create_users: true,
     });
+    // Then: try it with a person from the directory.
+    expect(await screen.findByText(/is connected and shows/)).toBeInTheDocument();
+    expect(screen.getByLabelText("User name in the directory")).toBeInTheDocument();
+  });
+
+  it("still offers the full LDAP form", async () => {
+    mockApi({ ...SIGNED_IN, "/v1/org/identity": { ...IDENTITY, providers: [] } });
+    renderAt("/sign-in");
+    await userEvent.click(await screen.findByRole("button", { name: /^OpenLDAP/ }));
+    await userEvent.click(screen.getByRole("button", { name: "The full form" }));
+    expect(screen.getByLabelText("User object classes")).toHaveValue("inetOrgPerson");
+    await userEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("shows why passwords can't be turned off yet", async () => {
