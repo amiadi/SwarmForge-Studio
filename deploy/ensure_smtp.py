@@ -149,6 +149,42 @@ def check_sender_policy(z: Zitadel, sender: str) -> None:
         )
 
 
+def send_test(z: Zitadel, settings: SmtpSettings, provider_id: str, test_to: str) -> bool:
+    """Has Zitadel send a test email through the saved provider. False
+    when this Zitadel can't; any other failure (a wrong password, say)
+    raises.
+
+    The test-by-id call (/email/smtp/{id}/_test) answers 501 on Zitadel
+    v4 (its handler is registered under another name), so on a 501 this
+    falls back to the call that takes the settings: given the provider's
+    id and no password, Zitadel uses the password it keeps."""
+    status, _ = z.request(
+        "POST",
+        f"/admin/v1/email/smtp/{provider_id}/_test",
+        {"receiverAddress": test_to},
+        ok=(501,),
+    )
+    if status != 501:
+        return True
+    body = settings.body(with_password=False)
+    status, _ = z.request(
+        "POST",
+        "/admin/v1/email/smtp/_test",
+        {
+            "senderAddress": body["senderAddress"],
+            "senderName": body["senderName"],
+            "tls": body["tls"],
+            "host": body["host"],
+            "user": body["user"],
+            "password": "",
+            "receiverAddress": test_to,
+            "id": provider_id,
+        },
+        ok=(501,),
+    )
+    return status != 501
+
+
 def ensure(z: Zitadel, settings: SmtpSettings, test_to: str | None = None) -> str:
     """Adds or updates the provider, tests it if asked, activates it.
     Returns its id."""
@@ -171,21 +207,13 @@ def ensure(z: Zitadel, settings: SmtpSettings, test_to: str | None = None) -> st
 
     if test_to:
         print(f"Sending a test email to {test_to}...")
-        status, _ = z.request(
-            "POST",
-            f"/admin/v1/email/smtp/{provider_id}/_test",
-            {"receiverAddress": test_to},
-            ok=(501,),
-        )
-        if status == 501:
-            # Some Zitadel versions don't implement the test call; any
-            # other failure (a wrong password, say) still stops here.
+        if send_test(z, settings, provider_id, test_to):
+            print("Test email sent.")
+        else:
             print(
                 "This Zitadel version can't send a test email (501), so the settings "
                 "weren't tested. Invite someone to check that email goes out."
             )
-        else:
-            print("Test email sent.")
 
     if existing and existing.get("state") == ACTIVE:
         print("It was already the active email provider.")
