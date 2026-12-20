@@ -194,3 +194,49 @@ def test_noninteractive_gmail_needs_the_password(monkeypatch):
     provided = {}
     questions.ask_email(ui, a, provided, {"smtp_password": "kept"})
     assert provided == {}
+
+
+# -- Grafana's own mail server: the backup path for alert email -------------------
+
+
+def test_grafana_gets_the_gmail_server_so_it_can_email_alerts(tmp_path):
+    a = answers(**GMAIL)
+    secrets = {**SECRETS, "smtp_password": "abcd efgh ijkl mnop"}
+    env = render.compose_env(a, secrets, STATE, tmp_path, IMAGES)
+    assert env["SWARMFORGE_GRAFANA_SMTP_ENABLED"] == "true"
+    assert env["SWARMFORGE_GRAFANA_SMTP_HOST"] == "smtp.gmail.com:465"
+    assert env["SWARMFORGE_GRAFANA_SMTP_USER"] == "me@gmail.com"
+    assert env["SWARMFORGE_GRAFANA_SMTP_PASSWORD"] == "abcd efgh ijkl mnop"
+    assert env["SWARMFORGE_GRAFANA_SMTP_FROM"] == "me@gmail.com"
+    render.env_file_text(env)  # a Gmail app password's spaces are fine
+
+    values = render.helm_values(answers(target="k3s", **GMAIL), STATE, IMAGES, secrets=secrets)
+    mail = values["observability"]["grafana"]["mail"]
+    assert mail == {
+        "enabled": True,
+        "host": "smtp.gmail.com:465",
+        "user": "me@gmail.com",
+        "from": "me@gmail.com",
+        "fromName": "SwarmForge Studio",
+    }
+    assert "password" not in str(mail)  # only in the Secret
+
+
+def test_a_relay_without_a_login_needs_no_password():
+    a = answers(email={"mode": "smtp", "host": "relay.internal:25", "sender": "alerts@example.com"})
+    smtp = mailserver.grafana_smtp(a, {})
+    assert smtp is not None
+    assert (smtp["host"], smtp["user"], smtp["password"]) == ("relay.internal:25", "", "")
+
+
+def test_no_mail_server_or_no_password_leaves_grafana_without_mail(tmp_path):
+    assert mailserver.grafana_smtp(answers(), SECRETS) is None
+    assert mailserver.grafana_smtp(answers(**GMAIL), {}) is None
+    env = render.compose_env(answers(), SECRETS, STATE, tmp_path, IMAGES)
+    assert env["SWARMFORGE_GRAFANA_SMTP_ENABLED"] == "false"
+    # A password an env file can't hold leaves Grafana without mail rather
+    # than stopping the install.
+    quoted = {**SECRETS, "smtp_password": "it's"}
+    env = render.compose_env(answers(**GMAIL), quoted, STATE, tmp_path, IMAGES)
+    assert env["SWARMFORGE_GRAFANA_SMTP_ENABLED"] == "false"
+    assert "SWARMFORGE_GRAFANA_SMTP_PASSWORD" not in env

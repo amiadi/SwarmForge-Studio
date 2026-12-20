@@ -39,10 +39,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.admin.common import AdminNotConfigured, UpstreamError
 from app.admin.grafana import configured as grafana_configured
 from app.admin.schemas import (
+    AlertMailSet,
+    AlertMailStatus,
     ComponentVersion,
     InstanceDomain,
     MailCheck,
     MailChecked,
+    MailUpdate,
     StatDay,
     StatModel,
     StatSpace,
@@ -55,6 +58,7 @@ from app.admin.schemas import (
     SystemVersions,
 )
 from app.admin.zitadel import admin_configured
+from app.api import alert_mail
 from app.api.auth import PERSONAL_ORG_PREFIX, AuthContext, require_system_admin
 from app.api.config import get_settings
 from app.api.db import get_session_factory
@@ -652,3 +656,78 @@ async def check_mail(
         },
     )
     return MailChecked(ok=error is None, sent=sent, error=error)
+
+
+# --- alert email that SwarmForge sends (app/api/alert_mail.py) -------------------------
+
+
+async def remember_system_mail(body: MailUpdate, user_id: str | None) -> None:
+    """Keeps a copy of the system mail server with its password, for alert
+    email, when PUT /v1/admin/mail saved one with a password (Zitadel never
+    gives it back). Best effort: system mail is saved either way."""
+    if not body.password:
+        return
+    try:
+        settings = _mail_settings(MailCheck(**body.model_dump()))
+        async with get_session_factory()() as session:
+            await alert_mail.save_smtp(session, settings, user_id)
+    except Exception:  # noqa: BLE001 - the page can still take the password
+        logger.warning("system mail: couldn't keep a copy for alert email")
+
+
+@router.put("/monitoring/mail", response_model=AlertMailStatus)
+async def set_alert_mail(
+    body: AlertMailSet, request: Request, user: AuthContext = Depends(_system_admin)
+) -> AlertMailStatus:
+    """Lets SwarmForge email alerts through the system mail server: its
+    settings come from Zitadel, the password from here, once. Signs in
+    (and sends a test email when asked) before keeping it."""
+    current = await admin_tools._read(admin_tools.zitadel_admin().mail)
+    if not current:
+        raise HTTPException(status_code=409, detail="set up system mail first (System mail page)")
+    check = MailCheck(
+        host=current["host"],
+        user=current.get("user") or None,
+        password=body.password,
+        sender_address=current["sender_address"],
+        sender_name=current.get("sender_name") or "SwarmForge Studio",
+        tls=bool(current.get("tls", True)),
+        send_to=body.send_to,
+    )
+    settings = _mail_settings(check)
+    sent, error = await asyncio.to_thread(_try_mail, settings, body.send_to)
+    await audit_user_action(
+        request,
+        user,
+        "admin.monitoring.mail_update",
+        outcome=OUTCOME_FAILURE if error else OUTCOME_SUCCESS,
+        resource_type="alert_mail",
+        details={
+            "host": f"{settings.smtp_host}:{settings.smtp_port}",
+            "sender": settings.from_address,
+            "test_to": body.send_to,
+            "error": error,
+        },
+    )
+    if error:
+        raise HTTPException(status_code=422, detail=f"couldn't sign in: {error}")
+    async with get_session_factory()() as session:
+        await alert_mail.save_smtp(session, settings, user.user_id)
+    return AlertMailStatus(
+        ready=True,
+        sender=settings.from_address,
+        host=f"{settings.smtp_host}:{settings.smtp_port}",
+        last_sent_at=None,
+        last_error=None,
+    )
+
+
+@router.delete("/monitoring/mail", status_code=204)
+async def forget_alert_mail(request: Request, user: AuthContext = Depends(_system_admin)) -> None:
+    """Forgets SwarmForge's copy of the mail server. Alerts it was emailing
+    stop until it's given again (Grafana shows the failed delivery)."""
+    async with get_session_factory()() as session:
+        await alert_mail.forget_smtp(session, user.user_id)
+    await audit_user_action(
+        request, user, "admin.monitoring.mail_forget", resource_type="alert_mail"
+    )

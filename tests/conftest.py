@@ -51,11 +51,14 @@ def _fresh_rate_limits():
 def _no_admin_integration_apps():
     """What a system admin set for the integration apps is kept per
     process; start each test without it."""
+    from app.api import alert_mail
     from app.integrations.config import forget_integration_apps
 
     forget_integration_apps()
+    alert_mail.forget()
     yield
     forget_integration_apps()
+    alert_mail.forget()
 
 
 @pytest_asyncio.fixture

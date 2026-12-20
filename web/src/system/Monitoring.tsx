@@ -3,13 +3,14 @@
 // and which fire, and who gets the alerts; each links into Grafana.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { api } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import type { Key } from "../lib/i18n";
 import { ErrorNote, Loading } from "../pages/common";
 import { TimeLine } from "./Chart";
 import { HealthBadge, SysHead } from "./common";
-import type { AdminOverview, AlertRecipients, AlertRule, MonitoringRead, Series } from "./types";
+import type { AdminOverview, AlertMailStatus, AlertRecipients, AlertRule, MonitoringRead, Series } from "./types";
 
 const CHARTS = ["runs_started", "runs_failed", "llm_tokens", "model_latency_p95", "api_requests", "api_errors"] as const;
 const RANGES: [number, Key][] = [
@@ -118,6 +119,98 @@ export function recipientsBody(
   };
 }
 
+/** How alerts are emailed: by SwarmForge through the system mail (set
+ * here, live), and by Grafana's own mail as the backup for the alert that
+ * says the API is down (set by the installer). */
+function AlertEmail({ current }: { current: AlertRecipients }) {
+  const { t, relative } = useI18n();
+  const client = useQueryClient();
+  const status = current.alert_mail;
+  const [open, setOpen] = useState(false);
+  const [password, setPassword] = useState("");
+  const [testTo, setTestTo] = useState("");
+  const save = useMutation({
+    mutationFn: () =>
+      api<AlertMailStatus>("/v1/admin/monitoring/mail", {
+        method: "PUT",
+        body: { password: password || null, send_to: testTo.trim() || null },
+      }),
+    onSuccess: () => {
+      setPassword("");
+      setOpen(false);
+      void client.invalidateQueries({ queryKey: ["admin-monitoring"] });
+    },
+  });
+  const ready = Boolean(status?.ready);
+  return (
+    <div className="mailpaths">
+      <div className={`step${ready ? "" : " paused"}`}>
+        <div className="row">
+          <strong className="grow">{t("amSwarm")}</strong>
+          <span className={`badge ${ready ? "ok" : "part"}`}>{ready ? t("amReady") : t("amNotReady")}</span>
+        </div>
+        <p className="muted small">{t("amSwarmAbout")}</p>
+        {ready && status && (
+          <p className="small">
+            {t("amFrom", { sender: status.sender ?? "", host: status.host ?? "" })}
+            {status.last_sent_at && <> · {t("amLastSent", { when: relative(status.last_sent_at) })}</>}
+          </p>
+        )}
+        {status?.last_error && (
+          <div className="fail">{t("amLastError", { error: status.last_error })}</div>
+        )}
+        {!open ? (
+          <div className="row">
+            <button type="button" className={`btn sm${ready ? "" : " pri"}`} onClick={() => setOpen(true)}>
+              {ready ? t("amChange") : t("amSetUp")}
+            </button>
+          </div>
+        ) : (
+          <form
+            className="mailform"
+            onSubmit={(e) => {
+              e.preventDefault();
+              save.mutate();
+            }}
+          >
+            <p className="hint">{t("amPasswordHint")}</p>
+            <div className="f2">
+              <div className="field">
+                <label htmlFor="am-pass">{t("amPassword")}</label>
+                <input id="am-pass" className="in ltr" dir="ltr" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+              </div>
+              <div className="field">
+                <label htmlFor="am-test">{t("amTestTo")}</label>
+                <input id="am-test" className="in ltr" dir="ltr" type="email" value={testTo} onChange={(e) => setTestTo(e.target.value)} />
+              </div>
+            </div>
+            <ErrorNote error={save.error} />
+            <div className="row">
+              <button className="btn pri" disabled={save.isPending}>
+                {t("amCheckSave")}
+              </button>
+              <button type="button" className="btn" onClick={() => setOpen(false)}>
+                {t("cancel")}
+              </button>
+              <Link className="lk" to="/system/mail">
+                {t("amMailPage")}
+              </Link>
+            </div>
+          </form>
+        )}
+      </div>
+      <div className={`step${current.email_enabled ? "" : " paused"}`}>
+        <div className="row">
+          <strong className="grow">{t("amGrafana")}</strong>
+          <span className={`badge ${current.email_enabled ? "ok" : "mut"}`}>{current.email_enabled ? t("amReady") : t("amNotReady")}</span>
+        </div>
+        <p className="muted small">{current.email_enabled ? t("amGrafanaOn") : t("amGrafanaOff")}</p>
+        {current.backup && <p className="small">{t("amBackupOn")}</p>}
+      </div>
+    </div>
+  );
+}
+
 function Recipients({ current }: { current: AlertRecipients }) {
   const { t, relative } = useI18n();
   const client = useQueryClient();
@@ -143,6 +236,7 @@ function Recipients({ current }: { current: AlertRecipients }) {
   return (
     <section className="panel recip" aria-labelledby="rec-title">
       <h2 id="rec-title">{t("recTitle")}</h2>
+      <AlertEmail current={current} />
       {!current.in_use && (
         <div className="note bad" role="status">
           <span className="grow">{t("recNone")}</span>
@@ -165,7 +259,8 @@ function Recipients({ current }: { current: AlertRecipients }) {
           <label htmlFor="rec-emails">{t("recEmails")}</label>
           <textarea id="rec-emails" className="in" dir="ltr" value={emails} onChange={(e) => setEmails(e.target.value)} />
           <p className="hint">{t("recEmailsHint")}</p>
-          {!current.email_enabled && <p className="hint">{t("recEmailOff")}</p>}
+          {!current.email_enabled && !current.alert_mail?.ready && <p className="hint">{t("recEmailOff")}</p>}
+          {current.via_swarmforge && <p className="hint">{t("amVia")}</p>}
         </div>
         <div className="f2">
           <div className="field">

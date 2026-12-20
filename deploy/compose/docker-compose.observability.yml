@@ -35,6 +35,9 @@ services:
       # keeps in <workdir>/admin-api/grafana.token (installer/adminapi.py).
       SWARMFORGE_GRAFANA_API_URL: http://grafana:3000
       SWARMFORGE_GRAFANA_TOKEN_PATH: /run/secrets/admin-api/grafana.token
+      # Grafana has the system mail server too (below), so it can email
+      # alerts by itself.
+      SWARMFORGE_GRAFANA_EMAIL_ENABLED: ${SWARMFORGE_GRAFANA_SMTP_ENABLED:-false}
 
   worker:
     environment:
@@ -136,6 +139,15 @@ services:
       GF_NEWS_NEWS_FEED_ENABLED: "false"
       GF_PLUGINS_PREINSTALL_DISABLED: "true"
       GF_PATHS_PROVISIONING: /etc/grafana/provisioning
+      # The system mail server, so Grafana can email alerts by itself, even
+      # while the API is down (installer/mailserver.py). Port 465 is TLS
+      # from the start; other ports upgrade with STARTTLS.
+      GF_SMTP_ENABLED: ${SWARMFORGE_GRAFANA_SMTP_ENABLED:-false}
+      GF_SMTP_HOST: ${SWARMFORGE_GRAFANA_SMTP_HOST:-}
+      GF_SMTP_USER: ${SWARMFORGE_GRAFANA_SMTP_USER:-}
+      GF_SMTP_PASSWORD: ${SWARMFORGE_GRAFANA_SMTP_PASSWORD:-}
+      GF_SMTP_FROM_ADDRESS: ${SWARMFORGE_GRAFANA_SMTP_FROM:-}
+      GF_SMTP_FROM_NAME: ${SWARMFORGE_GRAFANA_SMTP_FROM_NAME:-SwarmForge Studio}
     volumes:
       - type: bind
         source: ${SWARMFORGE_WORKDIR:?}/observability/grafana/provisioning

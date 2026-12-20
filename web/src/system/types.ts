@@ -140,6 +140,17 @@ export interface AlertRecipients {
   default_receiver: string | null;
   email_enabled: boolean;
   last_delivery: { at: string | null; error: string | null } | null;
+  via_swarmforge?: boolean;
+  backup?: boolean;
+  alert_mail?: AlertMailStatus | null;
+}
+
+export interface AlertMailStatus {
+  ready: boolean;
+  sender: string | null;
+  host: string | null;
+  last_sent_at: string | null;
+  last_error: string | null;
 }
 
 export interface MonitoringRead {

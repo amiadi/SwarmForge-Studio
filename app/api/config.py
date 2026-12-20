@@ -288,6 +288,9 @@ class Settings(BaseSettings):
     # Whether Grafana itself can send email (its SMTP is set up): only
     # then can alerts go to an email address.
     grafana_email_enabled: bool = False
+    # Where Grafana sends alerts for SwarmForge to email (app/api/alert_mail.py):
+    # this API, as Grafana reaches it inside the deployment.
+    alert_relay_url: str = "http://api:8000/v1/alerts/grafana"
     # The Temporal namespace runs live in.
     temporal_namespace: str = "default"
 

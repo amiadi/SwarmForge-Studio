@@ -144,6 +144,7 @@ def compose_env(
                 "SWARMFORGE_OBS_RETENTION": retention(answers),
             }
         )
+        env.update(grafana_mail_env(answers, secrets))
     env.update(sso_env(answers, secrets, state))
     if config.test_idp_enabled(answers):
         env.update(testidp.compose_env(answers, secrets))
@@ -152,6 +153,23 @@ def compose_env(
         if answers["dns"].get("bind_ip"):
             env["SWARMFORGE_DNS_BIND_IP"] = answers["dns"]["bind_ip"]
     return env
+
+
+def grafana_mail_env(answers: dict, secrets: dict) -> dict[str, str]:
+    """Grafana's own mail server (installer/mailserver.py), so it can email
+    alerts by itself. Left out when there's none, or when the password
+    has a quote or a line break, which an env file can't hold."""
+    smtp = mailserver.grafana_smtp(answers, secrets)
+    if smtp is None or any("'" in v or "\n" in v for v in smtp.values()):
+        return {"SWARMFORGE_GRAFANA_SMTP_ENABLED": "false"}
+    return {
+        "SWARMFORGE_GRAFANA_SMTP_ENABLED": "true",
+        "SWARMFORGE_GRAFANA_SMTP_HOST": smtp["host"],
+        "SWARMFORGE_GRAFANA_SMTP_USER": smtp["user"],
+        "SWARMFORGE_GRAFANA_SMTP_PASSWORD": smtp["password"],
+        "SWARMFORGE_GRAFANA_SMTP_FROM": smtp["from"],
+        "SWARMFORGE_GRAFANA_SMTP_FROM_NAME": smtp["from_name"],
+    }
 
 
 def sso_env(answers: dict, secrets: dict, state: dict) -> dict[str, str]:
@@ -361,6 +379,18 @@ def helm_values(
     if config.observability_enabled(answers):
         values["hosts"]["grafana"] = config.grafana_host(answers)
         values["observability"]["retention"] = retention(answers)
+        # Grafana's own mail server (installer/mailserver.py); its password
+        # is smtp-password in the Secret, never a Helm value.
+        smtp = mailserver.grafana_smtp(answers, secrets or {})
+        values["observability"]["grafana"] = {
+            "mail": {
+                "enabled": smtp is not None,
+                "host": smtp["host"] if smtp else "",
+                "user": smtp["user"] if smtp else "",
+                "from": smtp["from"] if smtp else "",
+                "fromName": smtp["from_name"] if smtp else "",
+            }
+        }
     values["sso"] = helm_sso(answers, secrets or {}, state)
     if values["sso"]["temporalUi"]:
         values["hosts"]["temporal"] = config.temporal_host(answers)

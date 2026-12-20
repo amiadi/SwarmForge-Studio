@@ -236,11 +236,24 @@ here. API: `GET/PUT /v1/admin/mail`, `POST /v1/admin/mail/check`,
   with how long each has fired, its severity and summary. **Pause** asks
   first (a paused rule reaches no one), **Resume** brings it back, and
   **Open in Grafana** opens that rule.
-- **Who gets alerts**: email addresses (one per line), a Slack incoming
-  webhook and any other webhook. A webhook that is set isn't shown; leave
-  its box empty to keep it, or tick **Remove**. The page says when alerts
-  reach no one, when the last delivery failed and why, and when Grafana
-  has no mail server (then email waits, while Slack and webhooks work).
+- **Who gets alerts**: first, how alert email goes out, two cards:
+  - **SwarmForge sends the emails**: through the system mail server,
+    managed here with no restart. **Set up with the system mail's
+    password** asks for that password once (Zitadel never gives it back;
+    the server and sender come from System mail), signs in, can send a
+    test email, and keeps it encrypted. It shows the sender, when the
+    last alert email went out, or why it didn't. Saving system mail with
+    a password sets this up too.
+  - **Grafana sends by itself (backup)**: on once the installer has
+    given Grafana the system mail server (on its next run after system
+    mail is set). With both on, the alert that the API is down also goes
+    straight from Grafana, since SwarmForge can't send that one.
+
+  Then email addresses (one per line), a Slack incoming webhook and any
+  other webhook. A webhook that is set isn't shown; leave its box empty
+  to keep it, or tick **Remove**. The page says when alerts reach no one,
+  when the last delivery failed and why, and when there's no way to email
+  yet (then Slack and webhooks work meanwhile). More in chapter 9.
 
 The overview's alert items and Grafana's health card lead here. Changes
 are written to the audit log (`admin.monitoring.*`). More in chapter 9.

@@ -139,6 +139,9 @@ spec:
               value: http://grafana:3000
             - name: SWARMFORGE_GRAFANA_TOKEN_PATH
               value: /run/secrets/admin-api/grafana/token
+            # Grafana has a mail server of its own, so it can email alerts.
+            - name: SWARMFORGE_GRAFANA_EMAIL_ENABLED
+              value: {{ (.Values.observability.grafana.mail).enabled | default false | quote }}
             {{- end }}
             {{- include "swarmforge.telemetryEnv" . | nindent 12 }}
           ports:

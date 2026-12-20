@@ -581,3 +581,28 @@ class ApiKey(Base):
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class AlertMail(Base):
+    """Alert email that SwarmForge sends itself (migration 0019,
+    app/api/alert_mail.py): Grafana hands each alert to this API, which
+    emails it through the system mail server. One row (id 1).
+
+    `encrypted_smtp` is the system mail server with its password, as JSON,
+    encrypted like every stored secret: Zitadel keeps its own copy but
+    never gives the password back. `encrypted_token` is what Grafana
+    sends to prove an alert is from it. `recipients` are the addresses;
+    alerts never choose them. `integration_uid` is the Grafana contact
+    point integration that calls this API."""
+
+    __tablename__ = "alert_mail"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    encrypted_smtp: Mapped[str | None] = mapped_column(Text, default=None)
+    encrypted_token: Mapped[str | None] = mapped_column(Text, default=None)
+    recipients: Mapped[list[str]] = mapped_column(JSON, default=list)
+    integration_uid: Mapped[str | None] = mapped_column(String(100), default=None)
+    last_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    last_error: Mapped[str | None] = mapped_column(Text, default=None)
+    updated_by: Mapped[str | None] = mapped_column(String(255), default=None)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

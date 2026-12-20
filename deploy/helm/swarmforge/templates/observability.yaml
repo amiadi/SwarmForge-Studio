@@ -323,6 +323,28 @@ spec:
               value: "false"
             - name: GF_PLUGINS_PREINSTALL_DISABLED
               value: "true"
+            {{- with $obs.grafana.mail }}
+            {{- if .enabled }}
+            # The system mail server, so Grafana can email alerts by itself.
+            - name: GF_SMTP_ENABLED
+              value: "true"
+            - name: GF_SMTP_HOST
+              value: {{ .host | quote }}
+            - name: GF_SMTP_USER
+              value: {{ .user | quote }}
+            {{- if .user }}
+            - name: GF_SMTP_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.secrets.existingSecret }}
+                  key: smtp-password
+            {{- end }}
+            - name: GF_SMTP_FROM_ADDRESS
+              value: {{ .from | quote }}
+            - name: GF_SMTP_FROM_NAME
+              value: {{ .fromName | quote }}
+            {{- end }}
+            {{- end }}
             {{- if include "swarmforge.ssoGrafana" . }}
             {{- $grafanaURL := include "swarmforge.publicURL" (dict "root" . "host" .Values.hosts.grafana) }}
             # One sign-in through Zitadel (docs/deployment/sso.md): only
