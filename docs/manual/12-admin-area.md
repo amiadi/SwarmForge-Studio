@@ -2,15 +2,13 @@
 
 **Status: in progress (stage 4).** The system area is built into the
 same web interface as chapter 11, at `<api>/app/system`, and replaces
-the old `/admin/deployment` page. Written so far: admin mode, the
+the old `/admin/deployment` page: admin mode, the search's actions, the
 system overview (what needs attention, the health of every part, the
-installation's use), organizations, monitoring, workflows,
-system mail, and installation and versions. Sign-in and identity and
-system administrators come in the next part of stage 4; they are listed in the menu as **Soon** until
-then, and are marked **TBD** below. Until they are done, system
-administrators use the system admin API for them
-([admin-api.md](../deployment/admin-api.md), chapter 10) and each tool's
-own console, linked from the overview.
+installation's use), organizations, sign-in and identity, system
+administrators, system mail, monitoring, workflows, and installation and
+versions. What is still to come is marked **TBD** below. Everything here
+is also in the system admin API ([admin-api.md](../deployment/admin-api.md),
+chapter 10), and each tool's own console is linked from the overview.
 
 The goal: system administrators run the whole installation (Zitadel,
 Temporal, Grafana and the rest) from the same interface everyone else
@@ -130,14 +128,54 @@ browser here):
 
 ## Sign-in and identity
 
-*TBD (next part of stage 4).* Sign-in methods, MFA, passkeys, Google
-and Microsoft sign-in, with a guided setup like the organization's
-identity providers (chapter 11). Until then: chapter 6 and the API.
+`/app/system/identity`: how everyone signs in, for the whole
+installation (Zitadel's default rules). An organization that set its
+own rules on its sign-in page (chapter 11) isn't affected.
+
+- **Ways to sign in**, each a switch with one line on what it does:
+  password sign-in, passkeys, require two-step sign-in, sign-in with
+  Google or Microsoft, self-registration on Zitadel's page (not
+  SwarmForge's own sign-up), and hiding "Forgot password". A change is
+  saved at once; requiring two-step sign-in, opening self-registration
+  and turning off passwords ask first. Turning off password sign-in is
+  refused while nobody could sign in another way.
+- **Sign-in providers**: the ones there are, each with **Remove** (asks
+  first). **Add a provider** has two cards:
+  - **Google**: the steps in Google Cloud Console (consent screen, OAuth
+    client of type Web application), the redirect URI to paste with a
+    copy button, and a button to Google's Credentials page.
+  - **Microsoft**: the steps in the Entra admin center (new app
+    registration, the Web redirect URI to paste, which ids to copy, and
+    the client secret's **Value**, not its id), and **Who may sign in**:
+    any work or school account, only my organization (with its tenant
+    ID), work and personal, or personal only.
+  - **Create a user at their first sign-in**: off, only people already
+    invited can link their account; on, anyone the provider accepts gets
+    a user with no role until an admin gives one.
+  A provider added here goes on the sign-in page at once; try it in a
+  private window. The secret goes to Zitadel and is never shown again.
+
+API: `/v1/admin/identity`, `/v1/admin/identity/login`,
+`/v1/admin/identity/providers` (chapter 6). Changes are written to the
+audit log (`admin.identity.*`), without secrets.
 
 ## System administrators
 
-*TBD (next part of stage 4).* Granting and taking back the role. Until
-then: `POST /v1/admin/system-admins` (chapter 6).
+`/app/system/admins`: who runs the whole installation, each with
+whether they can also get into Grafana and Temporal.
+
+- **Add a system administrator** by email: the person must be a user of
+  the platform org. They get the admin mode switch at their next sign-in,
+  and Grafana and Temporal access at once.
+- **Take back the role** asks first, and closes their Grafana and
+  Temporal access too. Your own role can only be taken back by another
+  system administrator, and the last one can't be removed.
+- **Line up tools access**: for when a role was changed directly in
+  Zitadel; gives or takes Grafana and Temporal access to match. The
+  server also does this on a timer.
+
+API: `/v1/admin/system-admins` (chapter 6), audited as
+`admin.system_admin.*`.
 
 ## System mail
 

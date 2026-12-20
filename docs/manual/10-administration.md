@@ -61,6 +61,8 @@ goes to the audit log without secrets.
 
 ### The daily look
 
+In the web interface, admin mode's **System overview** (chapter 12)
+shows all of this, with the installation's use. Through the API,
 `GET /v1/admin/overview` shows Zitadel, Grafana, Temporal and the
 database at a glance, what needs attention, and links to each tool's
 own console. `./install.sh status` on the host gives the same health

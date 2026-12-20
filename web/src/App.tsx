@@ -25,9 +25,11 @@ import { OrgSignIn } from "./pages/OrgSignIn";
 import { SignUp, useSignupInfo } from "./pages/SignUp";
 import { ToolPolicy } from "./pages/ToolPolicy";
 import { Layout } from "./shell/Layout";
+import { SystemAdmins } from "./system/Admins";
 import { SystemOnly } from "./system/common";
 import { SystemDeploymentPage } from "./system/Deployment";
 import { SystemOrgsPage } from "./system/Orgs";
+import { SystemIdentity } from "./system/Identity";
 import { SystemMail } from "./system/Mail";
 import { SystemMonitoring } from "./system/Monitoring";
 import { SystemOverview } from "./system/Overview";
@@ -247,6 +249,8 @@ export function AppRoutes() {
         <Route path="audit" element={<OrgAdmin><Audit /></OrgAdmin>} />
         <Route path="system" element={<SystemOnly><SystemOverview /></SystemOnly>} />
         <Route path="system/orgs" element={<SystemOnly><SystemOrgsPage /></SystemOnly>} />
+        <Route path="system/identity" element={<SystemOnly><SystemIdentity /></SystemOnly>} />
+        <Route path="system/admins" element={<SystemOnly><SystemAdmins /></SystemOnly>} />
         <Route path="system/mail" element={<SystemOnly><SystemMail /></SystemOnly>} />
         <Route path="system/monitoring" element={<SystemOnly><SystemMonitoring /></SystemOnly>} />
         <Route path="system/workflows" element={<SystemOnly><SystemWorkflows /></SystemOnly>} />

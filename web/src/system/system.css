@@ -90,3 +90,9 @@
 .guide .note { margin: 8px 0; background: var(--ptb); color: var(--ptt); border-color: transparent; }
 .copyline { display: flex; gap: 6px; align-items: center; margin-top: 6px; }
 .copyline code { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; word-break: break-all; }
+input.switch { appearance: none; width: 40px; height: 24px; border-radius: 999px; background: var(--edge); position: relative; cursor: pointer; flex: none; margin: 0; }
+input.switch::after { content: ""; position: absolute; top: 3px; inset-inline-start: 3px; width: 18px; height: 18px; border-radius: 50%; background: var(--panel); transition: inset-inline-start 0.15s; }
+input.switch:checked { background: var(--acc); }
+input.switch:checked::after { inset-inline-start: 19px; }
+input.switch:disabled { opacity: 0.5; }
+@media (forced-colors: active) { input.switch { appearance: auto; width: auto; height: auto; } input.switch::after { display: none; } }

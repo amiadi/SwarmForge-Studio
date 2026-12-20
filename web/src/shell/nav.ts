@@ -31,7 +31,8 @@ export const NAV: NavItem[] = [
   // The system area: shown only to system admins, and only in admin mode.
   { to: "/system", label: "sysNavOverview", icon: "pulse", group: "system", systemOnly: true },
   { to: "/system/orgs", label: "sysNavOrgs", icon: "building", group: "system", systemOnly: true },
-  { to: "/system/identity", label: "sysNavIdentity", icon: "lock", group: "system", systemOnly: true, soon: true },
+  { to: "/system/identity", label: "sysNavIdentity", icon: "lock", group: "system", systemOnly: true },
+  { to: "/system/admins", label: "sysNavAdmins", icon: "shield", group: "system", systemOnly: true },
   { to: "/system/mail", label: "sysNavMail", icon: "mail", group: "system", systemOnly: true },
   { to: "/system/monitoring", label: "sysNavMonitoring", icon: "chart", group: "system", systemOnly: true },
   { to: "/system/workflows", label: "sysNavWorkflows", icon: "flow", group: "system", systemOnly: true },
