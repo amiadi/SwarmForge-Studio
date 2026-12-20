@@ -36,11 +36,13 @@ from sqlalchemy import select, text
 
 from app.admin.common import AdminConflict, AdminNotConfigured, AdminNotFound, UpstreamError
 from app.admin.grafana import SERIES, GrafanaAdmin
+from app.admin.grafana import Relay as GrafanaRelay
 from app.admin.grafana import configured as grafana_configured
 from app.admin.schemas import (
     ActivityAction,
     AdminConsoles,
     AdminOverview,
+    AlertMailStatus,
     AlertPause,
     AlertPaused,
     AlertRecipients,
@@ -78,10 +80,11 @@ from app.admin.schemas import (
 )
 from app.admin.temporal import TemporalAdmin
 from app.admin.zitadel import MailSettings, ZitadelAdmin, admin_configured
+from app.api import alert_mail
 from app.api.auth import AuthContext, require_system_admin
 from app.api.config import Settings, get_settings
 from app.api.db import get_session_factory
-from app.api.models import Run, Schedule, SwarmDefinition
+from app.api.models import AlertMail, Run, Schedule, SwarmDefinition
 from app.api.ratelimit import limit_api_requests
 from app.security.audit import OUTCOME_DENIED, OUTCOME_FAILURE, audit_user_action
 
@@ -509,6 +512,11 @@ async def set_mail(
         resource_type="mail",
         details={"host": mail.host, "sender": mail.sender_address, "password_set": bool(password)},
     )
+    # Alert email (app/api/alert_mail.py) goes through the same server, and
+    # Zitadel never gives the password back: keep a copy now.
+    from app.api.routers.admin_system import remember_system_mail
+
+    await remember_system_mail(body, user.user_id)
     return MailRead(**current)
 
 
@@ -544,6 +552,32 @@ async def disable_mail(request: Request, user: AuthContext = Depends(_system_adm
 # --- monitoring --------------------------------------------------------------------------
 
 
+async def _alert_mail() -> tuple[alert_mail.Relay, AlertMailStatus]:
+    """SwarmForge's own alert email: what's kept, and its state."""
+    async with get_session_factory()() as session:
+        relay = await alert_mail.read(session)
+        found = await session.get(AlertMail, 1)
+    smtp = relay.smtp
+    return relay, AlertMailStatus(
+        ready=smtp is not None,
+        sender=smtp.from_address if smtp else None,
+        host=f"{smtp.smtp_host}:{smtp.smtp_port}" if smtp else None,
+        last_sent_at=found.last_sent_at if found else None,
+        last_error=found.last_error if found else None,
+    )
+
+
+def _with_relay(
+    recipients: dict[str, Any], relay: alert_mail.Relay, status: AlertMailStatus
+) -> AlertRecipients:
+    result = dict(recipients)
+    result.pop("relay_uid", None)
+    if result.get("via_swarmforge"):
+        # SwarmForge keeps the addresses; Grafana only knows its endpoint.
+        result["emails"] = list(relay.recipients)
+    return AlertRecipients(**result, alert_mail=status)
+
+
 @router.get("/monitoring", response_model=MonitoringRead)
 async def get_monitoring(user: AuthContext = Depends(_system_admin)) -> MonitoringRead:
     if not grafana_configured(get_settings()):
@@ -551,12 +585,13 @@ async def get_monitoring(user: AuthContext = Depends(_system_admin)) -> Monitori
     grafana = grafana_admin()
     health = await _read(grafana.health)
     alerts = await _read(grafana.alerts)
-    recipients = await _read(grafana.recipients)
+    relay, status = await _alert_mail()
+    recipients = await _read(lambda: grafana.recipients(relay.integration_uid))
     return MonitoringRead(
         configured=True,
         health=MonitoringHealth.model_validate(health),
         alerts=[AlertRule.model_validate(alert) for alert in alerts],
-        recipients=AlertRecipients(**recipients),
+        recipients=_with_relay(recipients, relay, status),
     )
 
 
@@ -565,6 +600,15 @@ async def set_recipients(
     body: AlertRecipientsUpdate, request: Request, user: AuthContext = Depends(_system_admin)
 ) -> AlertRecipients:
     grafana = grafana_admin()
+    relay, status = await _alert_mail()
+    target = None
+    if body.emails and relay.smtp is not None:
+        # SwarmForge emails them: Grafana calls its endpoint with a token.
+        async with get_session_factory()() as session:
+            token = await alert_mail.token(session)
+        target = GrafanaRelay(
+            url=get_settings().alert_relay_url, token=token, uid=relay.integration_uid
+        )
     result = await _change(
         request,
         user,
@@ -575,15 +619,25 @@ async def set_recipients(
             body.webhook_url,
             keep_slack=body.keep_slack,
             keep_webhook=body.keep_webhook,
+            relay=target,
         ),
         resource_type="alert_recipients",
         details={
             "emails": list(body.emails),
             "slack_webhook": bool(body.slack_webhook_url) or body.keep_slack,
             "webhook": bool(body.webhook_url) or body.keep_webhook,
+            "emails_via": "swarmforge" if target else ("grafana" if body.emails else None),
         },
     )
-    return AlertRecipients(**result)
+    async with get_session_factory()() as session:
+        await alert_mail.set_recipients(
+            session,
+            list(body.emails) if result.get("via_swarmforge") else [],
+            result.get("relay_uid"),
+            user.user_id,
+        )
+        relay = await alert_mail.read(session)
+    return _with_relay(result, relay, status)
 
 
 @router.post("/monitoring/alerts/{uid}/pause", response_model=AlertPaused)

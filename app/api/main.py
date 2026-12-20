@@ -25,7 +25,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from temporalio.client import Client
 
-from app.api import api_key_owners, signup, signup_guard
+from app.api import alert_mail, api_key_owners, signup, signup_guard
 from app.api import api_keys as api_key_store
 from app.api.auth import (
     SYSTEM_ADMIN_ROLE,
@@ -156,6 +156,7 @@ app.include_router(deployment.router)
 app.include_router(admin.router)
 app.include_router(admin_system.router)
 app.include_router(admin_integrations.router)
+app.include_router(alert_mail.router)
 app.include_router(me_router.router)
 app.include_router(account.router)
 app.include_router(signup_router.router)

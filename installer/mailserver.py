@@ -87,3 +87,37 @@ def mark_applied(answers: dict, secrets: dict, state: dict, action: str) -> None
     else:
         state["email"] = {"active": False}
         secrets.pop("smtp_password_applied", None)
+
+
+GMAIL_SMTP = "smtp.gmail.com:465"
+
+
+def grafana_smtp(answers: dict, secrets: dict) -> dict[str, str] | None:
+    """Grafana's own mail server: the same one Zitadel sends with, so
+    Grafana can email alerts by itself, even while the API is down (the
+    admin area's backup path, docs/manual/09-monitoring.md). None when no
+    mail server is set, or a login has no password to go with it."""
+    if not wanted(answers):
+        return None
+    email = answers.get("email") or {}
+    password = secrets.get("smtp_password") or ""
+    if email.get("mode") == "gmail":
+        if not password:
+            return None
+        return {
+            "host": GMAIL_SMTP,
+            "user": email["address"],
+            "password": password,
+            "from": email["address"],
+            "from_name": email.get("sender_name") or "SwarmForge Studio",
+        }
+    user = email.get("user") or ""
+    if user and not password:
+        return None
+    return {
+        "host": email["host"],
+        "user": user,
+        "password": password if user else "",
+        "from": email["sender"],
+        "from_name": email.get("sender_name") or "SwarmForge Studio",
+    }
