@@ -465,6 +465,33 @@ class LdapTestResult(BaseModel):
     existing_user: bool | None = None
 
 
+class SignInTestStart(BaseModel):
+    ok: bool
+    reason: str | None = None
+    # Where to send the admin's browser: an address (OIDC, SAML redirect)
+    # or a form to post (SAML POST binding).
+    auth_url: str | None = None
+    form_url: str | None = None
+    form_fields: dict[str, str] | None = None
+
+
+class SignInTestFinish(_Strict):
+    # What the sign-in service added to the return address.
+    intent_id: str = Field(min_length=1, max_length=200, pattern=r"^[A-Za-z0-9_-]+$")
+    token: str = Field(min_length=1, max_length=4000)
+
+
+class SignInTestResult(BaseModel):
+    ok: bool
+    reason: str | None = None
+    username: str | None = None
+    email: str | None = None
+    display_name: str | None = None
+    existing_user: bool | None = None
+    # What the provider didn't send: "email", "name".
+    missing: list[str] = []
+
+
 class OidcCheckResult(BaseModel):
     ok: bool
     reason: str | None = None

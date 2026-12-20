@@ -451,6 +451,24 @@ export interface LdapTestResult {
   existing_user: boolean | null;
 }
 
+export interface SignInTestStart {
+  ok: boolean;
+  reason: string | null;
+  auth_url: string | null;
+  form_url: string | null;
+  form_fields: Record<string, string> | null;
+}
+
+export interface SignInTestResult {
+  ok: boolean;
+  reason: string | null;
+  username: string | null;
+  email: string | null;
+  display_name: string | null;
+  existing_user: boolean | null;
+  missing: string[];
+}
+
 export interface OidcCheckResult {
   ok: boolean;
   reason: string | null;

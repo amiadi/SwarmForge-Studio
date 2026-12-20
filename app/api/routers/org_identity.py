@@ -15,6 +15,11 @@ Zitadel (app/admin/org_identity.py), always for the caller's own org.
 - `POST /v1/org/identity/providers/{id}/test`: LDAP, sign in as a
   person from the directory (nothing is created); OIDC and SAML, check
   that the sign-in service can start a sign-in there.
+- `POST /v1/org/identity/providers/{id}/sign-in-test`: OIDC and SAML,
+  start a real sign-in for the admin to finish in their browser; it comes
+  back to `/app/sign-in?idp_test={id}` with the sign-in's id and token,
+  which `POST .../sign-in-test/result` turns into what the provider said
+  about the person (email, name) and what's missing. Nothing is created.
 - `DELETE /v1/org/identity/providers/{id}`.
 - `PATCH /v1/org/identity/login`: password sign-in, external sign-in,
   required second factor. `DELETE /v1/org/identity/login`: back to the
@@ -49,6 +54,9 @@ from app.admin.schemas import (
     OrgLoginSettingsUpdate,
     SamlProviderCreate,
     SharedIdentityProvider,
+    SignInTestFinish,
+    SignInTestResult,
+    SignInTestStart,
 )
 from app.admin.zitadel import admin_configured
 from app.api.auth import (
@@ -238,6 +246,49 @@ async def test_provider(
         details={"kind": "redirect"},
     )
     return OidcCheckResult(**checked)
+
+
+def _test_return_url(request: Request, idp_id: str) -> str:
+    return str(request.base_url).rstrip("/") + f"/app/sign-in?idp_test={idp_id}"
+
+
+@router.post("/providers/{idp_id}/sign-in-test", response_model=SignInTestStart)
+async def start_sign_in_test(
+    request: Request,
+    idp_id: str = Depends(_provider_id),
+    user: AuthContext = Depends(_org_admin_signed_in),
+) -> SignInTestStart:
+    identity = org_identity(user.org_id)
+    started = await _change(
+        request,
+        user,
+        "org.identity.provider_test",
+        lambda: identity.start_sign_in_test(idp_id, _test_return_url(request, idp_id)),
+        resource_type="identity_provider",
+        resource_id=idp_id,
+        details={"kind": "sign_in", "step": "start"},
+    )
+    return SignInTestStart(**started)
+
+
+@router.post("/providers/{idp_id}/sign-in-test/result", response_model=SignInTestResult)
+async def finish_sign_in_test(
+    body: SignInTestFinish,
+    request: Request,
+    idp_id: str = Depends(_provider_id),
+    user: AuthContext = Depends(_org_admin_signed_in),
+) -> SignInTestResult:
+    identity = org_identity(user.org_id)
+    result = await _change(
+        request,
+        user,
+        "org.identity.provider_test",
+        lambda: identity.sign_in_test_result(idp_id, body.intent_id, body.token),
+        resource_type="identity_provider",
+        resource_id=idp_id,
+        details={"kind": "sign_in", "step": "result"},
+    )
+    return SignInTestResult(**result)
 
 
 @router.delete("/providers/{idp_id}", status_code=204)
