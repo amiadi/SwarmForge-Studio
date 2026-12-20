@@ -97,7 +97,7 @@ describe("system administrators", () => {
     const calls: string[] = [];
     mockApi({
       ...ROOT,
-      "/v1/admin/system-admins": (path: string, init?: RequestInit) => {
+      "/v1/admin/system-admins": (_path: string, init?: RequestInit) => {
         if (init?.method === "POST") {
           calls.push(`grant ${JSON.parse(String(init.body)).email}`);
           return { user_id: "u3", changed: true };
