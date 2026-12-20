@@ -344,22 +344,24 @@ async def organizations(user: AuthContext = Depends(_system_admin)) -> SystemOrg
     since = datetime.now(timezone.utc) - timedelta(days=30)
     failed = case((Run.status == RunStatus.failed, 1), else_=0)
     async with get_session_factory()() as session:
-        swarms = dict(
-            (
+        swarms: dict[str, int] = {
+            org_id: int(n)
+            for org_id, n in (
                 await session.execute(
                     select(SwarmDefinition.org_id, func.count()).group_by(SwarmDefinition.org_id)
                 )
             ).all()
-        )
-        schedules = dict(
-            (
+        }
+        schedules: dict[str, int] = {
+            org_id: int(n)
+            for org_id, n in (
                 await session.execute(
                     select(Schedule.org_id, func.count())
                     .where(Schedule.enabled.is_(True))
                     .group_by(Schedule.org_id)
                 )
             ).all()
-        )
+        }
         runs = {
             r[0]: (int(r[1]), int(r[2] or 0))
             for r in (
@@ -370,13 +372,14 @@ async def organizations(user: AuthContext = Depends(_system_admin)) -> SystemOrg
                 )
             ).all()
         }
-        last_run = dict(
-            (
+        last_run: dict[str, datetime | None] = {
+            org_id: stamp
+            for org_id, stamp in (
                 await session.execute(
                     select(Run.org_id, func.max(Run.created_at)).group_by(Run.org_id)
                 )
             ).all()
-        )
+        }
         use = {
             r[0]: (_tokens(r), float(r[3] or 0))
             for r in (
