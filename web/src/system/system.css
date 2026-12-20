@@ -96,3 +96,11 @@ input.switch:checked { background: var(--acc); }
 input.switch:checked::after { inset-inline-start: 19px; }
 input.switch:disabled { opacity: 0.5; }
 @media (forced-colors: active) { input.switch { appearance: auto; width: auto; height: auto; } input.switch::after { display: none; } }
+/* Tables scroll sideways on a narrow screen instead of squeezing their
+   text into a column one word wide; headings stay on one line. */
+.system .scroll > table { min-width: 560px; }
+.system th { white-space: nowrap; }
+.system .tableview .scroll > table { min-width: 0; }
+.guide, .mailform, .setup form { min-width: 0; line-height: 1.6; }
+.guide li { overflow-wrap: anywhere; }
+.copyline code { word-break: normal; overflow-wrap: anywhere; }
