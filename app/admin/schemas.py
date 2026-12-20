@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -216,6 +217,23 @@ class AlertDelivery(BaseModel):
     error: str | None
 
 
+class AlertMailStatus(BaseModel):
+    # SwarmForge has the system mail server with its password.
+    ready: bool
+    sender: str | None
+    host: str | None
+    last_sent_at: datetime | None
+    last_error: str | None
+
+
+class AlertMailSet(_Strict):
+    """PUT /v1/admin/monitoring/mail: the system mail's password, once, so
+    SwarmForge can email alerts through it. With `send_to`, a test email."""
+
+    password: str | None = Field(default=None, max_length=500)
+    send_to: EmailStr | None = None
+
+
 class AlertRecipients(BaseModel):
     emails: list[str]
     slack_webhook_set: bool
@@ -225,6 +243,12 @@ class AlertRecipients(BaseModel):
     default_receiver: str | None
     email_enabled: bool
     last_delivery: AlertDelivery | None
+    # SwarmForge emails the alerts through the system mail server
+    # (app/api/alert_mail.py); `backup`: Grafana's own mail also sends the
+    # API-down alert.
+    via_swarmforge: bool = False
+    backup: bool = False
+    alert_mail: AlertMailStatus | None = None
 
 
 class MonitoringRead(BaseModel):

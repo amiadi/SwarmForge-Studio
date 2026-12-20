@@ -87,7 +87,32 @@ describe("monitoring", () => {
     expect(within(screen.getByText("Disk").closest("li")!).getByText("Paused")).toBeInTheDocument();
     await userEvent.click(within(firing).getByRole("button", { name: "Pause" }));
     await waitFor(() => expect(paused).toEqual([{ paused: true }]));
-    expect(screen.getByText(/Grafana has no mail server/)).toBeInTheDocument();
+    expect(screen.getByText(/There's no way to email alerts yet/)).toBeInTheDocument();
+    expect(screen.getByText(/The installer gives Grafana the system mail/)).toBeInTheDocument();
+  });
+
+  it("lets SwarmForge email alerts with the system mail's password, once", async () => {
+    const sent: unknown[] = [];
+    mockApi({
+      ...ROOT,
+      "/v1/admin/monitoring": MONITORING,
+      "/v1/admin/monitoring/series/runs_started": series("runs_started"),
+      "/v1/admin/monitoring/series/runs_failed": series("runs_failed"),
+      "/v1/admin/monitoring/series/llm_tokens": series("llm_tokens"),
+      "/v1/admin/monitoring/series/model_latency_p95": series("x"),
+      "/v1/admin/monitoring/series/api_requests": series("api_requests"),
+      "/v1/admin/monitoring/series/api_errors": series("api_errors"),
+      "/v1/admin/monitoring/mail": (_p: string, init?: RequestInit) => {
+        sent.push(JSON.parse(String(init?.body)));
+        return { ready: true, sender: "alerts@gmail.com", host: "smtp.gmail.com:465", last_sent_at: null, last_error: null };
+      },
+    });
+    renderAt("/system/monitoring");
+    await userEvent.click(await screen.findByRole("button", { name: "Set up with the system mail's password" }));
+    await userEvent.type(screen.getByLabelText(/System mail password/), "abcd efgh");
+    await userEvent.type(screen.getByLabelText(/Send a test email to/), "me@example.com");
+    await userEvent.click(screen.getByRole("button", { name: "Check and save" }));
+    await waitFor(() => expect(sent).toEqual([{ password: "abcd efgh", send_to: "me@example.com" }]));
   });
 
   it("keeps a webhook that is set unless asked to remove it", () => {

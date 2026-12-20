@@ -13,13 +13,20 @@ observability/grafana-alerts.yml) go to Grafana's default notification
 policy. `set_recipients` keeps one contact point named
 "SwarmForge alert recipients", with one integration per email list,
 Slack webhook or plain webhook, and points the default policy at it.
-Grafana can email only when its own mail server is set up
-(`SWARMFORGE_GRAFANA_EMAIL_ENABLED`); Slack and webhooks always work.
+Emails go one of two ways. When a system admin gave SwarmForge the
+system mail server (app/api/alert_mail.py), the contact point gets a
+webhook to SwarmForge's own API, which emails each alert through it: set
+from the page, live. Otherwise Grafana emails them itself, when the
+installer gave it a mail server (`SWARMFORGE_GRAFANA_EMAIL_ENABLED`).
+With both, Grafana's own mail is the backup for the one alert that
+SwarmForge can't send, "API: no metrics arriving": a second contact
+point and a route for it. Slack and webhooks always work.
 """
 
 from __future__ import annotations
 
 import time
+from dataclasses import dataclass
 from typing import Any
 
 import httpx
@@ -35,6 +42,10 @@ from app.api.config import Settings
 
 SERVICE = "Grafana"
 CONTACT_POINT = "SwarmForge alert recipients"
+BACKUP_POINT = "SwarmForge alert backup (Grafana mail)"
+# The alert SwarmForge can't email when its API is the thing that's down.
+API_DOWN_ALERT = "API: no metrics arriving"
+RELAY_PATH = "/v1/alerts/grafana"
 ALERT_FOLDER = "SwarmForge"
 DATASOURCES = ("prometheus", "loki", "tempo")
 _TIMEOUT = 15.0
@@ -74,6 +85,40 @@ SERIES: dict[str, tuple[str, str]] = {
         'sum(rate(swarmforge_tool_call_duration_seconds_count{outcome="timeout"}[5m])) * 60',
     ),
 }
+
+
+@dataclass(frozen=True)
+class Relay:
+    """SwarmForge's own alert email endpoint, as Grafana calls it."""
+
+    url: str
+    token: str
+    # The contact point integration that calls it, when there is one.
+    uid: str | None = None
+
+
+def _is_relay(point: dict, relay_uid: str | None) -> bool:
+    if point.get("type") != "webhook":
+        return False
+    if relay_uid and point.get("uid") == relay_uid:
+        return True
+    return str((point.get("settings") or {}).get("url", "")).rstrip("/").endswith(RELAY_PATH)
+
+
+def _addresses(settings: dict) -> list[str]:
+    return [
+        a.strip()
+        for a in str(settings.get("addresses", "")).replace(",", ";").split(";")
+        if a.strip()
+    ]
+
+
+def _backup_route(route: dict) -> bool:
+    """One of the two routes set_recipients adds for the API-down alert."""
+    matchers = route.get("object_matchers") or []
+    return route.get("receiver") in (BACKUP_POINT, CONTACT_POINT) and matchers == [
+        ["alertname", "=", API_DOWN_ALERT]
+    ]
 
 
 def configured(settings: Settings) -> bool:
@@ -203,23 +248,23 @@ class GrafanaAdmin:
         _, points = await self._call("GET", "/api/v1/provisioning/contact-points")
         return list(points or [])
 
-    async def recipients(self) -> dict[str, Any]:
-        mine = [p for p in await self._contact_points() if p.get("name") == CONTACT_POINT]
+    async def recipients(self, relay_uid: str | None = None) -> dict[str, Any]:
+        points = await self._contact_points()
+        mine = [p for p in points if p.get("name") == CONTACT_POINT]
         emails: list[str] = []
-        slack = webhook = False
+        slack = webhook = relay = False
         for point in mine:
             kind = point.get("type")
             settings = point.get("settings") or {}
             if kind == "email":
-                emails += [
-                    a.strip()
-                    for a in str(settings.get("addresses", "")).replace(",", ";").split(";")
-                    if a.strip()
-                ]
+                emails += _addresses(settings)
             elif kind == "slack":
                 slack = True
+            elif _is_relay(point, relay_uid):
+                relay = True
             elif kind == "webhook":
                 webhook = True
+        backup = any(p.get("name") == BACKUP_POINT for p in points)
         _, policy = await self._call("GET", "/api/v1/provisioning/policies")
         receiver = (policy or {}).get("receiver")
         delivery = await self._delivery()
@@ -232,6 +277,10 @@ class GrafanaAdmin:
             "default_receiver": receiver,
             "email_enabled": self.settings.grafana_email_enabled,
             "last_delivery": delivery,
+            # SwarmForge emails the alerts (app/api/alert_mail.py).
+            "via_swarmforge": relay,
+            # Grafana's own mail sends the API-down alert too.
+            "backup": backup,
         }
 
     async def _delivery(self) -> dict[str, Any] | None:
@@ -265,13 +314,19 @@ class GrafanaAdmin:
         *,
         keep_slack: bool = False,
         keep_webhook: bool = False,
+        relay: Relay | None = None,
     ) -> dict[str, Any]:
         """Replaces who gets the alerts. A webhook given as None is
-        removed unless `keep_*` says to leave the one already set."""
-        if emails and not self.settings.grafana_email_enabled:
+        removed unless `keep_*` says to leave the one already set. Emails
+        go through `relay` (SwarmForge) when given, else Grafana's own
+        mail. Returns recipients() plus `relay_uid`, the integration that
+        calls SwarmForge (None when emails don't go that way)."""
+        grafana_mail = self.settings.grafana_email_enabled
+        if emails and relay is None and not grafana_mail:
             raise ValueError(
-                "Grafana has no mail server, so it can't email alerts; use a Slack webhook or "
-                "a webhook, or set up Grafana's mail (SWARMFORGE_GRAFANA_EMAIL_ENABLED)"
+                "alerts can't be emailed yet: give the system mail's password on this page "
+                "so SwarmForge sends them, or have the installer give Grafana the system mail; "
+                "Slack and webhooks work meanwhile"
             )
         if (
             not emails
@@ -280,47 +335,114 @@ class GrafanaAdmin:
             and not (keep_slack or keep_webhook)
         ):
             raise ValueError("give at least one recipient")
-        existing = [p for p in await self._contact_points() if p.get("name") == CONTACT_POINT]
-        by_type: dict[str, dict] = {}
+        points = await self._contact_points()
+        existing = [p for p in points if p.get("name") == CONTACT_POINT]
+        by_kind: dict[str, dict] = {}
         for point in existing:
-            by_type.setdefault(str(point.get("type")), point)
+            kind = "relay" if _is_relay(point, relay.uid if relay else None) else point.get("type")
+            by_kind.setdefault(str(kind), point)
 
-        wanted: dict[str, dict | None] = {
-            "email": {"addresses": ";".join(emails), "singleEmail": False} if emails else None,
-            "slack": {"url": slack_webhook_url} if slack_webhook_url else None,
-            "webhook": {"url": webhook_url} if webhook_url else None,
+        via_relay = bool(emails) and relay is not None
+        wanted: dict[str, tuple[str, dict] | None] = {
+            "email": ("email", {"addresses": ";".join(emails), "singleEmail": False})
+            if emails and not via_relay
+            else None,
+            "relay": (
+                "webhook",
+                {
+                    "url": relay.url,
+                    "httpMethod": "POST",
+                    "authorization_scheme": "Bearer",
+                    "authorization_credentials": relay.token,
+                },
+            )
+            if via_relay and relay is not None
+            else None,
+            "slack": ("slack", {"url": slack_webhook_url}) if slack_webhook_url else None,
+            "webhook": ("webhook", {"url": webhook_url}) if webhook_url else None,
         }
-        if keep_slack and not slack_webhook_url and "slack" in by_type:
+        if keep_slack and not slack_webhook_url and "slack" in by_kind:
             wanted.pop("slack")
-        if keep_webhook and not webhook_url and "webhook" in by_type:
+        if keep_webhook and not webhook_url and "webhook" in by_kind:
             wanted.pop("webhook")
 
         # Add before removing, so the contact point never disappears.
-        for kind, settings in wanted.items():
-            if settings is None:
+        relay_uid: str | None = None
+        for kind, spec in wanted.items():
+            if spec is None:
                 continue
-            body = {"name": CONTACT_POINT, "type": kind, "settings": settings}
-            current = by_type.get(kind)
+            body = {"name": CONTACT_POINT, "type": spec[0], "settings": spec[1]}
+            current = by_kind.get(kind)
             if current:
                 await self._call(
                     "PUT", f"/api/v1/provisioning/contact-points/{current['uid']}", body
                 )
+                uid = current.get("uid")
             else:
-                await self._call("POST", "/api/v1/provisioning/contact-points", body)
+                _, made = await self._call("POST", "/api/v1/provisioning/contact-points", body)
+                uid = (made or {}).get("uid")
+            if kind == "relay":
+                relay_uid = str(uid) if uid else None
+
+        backup = via_relay and grafana_mail
+        await self._backup(points, emails if backup else [])
 
         _, policy = await self._call("GET", "/api/v1/provisioning/policies")
         policy = dict(policy or {})
-        if policy.get("receiver") != CONTACT_POINT:
+        changed = policy.get("receiver") != CONTACT_POINT
+        if changed:
             policy["receiver"] = CONTACT_POINT
             policy.setdefault("group_by", ["grafana_folder", "alertname"])
+        routes = [r for r in policy.get("routes") or [] if not _backup_route(r)]
+        if backup:
+            # The API-down alert to both: Grafana's own mail (works while
+            # the API is down) and the usual recipients (Slack, webhooks).
+            match = [["alertname", "=", API_DOWN_ALERT]]
+            routes = [
+                {"receiver": BACKUP_POINT, "object_matchers": match, "continue": True},
+                {"receiver": CONTACT_POINT, "object_matchers": match},
+                *routes,
+            ]
+        if changed or routes != list(policy.get("routes") or []):
+            policy["routes"] = routes
             await self._call("PUT", "/api/v1/provisioning/policies", policy)
 
-        for kind, settings in wanted.items():
-            if settings is None and kind in by_type:
+        for kind, spec in wanted.items():
+            if spec is None and kind in by_kind:
                 await self._call(
-                    "DELETE", f"/api/v1/provisioning/contact-points/{by_type[kind]['uid']}"
+                    "DELETE", f"/api/v1/provisioning/contact-points/{by_kind[kind]['uid']}"
                 )
-        return await self.recipients()
+        result = await self.recipients(relay_uid)
+        result["relay_uid"] = relay_uid
+        return result
+
+    async def _backup(self, points: list[dict], emails: list[str]) -> None:
+        """The backup contact point: Grafana's own mail, to `emails`, or
+        none when empty. The route to it is set by the caller."""
+        current = [p for p in points if p.get("name") == BACKUP_POINT]
+        if emails:
+            body = {
+                "name": BACKUP_POINT,
+                "type": "email",
+                "settings": {"addresses": ";".join(emails), "singleEmail": False},
+            }
+            if current:
+                await self._call(
+                    "PUT", f"/api/v1/provisioning/contact-points/{current[0]['uid']}", body
+                )
+            else:
+                await self._call("POST", "/api/v1/provisioning/contact-points", body)
+            return
+        if current:
+            # The policy may still point at it: drop the route first.
+            _, policy = await self._call("GET", "/api/v1/provisioning/policies")
+            policy = dict(policy or {})
+            routes = [r for r in policy.get("routes") or [] if not _backup_route(r)]
+            if routes != list(policy.get("routes") or []):
+                policy["routes"] = routes
+                await self._call("PUT", "/api/v1/provisioning/policies", policy)
+            for point in current:
+                await self._call("DELETE", f"/api/v1/provisioning/contact-points/{point['uid']}")
 
     # --- charts ---------------------------------------------------------------
 

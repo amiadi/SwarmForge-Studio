@@ -287,6 +287,17 @@ observability:
       limits: {memory: 2Gi}
   grafana:
     storageSize: 1Gi
+    # Grafana's own mail server, so it can email alerts by itself, even
+    # while the API is down. ./install.sh fills it from the system mail
+    # (the `email` answers). The password is smtp-password in
+    # secrets.existingSecret. host is host:port; 465 is TLS from the
+    # start, other ports upgrade with STARTTLS.
+    mail:
+      enabled: false
+      host: ""
+      user: ""
+      from: ""
+      fromName: SwarmForge Studio
     resources:
       requests: {cpu: 50m, memory: 128Mi}
       limits: {memory: 512Mi}

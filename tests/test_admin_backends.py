@@ -551,6 +551,62 @@ async def test_email_recipients_need_grafana_mail(grafana):
 
 
 @pytest.mark.asyncio
+async def test_swarmforge_emails_with_grafana_mail_as_the_backup(grafana):
+    from app.admin.grafana import API_DOWN_ALERT, BACKUP_POINT, Relay
+
+    fake, admin = grafana
+    relay = Relay(url="http://api:8000/v1/alerts/grafana", token="tok")
+    result = await admin.set_recipients(
+        ["ops@example.com"], "https://hooks.slack.com/services/x", None, relay=relay
+    )
+    mine = [p for p in fake.points.values() if p["name"] == CONTACT_POINT]
+    assert sorted(p["type"] for p in mine) == ["slack", "webhook"]  # no Grafana email here
+    hook = next(p for p in mine if p["type"] == "webhook")
+    assert hook["settings"]["url"] == relay.url
+    assert hook["settings"]["authorization_credentials"] == "tok"
+    assert result["relay_uid"] == hook["uid"]
+    assert result["via_swarmforge"] is True and result["webhook_set"] is False
+    assert result["backup"] is True
+    backup = [p for p in fake.points.values() if p["name"] == BACKUP_POINT]
+    assert backup[0]["type"] == "email"
+    assert backup[0]["settings"]["addresses"] == "ops@example.com"
+    # The API-down alert goes both ways; everything else the usual way.
+    match = [["alertname", "=", API_DOWN_ALERT]]
+    assert fake.policy["routes"][:2] == [
+        {"receiver": BACKUP_POINT, "object_matchers": match, "continue": True},
+        {"receiver": CONTACT_POINT, "object_matchers": match},
+    ]
+
+    # Again: nothing doubles up.
+    await admin.set_recipients(
+        ["ops@example.com"], None, None, keep_slack=True, relay=Relay(relay.url, "tok", hook["uid"])
+    )
+    assert len([p for p in fake.points.values() if p["name"] == BACKUP_POINT]) == 1
+    assert len(fake.policy["routes"]) == 2
+
+    # Emails off: the relay, the backup and its routes go; Slack stays.
+    result = await admin.set_recipients([], None, None, keep_slack=True)
+    assert [p["type"] for p in fake.points.values() if p["name"] == CONTACT_POINT] == ["slack"]
+    assert not [p for p in fake.points.values() if p["name"] == BACKUP_POINT]
+    assert fake.policy["routes"] == []
+    assert result["via_swarmforge"] is False and result["backup"] is False
+
+
+@pytest.mark.asyncio
+async def test_swarmforge_emails_alone_without_grafana_mail(grafana):
+    from app.admin.grafana import BACKUP_POINT, Relay
+
+    fake, admin = grafana
+    admin.settings = admin.settings.model_copy(update={"grafana_email_enabled": False})
+    result = await admin.set_recipients(
+        ["ops@example.com"], None, None, relay=Relay("http://api:8000/v1/alerts/grafana", "t")
+    )
+    assert result["via_swarmforge"] is True and result["backup"] is False
+    assert not [p for p in fake.points.values() if p["name"] == BACKUP_POINT]
+    assert not fake.policy.get("routes")
+
+
+@pytest.mark.asyncio
 async def test_series_drops_points_that_arent_numbers(grafana):
     _, admin = grafana
     series = await admin.series("runs_started", minutes=10, step_seconds=15)

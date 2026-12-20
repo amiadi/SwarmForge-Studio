@@ -252,9 +252,10 @@ def test_kubernetes_secret_has_every_key_the_chart_reads():
         used |= set(
             re.findall(r"secretKeyRef:\s*\n\s*name:[^\n]*\n\s*key:\s*([\w-]+)", path.read_text())
         )
-    # With the system tools' sign-in set up (the chart's `sso`) and the
-    # test identity providers on (the chart's `testIdp`).
-    secrets = dict(SSO_SECRETS)
+    # With the system tools' sign-in set up (the chart's `sso`), the test
+    # identity providers on (the chart's `testIdp`) and a mail server
+    # (smtp-password, which Grafana reads when it has mail).
+    secrets = {**SSO_SECRETS, "smtp_password": "x"}
     testidp.ensure_secrets(secrets)
     a = answers(target="k3s", test_idp={"enabled": True})
     secret = render.kubernetes_secret(a, secrets, "swarmforge")
@@ -495,7 +496,10 @@ def test_prometheus_finds_the_worker_on_each_target():
 
 def test_helm_values_for_observability():
     values = render.helm_values(answers(target="k3s"), STATE, IMAGES)
-    assert values["observability"] == {"enabled": True, "retention": "336h"}
+    assert values["observability"]["enabled"] is True
+    assert values["observability"]["retention"] == "336h"
+    # No mail server in these answers: Grafana gets none either.
+    assert values["observability"]["grafana"]["mail"]["enabled"] is False
     assert values["hosts"]["grafana"] == "grafana.swarmforge.internal"
     off = render.helm_values(answers(target="k3s", observability={"enabled": False}), STATE, IMAGES)
     assert off["observability"] == {"enabled": False}
