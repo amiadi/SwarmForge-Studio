@@ -71,8 +71,10 @@ export function mailBody(provider: Provider, form: MailForm): Record<string, unk
 
 export function guessProvider(mail: MailRead | null): Provider {
   if (!mail) return "gmail";
-  if (mail.host.startsWith("smtp.gmail.com")) return "gmail";
-  if (mail.host.startsWith("smtp.office365.com")) return "m365";
+  // The host name alone, without its port: only a card to open is chosen here.
+  const name = mail.host.replace(/:\d+$/, "").toLowerCase();
+  if (name === "smtp.gmail.com") return "gmail";
+  if (name === "smtp.office365.com") return "m365";
   return "smtp";
 }
 

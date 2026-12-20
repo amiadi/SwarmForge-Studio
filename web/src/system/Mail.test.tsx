@@ -43,6 +43,7 @@ describe("system mail", () => {
     expect(guessProvider(null)).toBe("gmail");
     expect(guessProvider({ host: "smtp.office365.com:587" } as never)).toBe("m365");
     expect(guessProvider({ host: "mail.acme:587" } as never)).toBe("smtp");
+    expect(guessProvider({ host: "smtp.gmail.com.evil.example:587" } as never)).toBe("smtp");
   });
 
   it("says when nothing is set, walks through Gmail, checks, sends a test and saves", async () => {
