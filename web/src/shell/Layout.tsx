@@ -335,7 +335,7 @@ export function Layout() {
           {t("find")}
         </button>
       </nav>
-      {palette && <Palette items={items} onClose={() => setPalette(false)} />}
+      {palette && <Palette items={items} onClose={() => setPalette(false)} adminMode={inAdminMode} onAdminMode={setAdminMode} />}
     </div>
   );
 }

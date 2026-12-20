@@ -41,6 +41,18 @@ behind one switch:
 - It is remembered on this browser only, and changes only what the
   interface shows: every API call still checks the role.
 
+## Search and actions (Ctrl+K)
+
+The search (⌘K on a Mac, Ctrl+K elsewhere, or **Search** in the menu)
+finds pages and swarms, and also offers actions, by what you may do:
+everyone gets **New run** (with edit rights), **Switch to** each other
+space, dark or light theme and the other language; an org admin gets
+**Invite someone to the organization**; a system administrator gets
+**Enter** or **Leave system admin mode** and the system's tasks: check
+the system's health, all organizations, who gets alerts, workflows
+running now, failed workflows, set up system mail, add an address, and
+installation versions. Choosing a system task turns admin mode on.
+
 ## Overview
 
 `/app/system`. Top to bottom, in the order an administrator needs it:
