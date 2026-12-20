@@ -12,7 +12,14 @@ import pytest
 from sqlalchemy import select
 
 from app.admin.common import AdminConflict, AdminNotFound, UpstreamError
-from app.admin.org_identity import LdapSettings, OidcSettings, OrgIdentity, SamlSettings
+from app.admin.org_identity import (
+    LdapSettings,
+    OidcSettings,
+    OrgIdentity,
+    SamlSettings,
+    normalize_oidc,
+    oidc_preset,
+)
 from app.admin.zitadel import ZitadelAdmin
 from app.api.config import Settings
 from app.api.routers import org_identity as org_identity_router
@@ -253,9 +260,13 @@ class FakeZitadel:
                 200, json={"authUrl": "https://keycloak.example.com/realms/acme/auth?x=1"}
             )
         if path.startswith("/v2/idp_intents/"):
-            intent = self.intents[path.rsplit("/", 1)[1]]
-            assert body["idpIntentToken"] == "tok"
-            return httpx.Response(200, json={"idpInformation": intent})
+            intent = self.intents.get(path.rsplit("/", 1)[1])
+            if intent is None or body["idpIntentToken"] != "tok":
+                return httpx.Response(404, json={"message": "Errors.Intent.NotFound"})
+            out: dict = {"idpInformation": intent}
+            if intent.get("linkedUser"):
+                out["userId"] = intent["linkedUser"]
+            return httpx.Response(200, json=out)
         return httpx.Response(404, json={"message": f"unexpected {method} {path}"})
 
 
@@ -564,6 +575,7 @@ class FakeOrgIdentity:
         return "idp1"
 
     async def add_oidc(self, oidc):
+        oidc.validate()
         self.added.append(oidc)
         return "idp1"
 
@@ -583,6 +595,20 @@ class FakeOrgIdentity:
     async def check_redirect(self, idp_id, return_url):
         self.return_url = return_url
         return {"ok": True, "sign_in_host": "idp.example.com"}
+
+    async def start_sign_in_test(self, idp_id, return_url):
+        self.test_return = return_url
+        return {"ok": True, "auth_url": "https://idp.example.com/auth"}
+
+    async def sign_in_test_result(self, idp_id, intent_id, token):
+        return {
+            "ok": True,
+            "username": "dana",
+            "email": "dana@acme.example",
+            "display_name": "Dana",
+            "existing_user": False,
+            "missing": [],
+        }
 
     async def update_login(self, changes, *, caller_id):
         self.login_changes.append((changes, caller_id))
@@ -764,3 +790,221 @@ async def test_login_change_names_the_caller_and_refusals_are_409(
     assert sorted(e.outcome for e in events) == ["denied", "success"]
     assert (await api_client.patch("/v1/org/identity/login", json={})).status_code == 422
     assert (await api_client.delete("/v1/org/identity/login")).status_code == 200
+
+
+# --- guided setup: issuers as admins paste them, and a real test sign-in -------------
+
+TENANT = "8f2e1c4a-1b2c-4d5e-8f90-123456789abc"
+APP = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+
+
+@pytest.mark.parametrize(
+    "pasted",
+    [
+        f"https://login.microsoftonline.com/{TENANT}/v2.0",
+        f"https://login.microsoftonline.com/{TENANT}/v2.0/",
+        f"https://login.microsoftonline.com/{TENANT}/v2.0/.well-known/openid-configuration",
+        f"https://login.microsoftonline.com/{TENANT}",
+        f"https://login.microsoftonline.com/{TENANT}/.well-known/openid-configuration",
+        f"https://sts.windows.net/{TENANT}/",
+        f"  https://login.microsoftonline.com/{TENANT.upper()}/oauth2/v2.0/authorize ",
+    ],
+)
+def test_entra_issuers_become_the_v2_one(pasted):
+    expected = f"https://login.microsoftonline.com/{TENANT}/v2.0"
+    assert normalize_oidc(pasted, APP, "s3cr3t~value") == expected
+
+
+@pytest.mark.parametrize(
+    "issuer,client_id,secret,message",
+    [
+        ("https://login.microsoftonline.com/common/v2.0", APP, "v", "any Microsoft account"),
+        ("https://login.microsoftonline.com/organizations/v2.0", APP, "v", "any Microsoft"),
+        ("https://login.microsoftonline.com/contoso.com/v2.0", APP, "v", "not a domain"),
+        (f"https://login.microsoftonline.com/{TENANT}/v2.0", TENANT, "v", "same as the directory"),
+        (f"https://login.microsoftonline.com/{TENANT}/v2.0", "swarmforge", "v", "a GUID"),
+        (f"https://login.microsoftonline.com/{TENANT}/v2.0", APP, APP.upper(), "Secret ID"),
+    ],
+)
+def test_entra_mistakes_are_named(issuer, client_id, secret, message):
+    with pytest.raises(ValueError, match=message):
+        normalize_oidc(issuer, client_id, secret)
+
+
+@pytest.mark.parametrize(
+    "pasted,expected",
+    [
+        ("https://accounts.google.com/.well-known/openid-configuration", "https://accounts.google.com"),
+        ("https://acme-admin.okta.com/", "https://acme.okta.com"),
+        ("https://acme.okta.com/oauth2/default/.well-known/openid-configuration", "https://acme.okta.com/oauth2/default"),
+        ("https://sso.acme.com/realms/acme/protocol/openid-connect/auth", "https://sso.acme.com/realms/acme"),
+        ("https://sso.acme.com:8443/auth/realms/acme/", "https://sso.acme.com:8443/auth/realms/acme"),
+        ("https://adfs.acme.com/adfs/.well-known/openid-configuration", "https://adfs.acme.com/adfs"),
+        ("https://idp.acme.com/oidc/", "https://idp.acme.com/oidc"),
+    ],
+)
+def test_other_issuers_are_tidied(pasted, expected):
+    client = "123-abc.apps.googleusercontent.com" if "google" in pasted else "swarmforge"
+    assert normalize_oidc(pasted, client, "secret") == expected
+
+
+def test_a_google_client_id_is_checked():
+    with pytest.raises(ValueError, match="apps.googleusercontent.com"):
+        normalize_oidc("https://accounts.google.com", "swarmforge", "secret")
+
+
+@pytest.mark.parametrize(
+    "issuer,preset",
+    [
+        (f"https://login.microsoftonline.com/{TENANT}/v2.0", "entra"),
+        ("https://accounts.google.com", "google"),
+        ("https://acme.okta.com", "okta"),
+        ("https://sso.acme.com/realms/acme", "keycloak"),
+        ("https://adfs.acme.com/adfs", "adfs"),
+        ("https://idp.acme.com", ""),
+    ],
+)
+def test_presets_are_recognised(issuer, preset):
+    assert oidc_preset(issuer) == preset
+
+
+@pytest.mark.asyncio
+async def test_entra_is_added_with_the_v2_issuer_and_id_token_mapping(identity, fake):
+    await identity.add_oidc(
+        OidcSettings(
+            name="Microsoft",
+            issuer=f"https://login.microsoftonline.com/{TENANT}/v2.0/.well-known/openid-configuration",
+            client_id=APP,
+            client_secret="s3cr3t~value",
+        )
+    )
+    body = next(b for m, p, b in fake.calls if p == "/management/v1/idps/generic_oidc")
+    assert body["issuer"] == f"https://login.microsoftonline.com/{TENANT}/v2.0"
+    assert body["isIdTokenMapping"] is True
+    [provider] = await identity.providers()
+    assert provider["details"]["preset"] == "entra"
+
+
+def _finish_sign_in(fake, idp_id, raw, linked=None):
+    intent_id = fake._id("intent")
+    fake.intents[intent_id] = {
+        "idpId": idp_id,
+        "userName": "dana@acme.example",
+        "rawInformation": raw,
+        "oauth": {"accessToken": "at-secret", "idToken": "id-secret"},
+        "linkedUser": linked,
+    }
+    return intent_id
+
+
+@pytest.mark.asyncio
+async def test_a_real_sign_in_test(identity, fake):
+    idp_id = await identity.add_oidc(_oidc())
+    started = await identity.start_sign_in_test(idp_id, "https://api.example.com/app/sign-in")
+    assert started == {"ok": True, "auth_url": "https://keycloak.example.com/realms/acme/auth?x=1"}
+    start = next(b for m, p, b in fake.calls if p == "/v2/idp_intents")
+    assert start["urls"]["successUrl"] == start["urls"]["failureUrl"]
+
+    intent = _finish_sign_in(fake, idp_id, {"email": "dana@acme.example", "name": "Dana"})
+    result = await identity.sign_in_test_result(idp_id, intent, "tok")
+    assert result == {
+        "ok": True,
+        "username": "dana@acme.example",
+        "email": "dana@acme.example",
+        "display_name": "Dana",
+        "existing_user": False,
+        "missing": [],
+    }
+    assert "secret" not in json.dumps(result)
+
+
+@pytest.mark.asyncio
+async def test_a_sign_in_without_an_email_says_so(identity, fake):
+    idp_id = await identity.add_oidc(_oidc())
+    intent = _finish_sign_in(fake, idp_id, {"preferred_username": "dana@acme.example"}, "u-1")
+    result = await identity.sign_in_test_result(idp_id, intent, "tok")
+    assert result["ok"] is True and result["missing"] == ["email", "name"]
+    assert result["existing_user"] is True
+
+
+@pytest.mark.asyncio
+async def test_saml_attributes_are_read(identity, fake):
+    idp_id = await identity.add_saml(_saml())
+    claims = "http://schemas.xmlsoap.org/ws/2005/05/identity/claims"
+    raw = {
+        "id": "G-1234",
+        "Response": {
+            "Attributes": {
+                f"{claims}/EmailAddress": ["d@acme.example"],
+                "http://schemas.microsoft.com/identity/claims/displayname": ["Dana D"],
+            }
+        },
+    }
+    intent = _finish_sign_in(fake, idp_id, raw)
+    result = await identity.sign_in_test_result(idp_id, intent, "tok")
+    assert result["email"] == "d@acme.example" and result["display_name"] == "Dana D"
+
+
+@pytest.mark.asyncio
+async def test_a_sign_in_through_another_provider_or_a_bad_token_isnt_accepted(identity, fake):
+    first = await identity.add_oidc(_oidc("One"))
+    second = await identity.add_oidc(_oidc("Two"))
+    intent = _finish_sign_in(fake, second, {"email": "x@y"})
+    other = await identity.sign_in_test_result(first, intent, "tok")
+    assert other["ok"] is False and "another provider" in other["reason"]
+    bad = await identity.sign_in_test_result(second, intent, "wrong")
+    assert bad["ok"] is False
+    with pytest.raises(AdminNotFound):
+        await identity.sign_in_test_result("other-ldap", intent, "tok")
+
+
+@pytest.mark.asyncio
+async def test_sign_in_test_with_saml_post_and_unreachable(identity, fake):
+    idp_id = await identity.add_saml(_saml(binding="post"))
+    started = await identity.start_sign_in_test(idp_id, "https://api.example.com/app/sign-in")
+    assert started["form_url"].startswith("https://keycloak.example.com/")
+    assert started["form_fields"] == {"SAMLRequest": "x"}
+    fake.oidc_reachable = False
+    down = await identity.start_sign_in_test(idp_id, "https://api.example.com/app/sign-in")
+    assert down["ok"] is False and "Discovery" in down["reason"]
+    ldap_id = await identity.add_ldap(_ldap())
+    with pytest.raises(ValueError):
+        await identity.start_sign_in_test(ldap_id, "https://api.example.com/app/sign-in")
+
+
+@pytest.mark.asyncio
+async def test_sign_in_test_api_returns_to_the_sign_in_page_and_is_audited(
+    api_client, backend, sqlite_session_factory
+):
+    resp = await api_client.post("/v1/org/identity/providers/idp1/sign-in-test")
+    assert resp.status_code == 200
+    assert resp.json()["auth_url"] == "https://idp.example.com/auth"
+    assert backend[DEFAULT_TEST_ORG].test_return.endswith("/app/sign-in?idp_test=idp1")
+    resp = await api_client.post(
+        "/v1/org/identity/providers/idp1/sign-in-test/result",
+        json={"intent_id": "intent1", "token": "tok-secret"},
+    )
+    assert resp.status_code == 200 and resp.json()["email"] == "dana@acme.example"
+    events = await _audit(sqlite_session_factory, "org.identity.provider_test")
+    assert [e.details["step"] for e in events] == ["start", "result"]
+    assert "tok-secret" not in json.dumps([e.details for e in events])
+    bad = await api_client.post(
+        "/v1/org/identity/providers/idp1/sign-in-test/result",
+        json={"intent_id": "../x", "token": "t"},
+    )
+    assert bad.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_adding_entra_with_the_tenant_as_client_id_is_422(api_client, backend):
+    resp = await api_client.post(
+        "/v1/org/identity/providers/oidc",
+        json={
+            "name": "Microsoft",
+            "issuer": f"https://login.microsoftonline.com/{TENANT}/v2.0",
+            "client_id": TENANT,
+            "client_secret": "value",
+        },
+    )
+    assert resp.status_code == 422
+    assert "tenant" in resp.text
