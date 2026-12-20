@@ -29,9 +29,11 @@ built in parts:
   the mailbox agents send and read mail with, their own account and
   personal API keys, and the organization's members (with every
   member's API keys), tool policy and audit log. The REST API (`/v1/*`) does the same and more.
-- System administrators work through the system admin API
-  (`/v1/admin/*`), the small `/admin/deployment` page, and Grafana and
-  the Temporal UI with one SwarmForge sign-in.
+- System administrators work in the same interface in admin mode
+  (`<api>/app/system`, chapter 12): what needs attention, the health of
+  every part, the installation's use, organizations, versions and
+  addresses. The rest of the system admin API (`/v1/admin/*`), Grafana
+  and the Temporal UI open with one SwarmForge sign-in.
 - The rest of stage 3 (teams and per-swarm permissions, an
   organization's own identity system, sign-up)
   and the admin area in the same interface (stage 4) are next. Their chapters exist below
@@ -92,8 +94,8 @@ it appears, and collected in [Appendix B](b-known-limits.md).
 11. [The web interface: users and organizations](11-web-interface.md)
     (Partial, stage 3): signing in, spaces, swarms, runs, model keys,
     connections, account security.
-12. [The web interface: the admin area](12-admin-area.md) (**TBD**,
-    stage 4).
+12. [The web interface: the admin area](12-admin-area.md) (**in
+    progress**, stage 4).
 
 ### Part V. Maintenance
 

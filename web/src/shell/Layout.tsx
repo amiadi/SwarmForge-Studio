@@ -7,6 +7,7 @@ import { useI18n } from "../lib/i18n";
 import type { Lang } from "../lib/i18n";
 import { useSession } from "../lib/session";
 import type { Space } from "../lib/types";
+import { isSystemPath, loadAdminMode, saveAdminMode } from "../system/adminMode";
 import { Icon } from "./icons";
 import { GROUPS, visibleNav } from "./nav";
 import { PageBoundary } from "./PageBoundary";
@@ -188,6 +189,25 @@ export function Layout() {
   const [palette, setPalette] = useState(false);
   const [navMode, setNavMode] = useState<NavMode>(loadNavMode);
   const medium = useMedium();
+  const navigate = useNavigate();
+  const systemAdmin = Boolean(session.me?.system_admin);
+  const [adminMode, setAdminModeState] = useState<boolean>(loadAdminMode);
+  const setAdminMode = (on: boolean) => {
+    saveAdminMode(on);
+    setAdminModeState(on);
+    if (!on && isSystemPath(location.pathname)) navigate("/");
+    if (on && !isSystemPath(location.pathname)) navigate("/system");
+  };
+  // Opening a system page (a link, the search, the old address) is the
+  // same as switching to admin mode.
+  const onSystemPage = isSystemPath(location.pathname);
+  useEffect(() => {
+    if (onSystemPage && systemAdmin && !loadAdminMode()) {
+      saveAdminMode(true);
+      setAdminModeState(true);
+    }
+  }, [onSystemPage, systemAdmin]);
+  const inAdminMode = systemAdmin && adminMode;
   const rail = navMode === "rail" || (navMode === "auto" && medium);
   const toggleRail = () => {
     const next: NavMode = rail ? "wide" : "rail";
@@ -197,7 +217,8 @@ export function Layout() {
   const items = visibleNav({
     isAdmin: session.isAdmin,
     isPersonal: session.isPersonal,
-    systemAdmin: Boolean(session.me?.system_admin),
+    systemAdmin,
+    adminMode: inAdminMode,
   });
 
   useEffect(() => setDrawer(false), [location.pathname]);
@@ -214,7 +235,7 @@ export function Layout() {
 
   const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
   return (
-    <div className={`app${drawer ? " open" : ""}${rail ? " rail" : ""}`}>
+    <div className={`app${drawer ? " open" : ""}${rail ? " rail" : ""}${inAdminMode ? " admin" : ""}`}>
       <a className="skip" href="#main">
         {t("skip")}
       </a>
@@ -225,6 +246,18 @@ export function Layout() {
           <span className="lbl-t">{t("find")}</span>
           <kbd>{isMac ? "⌘K" : "Ctrl K"}</kbd>
         </button>
+        {systemAdmin && (
+          <button
+            className={`modebtn${inAdminMode ? " on" : ""}`}
+            aria-pressed={inAdminMode}
+            title={t(inAdminMode ? "adminModeOff" : "adminModeOn")}
+            onClick={() => setAdminMode(!inAdminMode)}
+          >
+            <Icon name="shield" />
+            <span className="lbl-t">{t("adminMode")}</span>
+            <span className="tg" aria-hidden="true" />
+          </button>
+        )}
         {GROUPS.map((group) => {
           const groupItems = items.filter((i) => i.group === group.id);
           if (!groupItems.length) return null;
@@ -273,6 +306,15 @@ export function Layout() {
           </button>
           <strong>{spaceLabel(session.current, t) || t("appName")}</strong>
         </div>
+        {inAdminMode && (
+          <div className="adminband" role="note">
+            <Icon name="shield" />
+            <span className="grow">{t("adminModeBand")}</span>
+            <button className="btn sm" onClick={() => setAdminMode(false)}>
+              {t("adminModeOff")}
+            </button>
+          </div>
+        )}
         <main id="main" tabIndex={-1}>
           <PageBoundary key={location.pathname}>
             <Outlet />
@@ -293,7 +335,7 @@ export function Layout() {
           {t("find")}
         </button>
       </nav>
-      {palette && <Palette items={items} onClose={() => setPalette(false)} />}
+      {palette && <Palette items={items} onClose={() => setPalette(false)} adminMode={inAdminMode} onAdminMode={setAdminMode} />}
     </div>
   );
 }

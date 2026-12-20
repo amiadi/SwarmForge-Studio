@@ -15,6 +15,21 @@ const PATHS = {
   menu: "M4 6h16M4 12h16M4 18h16",
   chevron: "M6 9l6 6 6-6",
   plus: "M12 5v14M5 12h14",
+  pulse: "M3 12h4l3-7 4 14 3-7h4",
+  building: "M4 21V6l8-3 8 3v15M9 21v-4h6v4M8 9h.01M12 9h.01M16 9h.01M8 13h.01M12 13h.01M16 13h.01",
+  server: "M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01",
+  chart: "M4 20V11M10 20V5M16 20v-7M21 20H3",
+  flow: "M4 5h6v5H4zM14 14h6v5h-6zM7 10v3a2 2 0 0 0 2 2h5",
+  puzzle: "M10 3h4v3a2 2 0 1 0 4 0V3h3v7h-3a2 2 0 1 0 0 4h3v7h-7v-3a2 2 0 1 0-4 0v3H3v-7h3a2 2 0 1 0 0-4H3V3z",
+  clock: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2",
+  check: "M5 12l5 5 9-10",
+  alert: "M12 3l10 18H2zM12 10v4M12 17.5h.01",
+  pause: "M8 5v14M16 5v14",
+  play: "M7 4l13 8-13 8z",
+  rewind: "M11 6l-7 6 7 6zM20 6l-7 6 7 6z",
+  stop: "M6 6h12v12H6z",
+  cpu: "M7 7h10v10H7zM9 3v4M15 3v4M9 17v4M15 17v4M3 9h4M3 15h4M17 9h4M17 15h4",
+  external: "M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5",
 };
 
 export type IconName = keyof typeof PATHS;

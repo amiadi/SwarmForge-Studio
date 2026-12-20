@@ -96,6 +96,10 @@ class FakeTemporalAdmin:
 
     def __init__(self) -> None:
         self.terminated: list[tuple[str, str]] = []
+        self.listed: list[dict] = []
+        self.resets: list[tuple[str, int, str]] = []
+        self.activity_calls: list[tuple[str, str, str]] = []
+        self.triggered: list[str] = []
 
     async def overview(self, task_queue):
         return {
@@ -109,7 +113,8 @@ class FakeTemporalAdmin:
             "failed_last_day": 0,
         }
 
-    async def list_workflows(self, status, limit, page_token):
+    async def list_workflows(self, status, limit, page_token, **filters):
+        self.listed.append({"status": status, **filters})
         return [
             {
                 "workflow_id": "swarmforge-run-r1-abc",
@@ -135,6 +140,46 @@ class FakeTemporalAdmin:
 
     async def terminate(self, workflow_id, reason):
         self.terminated.append((workflow_id, reason))
+
+    async def reset_points(self, workflow_id):
+        return [
+            {"number": 2, "event_id": 14, "time": None, "steps": ["call_model"]},
+            {"number": 1, "event_id": 4, "time": None, "steps": []},
+        ]
+
+    async def reset(self, workflow_id, event_id, reason):
+        if event_id not in (4, 14):
+            raise ValueError("that isn't one of this workflow's reset points")
+        self.resets.append((workflow_id, event_id, reason))
+        return "new-run"
+
+    async def activity(self, workflow_id, activity_id, action):
+        if activity_id == "old":
+            raise UpstreamError("Temporal", 501, "this Temporal server doesn't allow it")
+        self.activity_calls.append((workflow_id, activity_id, action))
+
+    async def schedules(self):
+        return [
+            {
+                "schedule_id": "swarmforge-schedule-sch1",
+                "workflow_type": "ScheduledRunWorkflow",
+                "paused": False,
+                "note": None,
+                "next_runs": ["2026-12-21T07:00:00+00:00"],
+                "last_run_at": None,
+            },
+            {
+                "schedule_id": "someone-elses",
+                "workflow_type": None,
+                "paused": True,
+                "note": "off",
+                "next_runs": [],
+                "last_run_at": None,
+            },
+        ]
+
+    async def trigger_schedule(self, schedule_id):
+        self.triggered.append(schedule_id)
 
 
 @pytest.fixture
@@ -337,6 +382,97 @@ async def test_workflows_show_the_org_of_each_run(api_client, temporal, sqlite_s
     assert body["items"][0]["org_id"] == DEFAULT_TEST_ORG
     assert body["items"][0]["swarmforge_run_id"] == "r1"
     assert body["items"][1]["org_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_workflow_list_passes_its_filters(api_client, temporal, sqlite_session_factory):
+    resp = await api_client.get(
+        "/v1/admin/workflows",
+        params={"status": "failed", "type": "SwarmWorkflow", "id_prefix": "swarmforge-run-"},
+    )
+    assert resp.status_code == 200
+    assert temporal.listed[-1] == {
+        "status": "failed",
+        "workflow_type": "SwarmWorkflow",
+        "id_prefix": "swarmforge-run-",
+        "query": None,
+    }
+
+
+@pytest.mark.asyncio
+async def test_reset_to_a_point_is_audited(api_client, temporal, sqlite_session_factory):
+    points = await api_client.get("/v1/admin/workflows/w1/reset-points")
+    assert points.status_code == 200
+    assert [p["number"] for p in points.json()] == [2, 1]
+
+    resp = await api_client.post(
+        "/v1/admin/workflows/w1/reset", json={"event_id": 14, "reason": "model was down"}
+    )
+    assert resp.status_code == 200
+    assert resp.json() == {"workflow_id": "w1", "new_run_id": "new-run"}
+    assert temporal.resets == [("w1", 14, "reset by system admin: model was down")]
+    (event,) = await _audit(sqlite_session_factory, "admin.workflow.reset")
+    assert event.details["event_id"] == 14
+
+    bad = await api_client.post("/v1/admin/workflows/w1/reset", json={"event_id": 9, "reason": "x"})
+    assert bad.status_code == 422
+    assert (
+        await api_client.post("/v1/admin/workflows/w1/reset", json={"event_id": 4})
+    ).status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_step_pause_unpause_reset(api_client, temporal, sqlite_session_factory):
+    for action in ("pause", "unpause", "reset"):
+        resp = await api_client.post("/v1/admin/workflows/w1/activities/7", json={"action": action})
+        assert resp.status_code == 202
+    assert [c[2] for c in temporal.activity_calls] == ["pause", "unpause", "reset"]
+    assert await _audit(sqlite_session_factory, "admin.workflow.activity_pause")
+    bad = await api_client.post("/v1/admin/workflows/w1/activities/7", json={"action": "drop"})
+    assert bad.status_code == 422
+    old = await api_client.post("/v1/admin/workflows/w1/activities/old", json={"action": "pause"})
+    assert old.status_code == 501
+
+
+@pytest.mark.asyncio
+async def test_schedules_name_the_swarm_they_belong_to(
+    api_client, temporal, sqlite_session_factory
+):
+    from app.api.models import Schedule
+
+    now = datetime.now(timezone.utc)
+    async with sqlite_session_factory() as session:
+        swarm = SwarmDefinition(
+            org_id=DEFAULT_TEST_ORG, name="Daily digest", agents=[], created_at=now, updated_at=now
+        )
+        session.add(swarm)
+        await session.flush()
+        session.add(
+            Schedule(
+                id="sch1",
+                org_id=DEFAULT_TEST_ORG,
+                swarm_id=swarm.id,
+                name="mornings",
+                task="t",
+                spec={"kind": "daily", "time": "09:00"},
+                timezone="Asia/Jerusalem",
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        await session.commit()
+
+    resp = await api_client.get("/v1/admin/temporal/schedules")
+    assert resp.status_code == 200
+    ours, other = resp.json()
+    assert ours["swarm_name"] == "Daily digest" and ours["name"] == "mornings"
+    assert ours["org_id"] == DEFAULT_TEST_ORG and ours["swarmforge_schedule_id"] == "sch1"
+    assert other["swarm_name"] is None and other["paused"] is True
+
+    resp = await api_client.post("/v1/admin/temporal/schedules/someone-elses/trigger")
+    assert resp.status_code == 202
+    assert temporal.triggered == ["someone-elses"]
+    assert await _audit(sqlite_session_factory, "admin.temporal.schedule_trigger")
 
 
 @pytest.mark.asyncio

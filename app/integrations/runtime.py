@@ -112,8 +112,10 @@ async def _connected_tools(
     # needs the database configured.
     from app.api.db import get_session_factory
     from app.integrations import service
+    from app.integrations.config import refresh_integration_apps
     from app.integrations.registry import get_provider
 
+    await refresh_integration_apps()
     tools: dict[str, ToolSpec] = {}
     async with get_session_factory()() as session:
         connections = {
@@ -128,6 +130,13 @@ async def _connected_tools(
         for provider_name, connection in connections.items():
             if not wildcard and provider_name not in wanted:
                 continue
+            if get_provider(provider_name).is_disabled():
+                if provider_name not in wanted:
+                    continue  # only reached via connected:*
+                raise ApplicationError(
+                    f"{provider_name} is turned off on this server by a system admin",
+                    non_retryable=True,
+                )
             try:
                 access_token = await service.fresh_access_token(session, connection)
             except (service.ConnectionExpiredError, OAuthExchangeError) as exc:

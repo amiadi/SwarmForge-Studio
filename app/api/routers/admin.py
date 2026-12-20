@@ -38,6 +38,7 @@ from app.admin.common import AdminConflict, AdminNotConfigured, AdminNotFound, U
 from app.admin.grafana import SERIES, GrafanaAdmin
 from app.admin.grafana import configured as grafana_configured
 from app.admin.schemas import (
+    ActivityAction,
     AdminConsoles,
     AdminOverview,
     AlertPause,
@@ -58,6 +59,7 @@ from app.admin.schemas import (
     MailUpdate,
     MonitoringHealth,
     MonitoringRead,
+    ResetPoint,
     Series,
     ServiceStatus,
     SystemAdminGrant,
@@ -65,10 +67,13 @@ from app.admin.schemas import (
     SystemAdminRead,
     SystemAdminSync,
     TemporalRead,
+    TemporalSchedule,
     TemporalUpdate,
     WorkflowDetail,
     WorkflowPage,
     WorkflowRead,
+    WorkflowReset,
+    WorkflowResetDone,
     WorkflowTerminate,
 )
 from app.admin.temporal import TemporalAdmin
@@ -76,7 +81,7 @@ from app.admin.zitadel import MailSettings, ZitadelAdmin, admin_configured
 from app.api.auth import AuthContext, require_system_admin
 from app.api.config import Settings, get_settings
 from app.api.db import get_session_factory
-from app.api.models import Run
+from app.api.models import Run, Schedule, SwarmDefinition
 from app.api.ratelimit import limit_api_requests
 from app.security.audit import OUTCOME_DENIED, OUTCOME_FAILURE, audit_user_action
 
@@ -129,7 +134,7 @@ def _http_error(exc: Exception) -> HTTPException:
     if isinstance(exc, ValueError):
         return HTTPException(status_code=422, detail=str(exc))
     if isinstance(exc, UpstreamError):
-        status = 422 if exc.status == 400 else 404 if exc.status == 404 else 502
+        status = {400: 422, 404: 404, 501: 501}.get(exc.status, 502)
         return HTTPException(status_code=status, detail=str(exc))
     raise exc
 
@@ -661,10 +666,17 @@ async def list_workflows(
     status: str | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
     page_token: str | None = Query(default=None, max_length=2000),
+    type: str | None = Query(default=None, max_length=200),
+    id_prefix: str | None = Query(default=None, max_length=200),
+    query: str | None = Query(default=None, max_length=500),
     user: AuthContext = Depends(_system_admin),
 ) -> WorkflowPage:
     admin = await _temporal()
-    items, next_token = await _read(lambda: admin.list_workflows(status, limit, page_token))
+    items, next_token = await _read(
+        lambda: admin.list_workflows(
+            status, limit, page_token, workflow_type=type, id_prefix=id_prefix, query=query
+        )
+    )
     runs = await _runs_by_workflow([i["workflow_id"] for i in items])
     result = []
     for item in items:
@@ -717,6 +729,123 @@ async def terminate_workflow(
         details={"reason": body.reason},
     )
     return {"workflow_id": workflow_id, "status": "terminated"}
+
+
+@router.get("/workflows/{workflow_id}/reset-points", response_model=list[ResetPoint])
+async def get_reset_points(
+    workflow_id: str, user: AuthContext = Depends(_system_admin)
+) -> list[ResetPoint]:
+    admin = await _temporal()
+    return [ResetPoint(**p) for p in await _read(lambda: admin.reset_points(workflow_id))]
+
+
+@router.post("/workflows/{workflow_id}/reset", response_model=WorkflowResetDone)
+async def reset_workflow(
+    workflow_id: str,
+    body: WorkflowReset,
+    request: Request,
+    user: AuthContext = Depends(_system_admin),
+) -> WorkflowResetDone:
+    admin = await _temporal()
+    new_run_id = await _change(
+        request,
+        user,
+        "admin.workflow.reset",
+        lambda: admin.reset(workflow_id, body.event_id, f"reset by system admin: {body.reason}"),
+        resource_type="workflow",
+        resource_id=workflow_id,
+        details={"event_id": body.event_id, "reason": body.reason},
+    )
+    return WorkflowResetDone(workflow_id=workflow_id, new_run_id=new_run_id)
+
+
+@router.post("/workflows/{workflow_id}/activities/{activity_id}", status_code=202)
+async def act_on_activity(
+    workflow_id: str,
+    activity_id: str,
+    body: ActivityAction,
+    request: Request,
+    user: AuthContext = Depends(_system_admin),
+) -> dict[str, str]:
+    admin = await _temporal()
+    await _change(
+        request,
+        user,
+        f"admin.workflow.activity_{body.action}",
+        lambda: admin.activity(workflow_id, activity_id, body.action),
+        resource_type="workflow",
+        resource_id=workflow_id,
+        details={"activity_id": activity_id, "action": body.action},
+    )
+    return {"workflow_id": workflow_id, "activity_id": activity_id, "status": body.action}
+
+
+_SCHEDULE_PREFIX = "swarmforge-schedule-"
+
+
+@router.get("/temporal/schedules", response_model=list[TemporalSchedule])
+async def list_temporal_schedules(
+    user: AuthContext = Depends(_system_admin),
+) -> list[TemporalSchedule]:
+    admin = await _temporal()
+    items = await _read(admin.schedules)
+    ids = [
+        i["schedule_id"].removeprefix(_SCHEDULE_PREFIX)
+        for i in items
+        if i["schedule_id"].startswith(_SCHEDULE_PREFIX)
+    ]
+    rows: dict[str, tuple[str, str, str, str]] = {}
+    if ids:
+        try:
+            async with get_session_factory()() as session:
+                found = await session.execute(
+                    select(
+                        Schedule.id,
+                        Schedule.name,
+                        Schedule.swarm_id,
+                        SwarmDefinition.name,
+                        Schedule.org_id,
+                    )
+                    .join(SwarmDefinition, SwarmDefinition.id == Schedule.swarm_id)
+                    .where(Schedule.id.in_(ids))
+                )
+                rows = {
+                    sid: (name, swarm_id, swarm, org)
+                    for sid, name, swarm_id, swarm, org in found.all()
+                }
+        except Exception:  # noqa: BLE001 - the list is still useful without names
+            logger.exception("admin schedules: couldn't read which swarm each schedule is")
+    result = []
+    for item in items:
+        own = item["schedule_id"].removeprefix(_SCHEDULE_PREFIX)
+        name, swarm_id, swarm_name, org_id = rows.get(own, (None, None, None, None))
+        result.append(
+            TemporalSchedule(
+                **item,
+                swarmforge_schedule_id=own if own in rows else None,
+                name=name,
+                swarm_id=swarm_id,
+                swarm_name=swarm_name,
+                org_id=org_id,
+            )
+        )
+    return result
+
+
+@router.post("/temporal/schedules/{schedule_id}/trigger", status_code=202)
+async def trigger_temporal_schedule(
+    schedule_id: str, request: Request, user: AuthContext = Depends(_system_admin)
+) -> dict[str, str]:
+    admin = await _temporal()
+    await _change(
+        request,
+        user,
+        "admin.temporal.schedule_trigger",
+        lambda: admin.trigger_schedule(schedule_id),
+        resource_type="temporal_schedule",
+        resource_id=schedule_id,
+    )
+    return {"schedule_id": schedule_id, "status": "triggered"}
 
 
 # --- keeping tool sign-in in step ------------------------------------------------------------

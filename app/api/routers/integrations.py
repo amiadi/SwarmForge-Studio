@@ -30,7 +30,7 @@ from app.api.ratelimit import limit_api_requests, limit_webhook_requests
 from app.connectors import verify_slack_signature
 from app.integrations import service
 from app.integrations.base import OAuthExchangeError, ProviderNotConfiguredError
-from app.integrations.config import get_integration_settings
+from app.integrations.config import get_integration_settings, refresh_integration_apps
 from app.integrations.registry import UnknownProviderError, all_providers, get_provider
 from app.integrations.schemas import (
     ConnectConfirm,
@@ -43,11 +43,23 @@ from app.integrations.schemas import (
 )
 from app.security.audit import audit_user_action
 
+
 # Signed-in routes count against the caller's rate limit like every other
 # /v1 route (an org-less user counts against their personal scope); the
 # two routes the services call count against the webhook limit instead.
-router = APIRouter(tags=["integrations"], dependencies=[Depends(limit_api_requests)])
-public_router = APIRouter(tags=["integrations"], dependencies=[Depends(limit_webhook_requests)])
+async def _integration_apps() -> None:
+    """The system admin's integration settings, read again when stale."""
+    await refresh_integration_apps()
+
+
+router = APIRouter(
+    tags=["integrations"],
+    dependencies=[Depends(limit_api_requests), Depends(_integration_apps)],
+)
+public_router = APIRouter(
+    tags=["integrations"],
+    dependencies=[Depends(limit_webhook_requests), Depends(_integration_apps)],
+)
 
 # Same paging convention as the other list endpoints (app/api/routers/swarms.py).
 TOTAL_COUNT_HEADER = "X-Total-Count"
@@ -70,7 +82,7 @@ async def list_providers(
         ProviderRead(
             name=p.name,
             display_name=p.display_name,
-            configured=p.is_configured(),
+            configured=p.is_available(),
             supports_events=p.supports_events,
             supports_sync=p.supports_sync,
             tools=list(p.tool_names),
@@ -231,8 +243,9 @@ async def list_my_updates(
 
 @public_router.post("/v1/integrations/slack/events")
 async def slack_events(request: Request, session: AsyncSession = Depends(get_session)) -> Response:
-    signing_secret = get_integration_settings().slack_signing_secret
-    if not signing_secret:
+    settings = get_integration_settings()
+    signing_secret = settings.slack_signing_secret
+    if not signing_secret or "slack" in settings.disabled_providers:
         raise HTTPException(status_code=503, detail="Slack events aren't configured")
     body = await request.body()
     if not verify_slack_signature(

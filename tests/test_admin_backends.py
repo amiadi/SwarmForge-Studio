@@ -150,6 +150,43 @@ class FakeZitadel:
         if "/grants/" in path and method == "DELETE":
             self.grants.pop(path.rsplit("/", 1)[-1], None)
             return httpx.Response(200, json={})
+        if path == "/admin/v1/instances/me":
+            return httpx.Response(
+                200,
+                json={
+                    "instance": {
+                        "version": "v4.22.0",
+                        "domains": [
+                            {"domain": "auth.test", "primary": True, "generated": False},
+                            {"domain": "x-123.zitadel.cloud", "generated": True},
+                        ],
+                    }
+                },
+            )
+        if path == "/admin/v1/orgs/_search":
+            assert body["query"]["limit"] >= 1
+            return httpx.Response(
+                200,
+                json={
+                    "result": [
+                        {
+                            "id": PLATFORM,
+                            "name": "SwarmForge Platform",
+                            "state": "ORG_STATE_ACTIVE",
+                            "details": {"creationDate": "2026-12-01T00:00:00Z"},
+                        },
+                        {
+                            "id": "o2",
+                            "name": "Acme",
+                            "state": "ORG_STATE_INACTIVE",
+                            "primaryDomain": "acme.example",
+                        },
+                    ]
+                },
+            )
+        if path == "/v2/users" and "queries" not in body:
+            assert request.headers["Authorization"] == "Bearer admin-pat"
+            return httpx.Response(200, json={"details": {"totalResult": "17"}, "result": [{}]})
         if path == "/v2/users":
             email = body["queries"][0]["emailQuery"]["emailAddress"]
             found = [
@@ -557,7 +594,9 @@ async def test_temporal_overview_reads_health_namespace_workers_and_counts():
     client = SimpleNamespace(
         workflow_service=workflow_service,
         service_client=SimpleNamespace(check_health=AsyncMock(return_value=True)),
-        count_workflows=AsyncMock(side_effect=[SimpleNamespace(count=2), SimpleNamespace(count=1)]),
+        count_workflows=AsyncMock(
+            side_effect=[SimpleNamespace(count=n) for n in (2, 1, 7, 0, 3, 0)]
+        ),
     )
     info = await TemporalAdmin(Settings(), client).overview("swarmforge-swarm")
     assert info["healthy"] is True
@@ -565,4 +604,144 @@ async def test_temporal_overview_reads_health_namespace_workers_and_counts():
     assert info["retention_days"] == 3
     assert info["workers"]["workflow"][0]["identity"] == "worker-1@host"
     assert (info["running_workflows"], info["failed_last_day"]) == (2, 1)
+    assert info["closed_last_day"] == {
+        "failed": 1,
+        "completed": 7,
+        "canceled": 0,
+        "terminated": 3,
+        "timed_out": 0,
+    }
+    assert info["server_version"] is None  # this fake has no GetSystemInfo
     client.service_client.check_health.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_the_whole_instance_for_the_system_area(zitadel):
+    _, admin = zitadel
+    instance = await admin.instance()
+    assert instance["version"] == "v4.22.0"
+    assert instance["domains"][0] == {"domain": "auth.test", "primary": True, "generated": False}
+    assert instance["domains"][1]["generated"] is True
+
+    orgs = await admin.organizations()
+    assert [(o["id"], o["state"]) for o in orgs] == [(PLATFORM, "active"), ("o2", "inactive")]
+    assert orgs[1]["domain"] == "acme.example"
+    assert orgs[0]["created_at"] == "2026-12-01T00:00:00Z"
+
+    assert await admin.user_count() == 17
+
+
+def test_workflow_list_query_is_built_from_checked_parts():
+    from app.admin.temporal import build_query
+
+    assert build_query(None) is None
+    assert build_query("running") == "ExecutionStatus='Running'"
+    assert (
+        build_query("failed", "SwarmWorkflow", "swarmforge-run-", "StartTime > '2026-12-01'")
+        == "ExecutionStatus='Failed' AND WorkflowType='SwarmWorkflow' AND "
+        "WorkflowId STARTS_WITH 'swarmforge-run-' AND (StartTime > '2026-12-01')"
+    )
+    assert build_query(None, query="  WorkflowType='X'  ") == "WorkflowType='X'"
+    for bad in (
+        {"workflow_type": "X' OR 1=1"},
+        {"id_prefix": "a'b"},
+        {"query": "x" * 501},
+    ):
+        with pytest.raises(ValueError):
+            build_query(None, **bad)
+    with pytest.raises(ValueError):
+        build_query("sleeping")
+
+
+def _history_events():
+    from temporalio.api.enums.v1 import EventType
+    from temporalio.api.history.v1 import HistoryEvent
+
+    events = []
+    for event_id, kind, step in (
+        (1, EventType.EVENT_TYPE_WORKFLOW_EXECUTION_STARTED, None),
+        (4, EventType.EVENT_TYPE_WORKFLOW_TASK_COMPLETED, None),
+        (5, EventType.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED, "plan"),
+        (10, EventType.EVENT_TYPE_WORKFLOW_TASK_COMPLETED, None),
+        (11, EventType.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED, "call_model"),
+        (12, EventType.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED, "send_email"),
+    ):
+        event = HistoryEvent(event_id=event_id, event_type=kind)
+        if step:
+            event.activity_task_scheduled_event_attributes.activity_type.name = step
+        events.append(event)
+    return events
+
+
+def _temporal_with(**service):
+    from types import SimpleNamespace
+
+    from app.admin.temporal import TemporalAdmin
+
+    events = _history_events()
+
+    async def history():
+        for event in events:
+            yield event
+
+    handle = SimpleNamespace(fetch_history_events=lambda: history())
+    client = SimpleNamespace(
+        get_workflow_handle=lambda workflow_id: handle,
+        workflow_service=SimpleNamespace(**service),
+    )
+    return TemporalAdmin(Settings(), client)
+
+
+@pytest.mark.asyncio
+async def test_reset_points_name_the_steps_after_each_point():
+    admin = _temporal_with()
+    points = await admin.reset_points("w1")
+    assert [(p["number"], p["event_id"], p["steps"]) for p in points] == [
+        (2, 10, ["call_model", "send_email"]),
+        (1, 4, ["plan"]),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_reset_only_to_a_listed_point():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    reset = AsyncMock(return_value=SimpleNamespace(run_id="r2"))
+    admin = _temporal_with(reset_workflow_execution=reset)
+    with pytest.raises(ValueError):
+        await admin.reset("w1", 5, "why")
+    assert await admin.reset("w1", 10, "why") == "r2"
+    request = reset.await_args.args[0]
+    assert request.workflow_task_finish_event_id == 10
+    assert request.workflow_execution.workflow_id == "w1"
+    assert request.reason == "why" and request.request_id
+
+
+@pytest.mark.asyncio
+async def test_step_operations_send_the_right_request():
+    from unittest.mock import AsyncMock
+
+    from temporalio.service import RPCError, RPCStatusCode
+
+    from app.admin.common import UpstreamError
+
+    pause, unpause, reset = AsyncMock(), AsyncMock(), AsyncMock()
+    admin = _temporal_with(pause_activity=pause, unpause_activity=unpause, reset_activity=reset)
+    await admin.activity("w1", "7", "pause")
+    await admin.activity("w1", "7", "unpause")
+    await admin.activity("w1", "7", "reset")
+    assert pause.await_args.args[0].id == "7"
+    assert unpause.await_args.args[0].reset_attempts is True
+    assert reset.await_args.args[0].execution.workflow_id == "w1"
+    with pytest.raises(ValueError):
+        await admin.activity("w1", "7", "drop")
+
+    old = _temporal_with(
+        pause_activity=AsyncMock(
+            side_effect=RPCError("unknown method", RPCStatusCode.UNIMPLEMENTED, b"")
+        )
+    )
+    with pytest.raises(UpstreamError) as caught:
+        await old.activity("w1", "7", "pause")
+    assert caught.value.status == 501

@@ -294,6 +294,11 @@ class TemporalRead(BaseModel):
     workers: dict[str, list[WorkerPoller]]
     running_workflows: int
     failed_last_day: int
+    # Workflows that closed in the last 24 hours, by how they closed.
+    closed_last_day: dict[str, int] = {}
+    server_version: str | None = None
+    namespace_description: str | None = None
+    namespace_owner: str | None = None
 
 
 class TemporalUpdate(_Strict):
@@ -315,10 +320,18 @@ class WorkflowRead(BaseModel):
 
 
 class PendingActivity(BaseModel):
+    activity_id: str = ""
     type: str
     state: str
+    paused: bool = False
     attempt: int
+    maximum_attempts: int = 0
     last_failure: str | None
+    scheduled_at: str | None = None
+    last_started_at: str | None = None
+    last_heartbeat_at: str | None = None
+    next_attempt_at: str | None = None
+    last_worker: str | None = None
 
 
 class WorkflowDetail(WorkflowRead):
@@ -332,6 +345,44 @@ class WorkflowPage(BaseModel):
 
 class WorkflowTerminate(_Strict):
     reason: str = Field(min_length=1, max_length=500)
+
+
+class ResetPoint(BaseModel):
+    # The completed workflow task to reset to, counted from the start.
+    number: int
+    event_id: int
+    time: str | None
+    # Steps (activity types) the run started right after this point.
+    steps: list[str]
+
+
+class WorkflowReset(_Strict):
+    event_id: int = Field(ge=1)
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class WorkflowResetDone(BaseModel):
+    workflow_id: str
+    new_run_id: str
+
+
+class ActivityAction(_Strict):
+    action: str = Field(pattern=r"^(pause|unpause|reset)$")
+
+
+class TemporalSchedule(BaseModel):
+    schedule_id: str
+    workflow_type: str | None
+    paused: bool
+    note: str | None
+    next_runs: list[str | None]
+    last_run_at: str | None
+    # When the schedule is a SwarmForge swarm's (swarmforge-schedule-<id>).
+    swarmforge_schedule_id: str | None = None
+    name: str | None = None
+    swarm_id: str | None = None
+    swarm_name: str | None = None
+    org_id: str | None = None
 
 
 # --- an organization's own sign-in (app/api/routers/org_identity.py) ---------------
@@ -497,3 +548,138 @@ class OidcCheckResult(BaseModel):
     reason: str | None = None
     # The host the sign-in goes to (the provider's own login page).
     sign_in_host: str | None = None
+
+
+# --- the system area: statistics, organizations, versions ----------------------
+
+
+class StatTotals(BaseModel):
+    # None: Zitadel's settings account isn't set up, so these can't be counted.
+    organizations: int | None
+    users: int | None
+    personal_spaces: int
+    swarms: int
+    schedules_enabled: int
+    runs_active: int
+
+
+class StatWindow(BaseModel):
+    runs: int
+    succeeded: int
+    failed: int
+    cancelled: int
+    active_spaces: int
+    model_calls: int
+    input_tokens: int
+    output_tokens: int
+    # Estimated from list prices; local models count 0, unknown prices none.
+    cost_usd: float
+
+
+class StatDay(BaseModel):
+    day: str  # YYYY-MM-DD
+    runs: int
+    failed: int
+    tokens: int
+    cost_usd: float
+
+
+class StatSpace(BaseModel):
+    org_id: str
+    name: str | None
+    personal: bool
+    runs: int
+    failed: int
+    tokens: int
+    cost_usd: float
+
+
+class StatModel(BaseModel):
+    model: str
+    calls: int
+    tokens: int
+    cost_usd: float
+
+
+class SystemStats(BaseModel):
+    days: int
+    since: str
+    timezone: str
+    totals: StatTotals
+    window: StatWindow
+    daily: list[StatDay]
+    top_spaces: list[StatSpace]
+    top_models: list[StatModel]
+    # Why organization and user counts are missing, when they are.
+    identity_note: str | None = None
+
+
+class SystemOrg(BaseModel):
+    id: str
+    name: str | None
+    state: str  # active, inactive, removed, unknown
+    domain: str | None
+    created_at: str | None
+    platform: bool
+    swarms: int
+    schedules_enabled: int
+    runs_30d: int
+    failed_30d: int
+    tokens_30d: int
+    cost_30d: float
+    last_run_at: str | None
+
+
+class SystemOrgs(BaseModel):
+    organizations: list[SystemOrg]
+    # Organizations Zitadel knows about only when its settings account is
+    # set up; otherwise just the ones with data here, without names.
+    names_available: bool
+    note: str | None = None
+
+
+class ComponentVersion(BaseModel):
+    name: str  # swarmforge, postgres, temporal, zitadel, grafana
+    installed: str | None
+    # What this SwarmForge release installs (deploy/helm/swarmforge/values.yaml).
+    pinned: str | None
+    # True: the same; False: different; None: one of them isn't known.
+    matches: bool | None
+    detail: str | None = None
+
+
+class SystemVersions(BaseModel):
+    components: list[ComponentVersion]
+    build: str | None
+
+
+class InstanceDomain(BaseModel):
+    domain: str
+    primary: bool
+    generated: bool
+
+
+class SystemDeployment(BaseModel):
+    """Where the deployment answers, for the system area's Deployment page."""
+
+    trusted_issuers: list[str]
+    can_add_domain_live: bool
+    add_domain_command: str
+    zitadel_domains: list[InstanceDomain] | None
+    consoles: AdminConsoles
+
+
+class MailCheck(MailUpdate):
+    """POST /v1/admin/mail/check: the same settings as PUT /mail, tried
+    from this server before they're saved. With `send_to`, a short test
+    email goes there too; without it nothing is sent."""
+
+    send_to: EmailStr | None = None
+
+
+class MailChecked(BaseModel):
+    ok: bool
+    # Signed in, and (when asked) the test email was accepted by the server.
+    sent: bool
+    # Password-free: what went wrong and where to look.
+    error: str | None

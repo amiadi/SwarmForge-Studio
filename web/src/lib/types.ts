@@ -60,6 +60,7 @@ export interface Run {
   swarm_id: string;
   task: string;
   status: RunStatus;
+  temporal_workflow_id?: string | null;
   result: string | null;
   error: string | null;
   credential_id?: string | null;

@@ -1,0 +1,276 @@
+// /app/system/integrations: everything this installation connects to, in
+// one place. First the services people connect for themselves (Slack,
+// Atlassian Confluence): the platform's own app for each, set here with a
+// guide instead of environment variables, and a switch that turns one off
+// for everyone. Then the platform's own parts (sign-in, Temporal,
+// monitoring, mail), each with its state and the page that manages it.
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { Link } from "react-router-dom";
+import { api } from "../lib/api";
+import { useI18n } from "../lib/i18n";
+import type { Key } from "../lib/i18n";
+import { ErrorNote, Loading } from "../pages/common";
+import { CopyValue, Overlay, Strong } from "../pages/Overlay";
+import { Icon } from "../shell/icons";
+import type { IconName } from "../shell/icons";
+import { EmptyState, HealthBadge, SysHead } from "./common";
+import type { AdminOverview, HealthStatus, IntegrationApp } from "./types";
+
+const GUIDES: Record<string, { console: string; steps: Key[] }> = {
+  slack: {
+    console: "https://api.slack.com/apps",
+    steps: ["intSlack1", "intSlack2", "intSlack3", "intSlack4", "intSlack5", "intSlack6"],
+  },
+  confluence: {
+    console: "https://developer.atlassian.com/console/myapps/",
+    steps: ["intAtl1", "intAtl2", "intAtl3", "intAtl4", "intAtl5"],
+  },
+};
+
+const LOGO: Record<string, string> = { slack: "S", confluence: "C" };
+
+function stateOf(app: IntegrationApp): { cls: string; label: Key } {
+  if (!app.enabled) return { cls: "mut", label: "intStateOff" };
+  if (app.available) return { cls: "ok", label: "intStateOn" };
+  return { cls: "part", label: "intStateNotSet" };
+}
+
+function SetupDialog({ app, onClose }: { app: IntegrationApp; onClose: () => void }) {
+  const { t } = useI18n();
+  const client = useQueryClient();
+  const guide = GUIDES[app.provider];
+  const [clientId, setClientId] = useState(app.source === "admin" ? (app.client_id ?? "") : "");
+  const [secret, setSecret] = useState("");
+  const [signing, setSigning] = useState("");
+  const [enabled, setEnabled] = useState(app.enabled);
+  const save = useMutation({
+    mutationFn: () =>
+      api<IntegrationApp>(`/v1/admin/integrations/${app.provider}`, {
+        method: "PUT",
+        body: {
+          enabled,
+          client_id: clientId.trim() || null,
+          ...(secret.trim() ? { client_secret: secret.trim() } : {}),
+          ...(app.uses_signing_secret && signing.trim() ? { signing_secret: signing.trim() } : {}),
+        },
+      }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["admin-integrations"] });
+      onClose();
+    },
+  });
+  return (
+    <Overlay title={t("intSetupTitle", { name: app.display_name })} sub={t("intSetupSub")} onClose={onClose}>
+      {guide && (
+        <>
+          <ol className="stepsx">
+            {guide.steps.map((key) => (
+              <li key={key}>
+                <Strong text={t(key)} />
+                {key === "intSlack1" || key === "intAtl1" ? (
+                  <div>
+                    <a className="lk" href={guide.console} target="_blank" rel="noreferrer">
+                      {guide.console} ↗
+                    </a>
+                  </div>
+                ) : null}
+                {(key === "intSlack2" || key === "intAtl3") && <CopyValue value={app.redirect_uri} />}
+                {key === "intSlack3" || key === "intAtl2" ? <CopyValue value={app.scopes.join(app.provider === "slack" ? "," : " ")} /> : null}
+                {key === "intSlack4" && app.events_url && <CopyValue value={app.events_url} />}
+              </li>
+            ))}
+          </ol>
+        </>
+      )}
+      <form
+        className="mailform"
+        onSubmit={(e) => {
+          e.preventDefault();
+          save.mutate();
+        }}
+      >
+        <div className="field">
+          <label htmlFor="int-id">{t("intClientId")}</label>
+          <input id="int-id" className="in ltr" dir="ltr" autoComplete="off" value={clientId} onChange={(e) => setClientId(e.target.value)} />
+        </div>
+        <div className="field">
+          <label htmlFor="int-secret">{t("intClientSecret")}</label>
+          <input id="int-secret" className="in ltr" dir="ltr" type="password" autoComplete="new-password" value={secret} onChange={(e) => setSecret(e.target.value)} />
+          {app.has_client_secret && <p className="hint">{t("intSecretKept")}</p>}
+        </div>
+        {app.uses_signing_secret && (
+          <div className="field">
+            <label htmlFor="int-sign">{t("intSigningSecret")}</label>
+            <input id="int-sign" className="in ltr" dir="ltr" type="password" autoComplete="new-password" value={signing} onChange={(e) => setSigning(e.target.value)} />
+            <p className="hint">{app.has_signing_secret ? t("intSecretKept") : t("intSigningHint")}</p>
+          </div>
+        )}
+        <label className="row">
+          <input type="checkbox" className="switch" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+          <span>{t("intEnabled")}</span>
+        </label>
+        <ErrorNote error={save.error} />
+        <div className="row">
+          <button className="btn pri" disabled={save.isPending}>
+            {t("intSave")}
+          </button>
+          <button type="button" className="btn" onClick={onClose}>
+            {t("cancel")}
+          </button>
+        </div>
+      </form>
+    </Overlay>
+  );
+}
+
+function AppCard({ app }: { app: IntegrationApp }) {
+  const { t, relative } = useI18n();
+  const client = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const state = stateOf(app);
+  const toggle = useMutation({
+    mutationFn: (enabled: boolean) =>
+      api<IntegrationApp>(`/v1/admin/integrations/${app.provider}`, {
+        method: "PUT",
+        body: { enabled, client_id: app.source === "admin" ? app.client_id : null },
+      }),
+    onSuccess: () => void client.invalidateQueries({ queryKey: ["admin-integrations"] }),
+  });
+  const reset = useMutation({
+    mutationFn: () => api<IntegrationApp>(`/v1/admin/integrations/${app.provider}`, { method: "DELETE" }),
+    onSuccess: () => void client.invalidateQueries({ queryKey: ["admin-integrations"] }),
+  });
+  return (
+    <article className="panel app-card" aria-labelledby={`app-${app.provider}`}>
+      <div className="top">
+        <span className={`app-logo ${app.provider}`} aria-hidden="true">
+          {LOGO[app.provider] ?? app.display_name.slice(0, 1)}
+        </span>
+        <div className="grow">
+          <h2 id={`app-${app.provider}`}>{app.display_name}</h2>
+          <small className="muted">{t(`intSource_${app.source}` as Key)}</small>
+        </div>
+        <span className={`badge ${state.cls}`}>
+          <span className="dot" aria-hidden="true" />
+          {t(state.label)}
+        </span>
+      </div>
+      <p className="muted">{t(`intAbout_${app.provider}` as Key)}</p>
+      <dl className="facts grid2">
+        <dt>{t("intClientId")}</dt>
+        <dd className="ltr">{app.client_id || "–"}</dd>
+        <dt>{t("intPeople")}</dt>
+        <dd className="num">{app.connected_users}</dd>
+        {app.updated_at && (
+          <>
+            <dt>{t("intChanged")}</dt>
+            <dd>{relative(app.updated_at)}</dd>
+          </>
+        )}
+      </dl>
+      <div className="tools" aria-label={t("intTools")}>
+        {app.tools.map((tool) => (
+          <code key={tool} className="ltr">
+            {tool}
+          </code>
+        ))}
+      </div>
+      <ErrorNote error={toggle.error ?? reset.error} />
+      <div className="foot">
+        <button className="btn pri" onClick={() => setOpen(true)}>
+          <Icon name="gear" />
+          {app.source === "none" ? t("intSetUp") : t("intEdit")}
+        </button>
+        <label className="row" style={{ gap: 8 }}>
+          <input
+            type="checkbox"
+            className="switch"
+            checked={app.enabled}
+            disabled={toggle.isPending}
+            aria-label={t("intEnabled")}
+            onChange={(e) => toggle.mutate(e.target.checked)}
+          />
+          <span className="muted small" style={{ margin: 0 }}>
+            {t("intEnabledShort")}
+          </span>
+        </label>
+        {app.source === "admin" && (
+          <button className="btn sm" disabled={reset.isPending} onClick={() => window.confirm(t("intResetConfirm")) && reset.mutate()}>
+            {t("intReset")}
+          </button>
+        )}
+      </div>
+      {open && <SetupDialog app={app} onClose={() => setOpen(false)} />}
+    </article>
+  );
+}
+
+function Platform({ overview }: { overview: AdminOverview | undefined }) {
+  const { t } = useI18n();
+  const status = (name: string): HealthStatus | null => overview?.services.find((s) => s.name === name)?.status ?? null;
+  const parts: { name: string; to: string; icon: IconName; title: Key; about: Key }[] = [
+    { name: "zitadel", to: "/system/identity", icon: "lock", title: "intPIdentity", about: "intPIdentityAbout" },
+    { name: "temporal", to: "/system/workflows", icon: "flow", title: "intPTemporal", about: "intPTemporalAbout" },
+    { name: "grafana", to: "/system/monitoring", icon: "chart", title: "intPMonitoring", about: "intPMonitoringAbout" },
+    { name: "mail", to: "/system/mail", icon: "mail", title: "intPMail", about: "intPMailAbout" },
+    { name: "postgres", to: "/system/deployment", icon: "server", title: "intPDatabase", about: "intPDatabaseAbout" },
+  ];
+  return (
+    <section className="panel platform" aria-labelledby="platform-title">
+      <div className="ph">
+        <h2 id="platform-title">{t("intPlatform")}</h2>
+        <span className="muted">{t("intPlatformHint")}</span>
+      </div>
+      <div className="jump">
+        {parts.map((part) => {
+          const s = status(part.name);
+          return (
+            <Link key={part.name} to={part.to}>
+              <span className="kpi-ic info" aria-hidden="true">
+                <Icon name={part.icon} />
+              </span>
+              <span className="grow">
+                <strong>{t(part.title)}</strong>
+                <small>{t(part.about)}</small>
+                {s && (
+                  <span style={{ display: "block", marginTop: 6 }}>
+                    <HealthBadge status={s} />
+                  </span>
+                )}
+              </span>
+            </Link>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+export function SystemIntegrations() {
+  const { t } = useI18n();
+  const apps = useQuery({ queryKey: ["admin-integrations"], queryFn: () => api<IntegrationApp[]>("/v1/admin/integrations") });
+  const overview = useQuery({ queryKey: ["admin-overview"], queryFn: () => api<AdminOverview>("/v1/admin/overview"), staleTime: 60_000 });
+  const list = apps.data ?? [];
+  const on = list.filter((a) => a.available).length;
+  return (
+    <div className="wrap system">
+      <SysHead icon="puzzle" title={t("intTitle")} sub={t("intSub")} meta={apps.data && <span className="chip">{t("intCount", { n: on, all: list.length })}</span>} />
+      <section aria-labelledby="apps-title">
+        <div className="ph">
+          <h2 id="apps-title">{t("intApps")}</h2>
+          <span className="muted">{t("intAppsHint")}</span>
+        </div>
+        <ErrorNote error={apps.error} onRetry={() => apps.refetch()} />
+        {apps.isLoading ? <Loading /> : list.length === 0 ? <EmptyState icon="puzzle" title={t("intNone")} /> : (
+          <div className="apps">
+            {list.map((app) => (
+              <AppCard key={app.provider} app={app} />
+            ))}
+          </div>
+        )}
+      </section>
+      <Platform overview={overview.data} />
+    </div>
+  );
+}

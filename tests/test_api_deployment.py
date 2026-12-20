@@ -144,7 +144,7 @@ async def test_settings_tools_are_null_when_not_set_up(api_client):
 
 @pytest.mark.asyncio
 async def test_deployment_page_asks_for_each_role_by_name(api_client):
-    html = (await api_client.get("/admin/deployment")).text
+    html = (await api_client.get("/admin/deployment?classic=1")).text
 
     for role in ("admin", "editor", "viewer", "system_admin"):
         assert f"urn:zitadel:iam:org:project:role:{role}" in html
@@ -155,7 +155,7 @@ async def test_deployment_page_asks_for_each_role_by_name(api_client):
 async def test_deployment_page_serves_without_auth(api_client):
     # It's a static shell with no data in it; the data call it makes from
     # the browser is the one that needs a token.
-    resp = await api_client.get("/admin/deployment")
+    resp = await api_client.get("/admin/deployment?classic=1")
 
     assert resp.status_code == 200
     assert "text/html" in resp.headers["content-type"]
@@ -164,7 +164,7 @@ async def test_deployment_page_serves_without_auth(api_client):
 
 @pytest.mark.asyncio
 async def test_deployment_page_has_no_login_button_without_a_client_id(api_client):
-    resp = await api_client.get("/admin/deployment")
+    resp = await api_client.get("/admin/deployment?classic=1")
 
     assert 'const LOGIN_CLIENT_ID = "";' in resp.text
 
@@ -173,7 +173,7 @@ async def test_deployment_page_has_no_login_button_without_a_client_id(api_clien
 async def test_deployment_page_embeds_the_configured_client_id(api_client, monkeypatch):
     monkeypatch.setenv("SWARMFORGE_ZITADEL_LOGIN_CLIENT_ID", "my-client-id-123")
 
-    resp = await api_client.get("/admin/deployment")
+    resp = await api_client.get("/admin/deployment?classic=1")
 
     assert 'const LOGIN_CLIENT_ID = "my-client-id-123";' in resp.text
 
@@ -185,7 +185,7 @@ async def test_deployment_page_escapes_the_client_id(api_client, monkeypatch):
     # literal it's interpolated into even if it somehow did.
     monkeypatch.setenv("SWARMFORGE_ZITADEL_LOGIN_CLIENT_ID", '"; alert(1); "')
 
-    resp = await api_client.get("/admin/deployment")
+    resp = await api_client.get("/admin/deployment?classic=1")
 
     assert '<script>alert' not in resp.text.replace(" ", "")
     assert r'\"; alert(1); \"' in resp.text

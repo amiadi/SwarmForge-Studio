@@ -1,12 +1,17 @@
-// The ⌘K / Ctrl+K search: jump to any page or swarm by typing.
+// The ⌘K / Ctrl+K search: jump to any page or swarm by typing, or do
+// one of the actions this person may do (shell/paletteActions.ts).
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../lib/api";
 import { useI18n } from "../lib/i18n";
+import { useSession } from "../lib/session";
 import type { Swarm } from "../lib/types";
+import { spaceLabel } from "./Layout";
 import { GROUPS } from "./nav";
 import type { NavItem } from "./nav";
+import { paletteActions } from "./paletteActions";
+import { applyTheme } from "./theme";
 
 interface Entry {
   label: string;
@@ -14,8 +19,19 @@ interface Entry {
   go: () => void;
 }
 
-export function Palette({ items, onClose }: { items: NavItem[]; onClose: () => void }) {
-  const { t } = useI18n();
+export function Palette({
+  items,
+  onClose,
+  adminMode = false,
+  onAdminMode,
+}: {
+  items: NavItem[];
+  onClose: () => void;
+  adminMode?: boolean;
+  onAdminMode?: (on: boolean) => void;
+}) {
+  const { t, lang, setLang } = useI18n();
+  const session = useSession();
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
   const [highlight, setHighlight] = useState(0);
@@ -41,10 +57,32 @@ export function Palette({ items, onClose }: { items: NavItem[]; onClose: () => v
       hint: t("swarm"),
       go: () => navigate(`/swarms/${s.id}`),
     }));
-    const all = [...pages, ...extra, ...swarmEntries];
+    const actions: Entry[] = paletteActions({
+      canEdit: session.canEdit,
+      isAdmin: session.isAdmin,
+      isPersonal: session.isPersonal,
+      systemAdmin: Boolean(session.me?.system_admin),
+      adminMode,
+      spaces: session.spaces,
+      currentSpace: session.current?.id,
+      spaceName: (space) => spaceLabel(space, t),
+    }).map((action) => ({
+      label: typeof action.label === "string" ? t(action.label) : t(action.label.key, action.label.vars),
+      hint: t(action.hint),
+      go: () => {
+        const effect = action.effect;
+        if (action.to) navigate(action.to);
+        else if (effect === "adminOn" || effect === "adminOff") onAdminMode?.(effect === "adminOn");
+        else if (effect === "themeDark" || effect === "themeLight") applyTheme(effect === "themeDark" ? "dark" : "light");
+        else if (effect === "language") setLang(lang === "he" ? "en" : "he");
+        else if (effect && typeof effect === "object") session.setSpace(effect.space);
+      },
+    }));
+    // Pages first, so typing a page's name lands on it; then actions.
+    const all = [...pages, ...extra, ...actions, ...swarmEntries];
     const q = query.trim().toLowerCase();
     return q ? all.filter((e) => `${e.label} ${e.hint}`.toLowerCase().includes(q)) : all;
-  }, [items, swarms.data, query, t, navigate]);
+  }, [items, swarms.data, query, t, navigate, session, adminMode, onAdminMode, lang, setLang]);
 
   const choose = (entry: Entry | undefined) => {
     if (!entry) return;
