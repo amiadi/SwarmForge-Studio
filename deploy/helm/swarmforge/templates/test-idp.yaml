@@ -1,0 +1,262 @@
+{{- if .Values.testIdp.enabled }}
+{{- $t := .Values.testIdp }}
+{{- $secret := .Values.secrets.existingSecret }}
+# Test identity providers (docs/deployment/test-idp.md): stand-ins for an
+# organization's own sign-in, to try SwarmForge's org sign-in without a
+# real Active Directory or Entra ID. Not for production.
+#
+# - samba: an Active Directory domain controller (Samba), reached over
+#   LDAP at ldap://samba:389 inside the namespace only. Our own small image
+#   (deploy/test-idp/samba), with the default capabilities.
+# - keycloak: an OIDC provider with a test realm, reached by browsers
+#   through the ingress at hosts.keycloak. Zitadel reaches it at the same
+#   public name (an OIDC issuer must match): inside the Zitadel pod that
+#   name points at the Service keycloak-gateway (testIdp.keycloakIP),
+#   where Keycloak serves HTTPS itself with the stack's certificate, and
+#   Zitadel may call that one address only (zitadel.httpClientDenyList).
+#   ./install.sh creates that Service before Helm, so its address is known;
+#   with Helm alone, create it yourself (the doc says how).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: samba-data
+  labels:
+    {{- include "swarmforge.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: ["ReadWriteOnce"]
+  {{- with $t.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $t.samba.storageSize }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: samba
+  labels:
+    {{- include "swarmforge.labels" . | nindent 4 }}
+spec:
+  selector:
+    {{- include "swarmforge.selector" "samba" | nindent 4 }}
+  ports:
+    - name: ldap
+      port: 389
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: samba
+  labels:
+    {{- include "swarmforge.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "swarmforge.selector" "samba" | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "swarmforge.selector" "samba" | nindent 8 }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      # The domain controller's own name (its Kerberos and LDAP records).
+      hostname: dc1
+      containers:
+        - name: samba
+          image: {{ required "testIdp.samba.image is required" $t.samba.image }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          env:
+            - name: SAMBA_REALM
+              value: {{ required "testIdp.samba.realm is required" $t.samba.realm | quote }}
+            - name: SAMBA_DOMAIN
+              value: {{ $t.samba.domain | quote }}
+            - name: SAMBA_USERS
+              value: {{ required "testIdp.samba.users is required" $t.samba.users | quote }}
+            - name: SAMBA_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: test-idp-samba-admin-password
+            {{- range $t.samba.logins }}
+            - name: {{ printf "SAMBA_PASSWORD_%s" (upper .) }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: {{ printf "test-idp-password-%s" . }}
+            {{- end }}
+          ports:
+            - containerPort: 389
+          readinessProbe:
+            exec:
+              command: ["/usr/local/bin/samba-ready"]
+            periodSeconds: 10
+            timeoutSeconds: 10
+            failureThreshold: 60
+          # A domain controller runs as root (deploy/test-idp/samba/Dockerfile
+          # says why), with the default capabilities only: it keeps its NT
+          # ACLs in the user.NTACL attribute, which needs no CAP_SYS_ADMIN.
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            seccompProfile:
+              type: RuntimeDefault
+          {{- with $t.samba.resources }}
+          resources: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/samba
+              subPath: lib
+            - name: data
+              mountPath: /etc/samba
+              subPath: etc
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: samba-data
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: keycloak-data
+  labels:
+    {{- include "swarmforge.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: ["ReadWriteOnce"]
+  {{- with $t.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $t.keycloak.storageSize }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak
+  labels:
+    {{- include "swarmforge.labels" . | nindent 4 }}
+spec:
+  selector:
+    {{- include "swarmforge.selector" "keycloak" | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keycloak
+  labels:
+    {{- include "swarmforge.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "swarmforge.selector" "keycloak" | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "swarmforge.selector" "keycloak" | nindent 8 }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      securityContext:
+        {{- include "swarmforge.podSecurityAs" (dict "uid" 1000 "gid" 0) | nindent 8 }}
+      containers:
+        - name: keycloak
+          image: {{ .Values.images.keycloak }}
+          imagePullPolicy: IfNotPresent
+          args: ["start-dev", "--import-realm"]
+          env:
+            - name: KC_BOOTSTRAP_ADMIN_USERNAME
+              value: admin
+            - name: KC_BOOTSTRAP_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: test-idp-keycloak-admin-password
+            - name: KC_HOSTNAME
+              value: {{ required "testIdp.keycloakURL is required" $t.keycloakURL | quote }}
+            - name: KC_HTTP_ENABLED
+              value: "true"
+            - name: KC_PROXY_HEADERS
+              value: xforwarded
+            - name: KC_HEALTH_ENABLED
+              value: "true"
+            {{- if ne .Values.ingress.tls.mode "none" }}
+            # HTTPS of its own, for Zitadel (through keycloak-gateway).
+            - name: KC_HTTPS_PORT
+              value: "8443"
+            - name: KC_HTTPS_CERTIFICATE_FILE
+              value: /opt/keycloak/tls/tls.crt
+            - name: KC_HTTPS_CERTIFICATE_KEY_FILE
+              value: /opt/keycloak/tls/tls.key
+            {{- end }}
+            - name: JAVA_OPTS_KC_HEAP
+              value: "-XX:MaxRAMPercentage=50 -Xmx512m"
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: https
+              containerPort: 8443
+            - name: management
+              containerPort: 9000
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: 9000
+            periodSeconds: 10
+            initialDelaySeconds: 20
+            failureThreshold: 60
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          {{- with $t.keycloak.resources }}
+          resources: {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: data
+              mountPath: /opt/keycloak/data
+            - name: realm
+              mountPath: /opt/keycloak/data/import
+              readOnly: true
+            {{- if ne .Values.ingress.tls.mode "none" }}
+            - name: tls
+              mountPath: /opt/keycloak/tls
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: keycloak-data
+        - name: realm
+          secret:
+            secretName: {{ $secret }}
+            items:
+              - key: test-idp-keycloak-realm
+                path: realm-acme.json
+        {{- if ne .Values.ingress.tls.mode "none" }}
+        - name: tls
+          secret:
+            secretName: {{ .Values.ingress.tls.secretName }}
+        {{- end }}
+{{- end }}

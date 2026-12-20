@@ -1,5 +1,5 @@
 """The test identity providers (installer/testidp.py): off by default,
-compose only, nothing on the host, and what the installer hands Samba,
+on compose and Kubernetes (not Swarm), nothing on the host, and what the installer hands Samba,
 Keycloak, the proxy and Zitadel."""
 
 from __future__ import annotations
@@ -47,9 +47,89 @@ def test_keycloak_host_can_be_set_and_must_be_distinct():
     assert any("keycloak_host must be a host name" in e for e in config.validate(bad))
 
 
-def test_compose_target_only():
-    errors = config.validate(on(target="k3s"))
-    assert any("only on the compose target" in e for e in errors)
+def test_compose_and_kubernetes_targets_only():
+    errors = config.validate(on(target="swarm"))
+    assert any("not swarm" in e for e in errors)
+    for target in ("k3s", "kubernetes"):
+        assert config.validate(on(target=target)) == [], target
+
+
+def test_kubernetes_needs_no_docker_network():
+    # The Docker network between Zitadel and the proxy is compose's alone.
+    a = on(target="k3s", test_idp={"enabled": True, "network": "10.0.0.0/8"})
+    assert config.validate(a) == []
+    compose = on(test_idp={"enabled": True, "network": "10.0.0.0/8"})
+    assert any("test_idp.network" in e for e in config.validate(compose))
+
+
+def test_registry_samba_image_follows_the_api_image():
+    a = on(target="k3s")
+    a["images"] = {
+        "source": "registry",
+        "api": "ghcr.io/acme/swarmforge-studio-api:sha-1234567",
+        "worker": "ghcr.io/acme/swarmforge-studio-worker:sha-1234567",
+    }
+    expected = "ghcr.io/acme/swarmforge-studio-test-samba:sha-1234567"
+    assert testidp.registry_samba_image(a) == expected
+    a["images"]["api"] = "localhost:5000/api"
+    assert testidp.registry_samba_image(a) == "localhost:5000/swarmforge-studio-test-samba:latest"
+    a["images"]["test_samba"] = "registry.example.com/samba:1"
+    assert testidp.registry_samba_image(a) == "registry.example.com/samba:1"
+    a["images"]["test_samba"] = ""
+    assert any("images.test_samba" in e for e in config.validate(a))
+
+
+def test_kubernetes_gateway_service_and_ca():
+    svc = testidp.keycloak_gateway_service(on(target="k3s"), "sf")
+    assert svc["metadata"] == {
+        "name": "keycloak-gateway",
+        "namespace": "sf",
+        "labels": {"app.kubernetes.io/part-of": "swarmforge"},
+    }
+    assert svc["spec"]["selector"]["app.kubernetes.io/name"] == "keycloak"
+    assert [(p["port"], p["targetPort"]) for p in svc["spec"]["ports"]] == [(443, 8443)]
+    # On another public port Zitadel calls that port too (the issuer's).
+    other = on(target="k3s", ports={"http": 8080, "https": 8443})
+    ports = testidp.keycloak_gateway_service(other, "sf")["spec"]["ports"]
+    assert [(p["port"], p["targetPort"]) for p in ports] == [(443, 8443), (8443, 8443)]
+    cm = testidp.ca_configmap("sf", "PEM")
+    assert cm["metadata"]["name"] == testidp.CA_CONFIGMAP and cm["data"] == {"ca.crt": "PEM"}
+
+
+def test_kubernetes_helm_values_and_secret():
+    a = on(target="k3s")
+    secrets = secrets_with_test_idp()
+    images = dict(IMAGES, samba="swarmforge/test-samba:abc")
+    values = render.helm_values(a, STATE, images, keycloak_ip="10.43.7.9", test_idp_ca=True)
+    t = values["testIdp"]
+    assert t["enabled"] is True and t["keycloakIP"] == "10.43.7.9"
+    assert t["keycloakURL"] == "https://keycloak.swarmforge.internal"
+    assert t["caConfigMap"] == testidp.CA_CONFIGMAP
+    assert t["samba"]["image"] == "swarmforge/test-samba:abc"
+    assert t["samba"]["realm"] == "AD.SWARMFORGE.INTERNAL"
+    assert t["samba"]["logins"] == ["alice", "bob", "carol", "ldapbind"]
+    assert values["hosts"]["keycloak"] == "keycloak.swarmforge.internal"
+    # Zitadel may call Keycloak's own Service address, and nothing else
+    # of the cluster's (no Docker network on Kubernetes).
+    deny = values["zitadel"]["httpClientDenyList"]
+    assert "10.0.0.0/8" not in deny and "10.43.7.9/32" not in deny
+    assert "10.43.7.8/32" in deny and "10.43.7.10/31" in deny
+    assert "172.16.0.0/12" in deny
+    # Before the Service exists (a dry run) nothing is opened.
+    closed = render.helm_values(a, STATE, IMAGES)
+    assert "10.0.0.0/8" in closed["zitadel"]["httpClientDenyList"]
+    assert closed["testIdp"]["caConfigMap"] == ""
+    # Off: the chart's section says so, and no Keycloak name.
+    off = render.helm_values(answers(target="k3s"), STATE, IMAGES)
+    assert off["testIdp"] == {"enabled": False} and "keycloak" not in off["hosts"]
+    data = render.kubernetes_secret(a, secrets, "sf")["stringData"]
+    realm = json.loads(data["test-idp-keycloak-realm"])
+    assert realm["realm"] == "acme"
+    assert data["test-idp-password-alice"] == secrets["test_idp_password_alice"]
+    assert data["test-idp-samba-admin-password"] == secrets[testidp.SAMBA_ADMIN_KEY]
+    assert "test-idp-samba-admin-password" not in render.kubernetes_secret(
+        answers(target="k3s"), secrets, "sf"
+    )["stringData"]
 
 
 def test_secrets_are_generated_once_and_meet_complexity_rules():

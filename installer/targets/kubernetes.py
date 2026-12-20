@@ -17,7 +17,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from installer import adminapi, render
+from installer import adminapi, config, render, testidp
 from installer.mailserver import EMAIL_SHELL
 from installer.members import MEMBERS_SHELL
 from installer.runner import CommandError
@@ -168,9 +168,7 @@ class KubernetesTarget(Target):
         flavor = "k3s" if self.answers["target"] == "k3s" else self.ctx.host.kube_flavor
         if flavor == "k3s":
             tar = self.ctx.workdir.path / "images.tar"
-            self.run.run(
-                ["docker", "save", "-o", str(tar), images["api"], images["worker"]], timeout=1800
-            )
+            self.run.run(["docker", "save", "-o", str(tar), *images.values()], timeout=1800)
             try:
                 self.run.run(["k3s", "ctr", "images", "import", str(tar)], timeout=1800)
             finally:
@@ -185,14 +183,13 @@ class KubernetesTarget(Target):
                     "import",
                     "-c",
                     self.cluster_name(),
-                    images["api"],
-                    images["worker"],
+                    *images.values(),
                 ],
                 timeout=1800,
             )
             return images
         if flavor == "kind":
-            for image in (images["api"], images["worker"]):
+            for image in images.values():
                 self.run.run(
                     ["kind", "load", "docker-image", "--name", self.cluster_name(), image],
                     timeout=1800,
@@ -213,7 +210,27 @@ class KubernetesTarget(Target):
         return pushed
 
     def resolve_images(self) -> dict:
-        return self.deliver_images(super().resolve_images())
+        images = super().resolve_images()
+        if config.test_idp_enabled(self.answers):
+            images["samba"] = self.samba_image()
+        return self.deliver_images(images)
+
+    def samba_image(self) -> str:
+        """The test Samba image (deploy/test-idp/samba): from the registry
+        next to the api image, or built here, tagged by its own files."""
+        if self.answers["images"]["source"] == "registry":
+            return testidp.registry_samba_image(self.answers)
+        context = self.ctx.repo / "deploy" / "test-idp" / "samba"
+        digest = hashlib.sha256()
+        for path in sorted(p for p in context.rglob("*") if p.is_file()):
+            digest.update(path.name.encode() + b"\0" + path.read_bytes() + b"\0")
+        image = f"swarmforge/test-samba:{digest.hexdigest()[:12]}"
+        if not self.run.dry_run and self.run.ok(["docker", "image", "inspect", image]):
+            self.ui.info(f"The test Samba image for this source is already built ({image}).")
+        else:
+            self.ui.info("Building the test Samba image...")
+            self.run.run(["docker", "build", "-t", image, str(context)], timeout=3600)
+        return image
 
     # -- cert-manager --------------------------------------------------------
     def ensure_cert_manager(self) -> None:
@@ -254,13 +271,15 @@ class KubernetesTarget(Target):
     def target_ip(self) -> str:
         return self.answers["host_ip"]
 
-    def write_values(self) -> Path:
+    def write_values(self, keycloak_ip: str | None = None, test_idp_ca: bool = False) -> Path:
         values = render.helm_values(
             self.answers,
             self.ctx.state,
             self.ctx.images,
             target_ip=self.target_ip(),
             secrets=self.ctx.secrets,
+            keycloak_ip=keycloak_ip,
+            test_idp_ca=test_idp_ca,
         )
         write_private(self.values_path, render.to_json(values))
         return self.values_path
@@ -273,7 +292,8 @@ class KubernetesTarget(Target):
         certs = self.ctx.workdir.certs
         if self.answers["tls"]["mode"] in ("existing", "internal") and not self.run.dry_run:
             self.apply(tls_secret(self.namespace, certs / "tls.crt", certs / "tls.key"))
-        values = self.write_values()
+        keycloak_ip, test_idp_ca = self.prepare_test_idp()
+        values = self.write_values(keycloak_ip, test_idp_ca)
         chart = self.ctx.repo / "deploy" / "helm" / "swarmforge"
         self.ui.info("Installing the Helm release (Zitadel's first start takes a few minutes)...")
         try:
@@ -293,6 +313,63 @@ class KubernetesTarget(Target):
             )
         except CommandError as exc:
             raise DeployError(str(exc)) from exc
+
+    def test_idp_ca_pem(self) -> str | None:
+        """The CA that signed the stack's certificate, for Zitadel to trust
+        Keycloak's (none needed for Let's Encrypt)."""
+        tls = self.answers["tls"]
+        if tls["mode"] == "internal":
+            path = self.ctx.workdir.certs / "ca.crt"
+        elif tls["mode"] == "existing" and tls.get("ca_file"):
+            path = Path(tls["ca_file"])
+        else:
+            return None
+        return path.read_text() if path.exists() else None
+
+    def prepare_test_idp(self) -> tuple[str | None, bool]:
+        """Before Helm: the Service Zitadel reaches the test Keycloak
+        through, and the CA it trusts it with (installer/testidp.py). Both
+        are removed again when the test IdPs are turned off. Returns the
+        Service's cluster address and whether the CA is there."""
+        ns = self.namespace
+        if not config.test_idp_enabled(self.answers):
+            for kind, name in (
+                ("service", testidp.KEYCLOAK_GATEWAY_SERVICE),
+                ("configmap", testidp.CA_CONFIGMAP),
+            ):
+                self.kubectl("-n", ns, "delete", kind, name, "--ignore-not-found", check=False)
+            return None, False
+        self.apply(testidp.keycloak_gateway_service(self.answers, ns))
+        ca = None if self.run.dry_run else self.test_idp_ca_pem()
+        if ca:
+            self.apply(testidp.ca_configmap(ns, ca))
+        else:
+            self.kubectl(
+                "-n",
+                ns,
+                "delete",
+                "configmap",
+                testidp.CA_CONFIGMAP,
+                "--ignore-not-found",
+                check=False,
+            )
+        if self.run.dry_run:
+            return None, bool(ca)
+        address = self.kubectl_out(
+            "-n",
+            ns,
+            "get",
+            "service",
+            testidp.KEYCLOAK_GATEWAY_SERVICE,
+            "-o",
+            "jsonpath={.spec.clusterIP}",
+        )
+        if not address:
+            raise DeployError(
+                f"the Service {testidp.KEYCLOAK_GATEWAY_SERVICE} has no cluster address; "
+                "Zitadel couldn't reach the test Keycloak"
+            )
+        return address, bool(ca)
 
     def health_address(self) -> str:
         if self.answers["target"] == "kubernetes" and self.ctx.host.kube_flavor not in (

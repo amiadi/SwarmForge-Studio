@@ -70,6 +70,14 @@ spec:
       imagePullSecrets: {{- toYaml . | nindent 8 }}
       {{- end }}
       enableServiceLinks: false
+      {{- if and .Values.testIdp.enabled .Values.testIdp.keycloakIP }}
+      # The test Keycloak at its public name, through its own Service
+      # (templates/test-idp.yaml), for this pod only.
+      hostAliases:
+        - ip: {{ .Values.testIdp.keycloakIP | quote }}
+          hostnames:
+            - {{ required "hosts.keycloak is required with testIdp" .Values.hosts.keycloak | quote }}
+      {{- end }}
       initContainers:
         {{- include "swarmforge.dbInit" (dict "root" . "databases" "zitadel") | nindent 8 }}
       containers:
@@ -134,6 +142,12 @@ spec:
             # Addresses Zitadel never calls for an org's sign-in provider.
             - name: ZITADEL_HTTPCLIENT_DENYLIST
               value: {{ required "zitadel.httpClientDenyList can't be empty" .Values.zitadel.httpClientDenyList | join "," | quote }}
+            {{- if and .Values.testIdp.enabled .Values.testIdp.caConfigMap }}
+            # Trust the system's own CA for the test Keycloak, on top of
+            # the usual roots (Go reads both).
+            - name: SSL_CERT_DIR
+              value: /swarmforge-ca
+            {{- end }}
           ports:
             - containerPort: 8080
           readinessProbe:
@@ -158,6 +172,11 @@ spec:
           volumeMounts:
             - name: bootstrap
               mountPath: /zitadel/bootstrap
+            {{- if and .Values.testIdp.enabled .Values.testIdp.caConfigMap }}
+            - name: test-idp-ca
+              mountPath: /swarmforge-ca
+              readOnly: true
+            {{- end }}
         - name: login
           image: {{ .Values.images.zitadelLogin }}
           imagePullPolicy: IfNotPresent
@@ -197,4 +216,9 @@ spec:
         - name: bootstrap
           persistentVolumeClaim:
             claimName: zitadel-bootstrap
+        {{- if and .Values.testIdp.enabled .Values.testIdp.caConfigMap }}
+        - name: test-idp-ca
+          configMap:
+            name: {{ .Values.testIdp.caConfigMap }}
+        {{- end }}
         {{- include "swarmforge.dbInitVolume" . | nindent 8 }}

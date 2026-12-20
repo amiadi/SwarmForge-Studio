@@ -1,7 +1,9 @@
 name: Images
 
 # Publishes the api and worker images to GitHub's registry, for installs
-# with images.source=registry (and the Helm chart's defaults), each with a
+# with images.source=registry (and the Helm chart's defaults), and the
+# test Samba image (deploy/test-idp/samba) for the test identity providers
+# on Kubernetes (docs/deployment/test-idp.md), each with a
 # signed build provenance and an SBOM (the list of what's inside) attached.
 # On a version tag (v1.2.3) it also publishes the Helm chart, as
 # oci://ghcr.io/<owner>/charts/swarmforge with the tag's version. Runs
@@ -22,7 +24,16 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        role: [api, worker]
+        include:
+          - role: api
+            context: .
+            target: api
+          - role: worker
+            context: .
+            target: worker
+          - role: test-samba
+            context: deploy/test-idp/samba
+            target: ""
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
@@ -41,8 +52,8 @@ jobs:
             type=raw,value=latest,enable={{is_default_branch}}
       - uses: docker/build-push-action@v6
         with:
-          context: .
-          target: ${{ matrix.role }}
+          context: ${{ matrix.context }}
+          target: ${{ matrix.target }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}

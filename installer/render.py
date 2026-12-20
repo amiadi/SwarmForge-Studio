@@ -302,7 +302,13 @@ def helm_values(
     *,
     target_ip: str | None = None,
     secrets: dict | None = None,
+    keycloak_ip: str | None = None,
+    test_idp_ca: bool = False,
 ) -> dict:
+    """The chart's values. keycloak_ip is the test Keycloak's own Service
+    address (installer/testidp.py), the one internal address Zitadel may
+    call besides org_sign_in's; test_idp_ca says the CA ConfigMap Zitadel
+    trusts it with is there."""
     pg = answers["postgres"]
     kube = answers["kubernetes"]
     tls_mode = answers["tls"]["mode"]
@@ -344,7 +350,7 @@ def helm_values(
         },
         "zitadel": {
             "seedPatExpires": state["seed_pat_expires"],
-            "httpClientDenyList": config.zitadel_denylist(answers),
+            "httpClientDenyList": config.zitadel_denylist(answers, keycloak_ip),
         },
         # The installer sets up member management itself (installer/members.py)
         # and puts the token in the Secret; its id (not secret) rolls the
@@ -364,10 +370,22 @@ def helm_values(
     values["sso"] = helm_sso(answers, secrets or {}, state)
     if values["sso"]["temporalUi"]:
         values["hosts"]["temporal"] = config.temporal_host(answers)
+    if config.test_idp_enabled(answers):
+        values["hosts"]["keycloak"] = config.keycloak_host(answers)
+        values["testIdp"] = testidp.helm_values(
+            answers,
+            keycloak_ip=keycloak_ip,
+            samba_image=images.get("samba") or testidp.registry_samba_image(answers),
+            ca=test_idp_ca,
+        )
+    else:
+        values["testIdp"] = {"enabled": False}
     if kube.get("storage_class"):
         values["database"]["storageClass"] = kube["storage_class"]
         values["zitadel"]["storageClass"] = kube["storage_class"]
         values["observability"]["storageClass"] = kube["storage_class"]
+        if config.test_idp_enabled(answers):
+            values["testIdp"]["storageClass"] = kube["storage_class"]
     if answers["dns"]["mode"] == "internal":
         values["dns"] = {
             "enabled": True,
@@ -430,6 +448,9 @@ def kubernetes_secret(answers: dict, secrets: dict, namespace: str) -> dict:
             data[f"sso-{tool}-client-secret"] = secrets[key]
     if secrets.get(sso.COOKIE_SECRET_KEY):
         data["sso-temporal-cookie-secret"] = secrets[sso.COOKIE_SECRET_KEY]
+    if config.test_idp_enabled(answers):
+        # The test identity providers' passwords and Keycloak's realm.
+        data.update(testidp.kubernetes_secret_data(answers, secrets))
     return {
         "apiVersion": "v1",
         "kind": "Secret",
