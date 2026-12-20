@@ -22,7 +22,9 @@ NOW = datetime(2027, 1, 1, tzinfo=timezone.utc)
 
 
 def _swarm_obj(**over):
-    base = dict(visibility="private", org_level="view", owner_team_id=None, sponsor_id=None)
+    base = dict(
+        visibility="private", org_level="view", owner_team_id=None, sponsor_id=None
+    )
     base.update(over)
     return SimpleNamespace(**base)
 
@@ -122,7 +124,9 @@ def _temporal(mock_client_cls):
     client = AsyncMock()
     client.start_workflow = AsyncMock(return_value=MagicMock())
     handle = AsyncMock()
-    handle.describe = AsyncMock(return_value=MagicMock(status=WorkflowExecutionStatus.RUNNING))
+    handle.describe = AsyncMock(
+        return_value=MagicMock(status=WorkflowExecutionStatus.RUNNING)
+    )
     client.get_workflow_handle = MagicMock(return_value=handle)
     mock_client_cls.connect = AsyncMock(return_value=client)
     return client
@@ -153,9 +157,13 @@ async def test_new_swarm_is_private_to_its_maker(api_client, as_user):
     assert (await api_client.get(f"/v1/swarms/{swarm['id']}")).status_code == 200
 
 
-async def test_too_low_a_level_is_refused_and_audited(api_client, as_user, sqlite_session_factory):
+async def test_too_low_a_level_is_refused_and_audited(
+    api_client, as_user, sqlite_session_factory
+):
     swarm = (
-        await api_client.post("/v1/swarms", json=_swarm(visibility="org", org_level="view"))
+        await api_client.post(
+            "/v1/swarms", json=_swarm(visibility="org", org_level="view")
+        )
     ).json()
     bob = as_user("bob")
     assert (await api_client.get(f"/v1/swarms/{swarm['id']}", headers=bob)).status_code == 200
@@ -203,7 +211,9 @@ async def test_teams_and_grants_open_a_swarm(api_client, as_user, sqlite_session
     assert (await api_client.get(f"/v1/swarms/{swarm['id']}", headers=dave)).status_code == 404
 
     async with sqlite_session_factory() as session:
-        actions = {e.action for e in (await session.scalars(select(AuditEvent))).all()}
+        actions = {
+            e.action for e in (await session.scalars(select(AuditEvent))).all()
+        }
     assert {"team.create", "team.member.add", "swarm.access.grant", "swarm.access.revoke"} <= (
         actions
     )
@@ -280,7 +290,9 @@ async def test_existing_style_swarm_keeps_role_based_reach(api_client, as_user):
         "my_access"
     ] == "edit"
     # Deleting needs own: an editor can't, an admin can.
-    assert (await api_client.delete(f"/v1/swarms/{swarm['id']}", headers=editor)).status_code == 403
+    assert (
+        await api_client.delete(f"/v1/swarms/{swarm['id']}", headers=editor)
+    ).status_code == 403
     assert (await api_client.delete(f"/v1/swarms/{swarm['id']}")).status_code == 204
 
 
@@ -310,9 +322,13 @@ async def test_trace_is_hidden_below_edit_except_for_your_own_runs(cls, api_clie
     gina = as_user("gina")
     read = await api_client.get(f"/v1/runs/{run['id']}", headers=gina)
     assert read.status_code == 200 and read.json()["trace_visible"] is False
-    assert (await api_client.get(f"/v1/runs/{run['id']}/timeline", headers=gina)).status_code == 403
+    assert (
+        await api_client.get(f"/v1/runs/{run['id']}/timeline", headers=gina)
+    ).status_code == 403
     # Gina can still stop... no: stopping someone else's run needs edit.
-    assert (await api_client.post(f"/v1/runs/{run['id']}/cancel", headers=gina)).status_code == 403
+    assert (
+        await api_client.post(f"/v1/runs/{run['id']}/cancel", headers=gina)
+    ).status_code == 403
 
     hers = (
         await api_client.post(
@@ -373,7 +389,9 @@ async def test_team_rules(api_client, as_user):
         await api_client.delete(f"/v1/teams/{team['id']}/members/jo", headers=jo)
     ).status_code == 204
     assert (
-        await api_client.patch(f"/v1/teams/{team['id']}/members/jo", json={"maintainer": True})
+        await api_client.patch(
+            f"/v1/teams/{team['id']}/members/jo", json={"maintainer": True}
+        )
     ).status_code == 404
 
     full = (await api_client.get(f"/v1/teams/{team['id']}")).json()
@@ -394,7 +412,9 @@ async def test_deleting_a_team_leaves_its_swarms_unowned(api_client):
 async def test_non_admin_picks_only_a_team_they_are_in(api_client, as_user):
     team = (await api_client.post("/v1/teams", json={"name": "Closed"})).json()
     kim = as_user("kim")
-    resp = await api_client.post("/v1/swarms", json=_swarm(owner_team_id=team["id"]), headers=kim)
+    resp = await api_client.post(
+        "/v1/swarms", json=_swarm(owner_team_id=team["id"]), headers=kim
+    )
     assert resp.status_code in (400, 403)
 
 

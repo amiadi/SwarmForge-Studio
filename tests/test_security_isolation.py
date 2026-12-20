@@ -317,7 +317,9 @@ def test_proxy_refuses_internal_addresses_and_unlisted_hosts(root):
     )
     network = frozenset({"network"})
     loopback = _run(sandbox_tools.through_proxy, {"target": "127.0.0.1:443"}, limits, network)
-    metadata = _run(sandbox_tools.through_proxy, {"target": "169.254.169.254:443"}, limits, network)
+    metadata = _run(
+        sandbox_tools.through_proxy, {"target": "169.254.169.254:443"}, limits, network
+    )
     other = _run(sandbox_tools.through_proxy, {"target": "evil.example:443"}, limits, network)
     assert " 403 " in loopback or " 403 " in metadata  # host list or address check
     assert "403" in metadata
@@ -479,7 +481,9 @@ def test_network_tool_reaches_an_allowed_host_through_the_proxy(root, monkeypatc
 
     threading.Thread(target=echo_once, daemon=True).start()
     monkeypatch.setattr(egress, "address_refusal", lambda address, allow_private: None)
-    limits = _limits(root, egress=EgressPolicy(platform_hosts=("localhost",), ports=(server_port,)))
+    limits = _limits(
+        root, egress=EgressPolicy(platform_hosts=("localhost",), ports=(server_port,))
+    )
     result = _run(
         sandbox_tools.through_proxy,
         {"target": f"localhost:{server_port}"},

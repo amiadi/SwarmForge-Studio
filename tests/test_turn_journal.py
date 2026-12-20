@@ -309,7 +309,9 @@ async def test_activity_without_write_tools_keeps_no_journal(
     )
     provider = MagicMock()
     provider.complete.side_effect = [
-        LLMResponse(content="", model="m", raw={}, tool_calls=(_call("c1", "journal_test_read"),)),
+        LLMResponse(
+            content="", model="m", raw={}, tool_calls=(_call("c1", "journal_test_read"),)
+        ),
         RuntimeError("429 rate limited"),
     ]
     mock_get_provider.return_value = provider

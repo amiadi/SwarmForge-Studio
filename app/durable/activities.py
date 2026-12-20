@@ -155,7 +155,9 @@ async def run_agent_step(input: RunAgentStepInput) -> str:
     started = time.perf_counter()
     journal: DatabaseTurnJournal | None = None
     async with recorder:
-        recorder.emit("agent_started", {"model": input.model, "tools": list(input.tool_names)})
+        recorder.emit(
+            "agent_started", {"model": input.model, "tools": list(input.tool_names)}
+        )
         try:
             credential = await input.resolve_credential()
             provider = get_provider(credential)

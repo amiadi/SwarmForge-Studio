@@ -160,8 +160,7 @@ class EgressProxy:
         try:
             client.sendall(
                 f"HTTP/1.1 {status}\r\nContent-Type: text/plain\r\n"
-                f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode()
-                + body
+                f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode() + body
             )
         except OSError:
             pass

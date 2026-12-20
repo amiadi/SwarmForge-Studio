@@ -83,7 +83,11 @@ class ToolPolicy:
         return asdict(self)
 
     def is_unrestricted(self) -> bool:
-        return self.allowed_tools is None and not self.denied_tools and not self.denied_permissions
+        return (
+            self.allowed_tools is None
+            and not self.denied_tools
+            and not self.denied_permissions
+        )
 
     def name_refusal(self, name: str) -> str | None:
         """Why the tool called `name` isn't allowed, or None if it is."""

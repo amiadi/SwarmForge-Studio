@@ -261,7 +261,9 @@ async def count_swarms(
     if ids is not None and not ids:
         return 0
     query = (
-        select(func.count()).select_from(SwarmDefinition).where(SwarmDefinition.org_id == org_id)
+        select(func.count())
+        .select_from(SwarmDefinition)
+        .where(SwarmDefinition.org_id == org_id)
     )
     if ids is not None:
         query = query.where(SwarmDefinition.id.in_(list(ids)))

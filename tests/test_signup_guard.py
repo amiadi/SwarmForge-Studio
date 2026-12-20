@@ -384,7 +384,9 @@ async def test_a_solved_puzzle_works_once(api_client, open_api, sqlite_session_f
 
 async def test_a_throwaway_address_is_refused(api_client, open_api):
     proof = await solved_proof(api_client)
-    resp = await api_client.post("/v1/signup", json=_form(email="bot@mailinator.com", proof=proof))
+    resp = await api_client.post(
+        "/v1/signup", json=_form(email="bot@mailinator.com", proof=proof)
+    )
     assert resp.status_code == 400 and open_api == []
 
 

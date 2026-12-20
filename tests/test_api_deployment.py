@@ -11,7 +11,9 @@ from tests.conftest import DEFAULT_TEST_ORG
 def _as_system_admin(api_client, make_token):
     """Everything here needs the system_admin role: the default client
     is a system admin (and an org admin) of the test org."""
-    api_client.headers["Authorization"] = f"Bearer {make_token(roles=('admin', 'system_admin'))}"
+    api_client.headers["Authorization"] = (
+        f"Bearer {make_token(roles=('admin', 'system_admin'))}"
+    )
 
 
 @pytest.mark.asyncio
@@ -75,7 +77,9 @@ async def test_system_admin_alone_is_enough(api_client, make_token):
 
 
 @pytest.mark.asyncio
-async def test_system_admin_counts_only_from_the_platform_org(api_client, make_token, monkeypatch):
+async def test_system_admin_counts_only_from_the_platform_org(
+    api_client, make_token, monkeypatch
+):
     monkeypatch.setenv("SWARMFORGE_PLATFORM_ORG_ID", "platform-org")
     elsewhere = make_token(org_id="other-org", roles=("admin", "system_admin"))
     platform = make_token(org_id="platform-org", roles=("system_admin",))
@@ -183,8 +187,8 @@ async def test_deployment_page_escapes_the_client_id(api_client, monkeypatch):
 
     resp = await api_client.get("/admin/deployment?classic=1")
 
-    assert "<script>alert" not in resp.text.replace(" ", "")
-    assert r"\"; alert(1); \"" in resp.text
+    assert '<script>alert' not in resp.text.replace(" ", "")
+    assert r'\"; alert(1); \"' in resp.text
 
 
 @pytest.mark.asyncio
@@ -195,7 +199,9 @@ async def test_settings_reports_add_domain_live_disabled_by_default(api_client):
 
 
 @pytest.mark.asyncio
-async def test_settings_reports_add_domain_live_enabled_when_configured(api_client, monkeypatch):
+async def test_settings_reports_add_domain_live_enabled_when_configured(
+    api_client, monkeypatch
+):
     monkeypatch.setenv("SWARMFORGE_ZITADEL_SYSTEM_USER_ID", "sys-user")
     monkeypatch.setenv("SWARMFORGE_ZITADEL_SYSTEM_KEY_PATH", "/run/secrets/key.pem")
     monkeypatch.setenv("SWARMFORGE_ZITADEL_SYSTEM_API_URL", "http://zitadel:8080")
@@ -238,7 +244,9 @@ async def test_add_domain_rejects_a_malformed_domain(api_client, monkeypatch):
 
     monkeypatch.setattr(deployment, "add_instance_domain", fake_add)
 
-    resp = await api_client.post("/v1/deployment/domains", json={"domain": "http://evil.example/x"})
+    resp = await api_client.post(
+        "/v1/deployment/domains", json={"domain": "http://evil.example/x"}
+    )
 
     assert resp.status_code == 422
 
@@ -301,7 +309,9 @@ async def test_add_domain_writes_an_audit_event_on_success(api_client, monkeypat
 
     events = await api_client.get("/v1/audit/events?action=deployment.domain.add")
     bodies = events.json()
-    assert any(e["resource_id"] == "audited.host" and e["outcome"] == "success" for e in bodies)
+    assert any(
+        e["resource_id"] == "audited.host" and e["outcome"] == "success" for e in bodies
+    )
 
 
 def test_system_api_not_configured_is_raised_without_crashing():

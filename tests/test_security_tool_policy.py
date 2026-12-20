@@ -265,7 +265,9 @@ async def test_activity_applies_the_policy_timeout(mock_get_provider):
         time.sleep(3)
         return "late"
 
-    register_tool(ToolSpec(name="policy_test_slow", description="d", parameters={}, handler=slow))
+    register_tool(
+        ToolSpec(name="policy_test_slow", description="d", parameters={}, handler=slow)
+    )
     provider = MagicMock()
     provider.complete.side_effect = [
         LLMResponse(

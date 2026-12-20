@@ -245,12 +245,8 @@ def _landlock(
                     if not allowed:
                         continue
                     rule = ctypes.create_string_buffer(struct.pack("=Qi", allowed, fd), 12)
-                    if (
-                        libc.syscall(
-                            _SYS_LANDLOCK_ADD_RULE, ruleset, _LANDLOCK_RULE_PATH_BENEATH, rule, 0
-                        )
-                        < 0
-                    ):
+                    if libc.syscall(_SYS_LANDLOCK_ADD_RULE, ruleset, _LANDLOCK_RULE_PATH_BENEATH,
+                                    rule, 0) < 0:
                         applied.errors.append(
                             f"landlock rule for {path}: {os.strerror(ctypes.get_errno())}"
                         )

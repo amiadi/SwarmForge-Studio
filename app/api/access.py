@@ -170,7 +170,8 @@ async def _grants_for(
     ]
     if who.team_ids:
         principals.append(
-            (ResourceGrant.principal_type == "team") & ResourceGrant.principal_id.in_(who.team_ids)
+            (ResourceGrant.principal_type == "team")
+            & ResourceGrant.principal_id.in_(who.team_ids)
         )
     query = select(ResourceGrant).where(
         ResourceGrant.org_id == org_id,
@@ -238,9 +239,8 @@ async def access_to(session: AsyncSession, swarm: SwarmDefinition, who: Person) 
 async def levels(session: AsyncSession, org_id: str, who: Person) -> dict[str, Access]:
     """`who`'s access to every swarm in `org_id` they have any level on."""
     swarms = list(
-        (
-            await session.scalars(select(SwarmDefinition).where(SwarmDefinition.org_id == org_id))
-        ).all()
+        (await session.scalars(select(SwarmDefinition).where(SwarmDefinition.org_id == org_id)))
+        .all()
     )
     if not swarms:
         return {}

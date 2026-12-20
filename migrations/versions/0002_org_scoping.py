@@ -24,7 +24,9 @@ def upgrade() -> None:
     op.add_column("swarm_definitions", sa.Column("org_id", sa.String(length=255), nullable=False))
     op.create_index("ix_swarm_definitions_org_id", "swarm_definitions", ["org_id"])
     op.drop_constraint("swarm_definitions_name_key", "swarm_definitions", type_="unique")
-    op.create_unique_constraint("uq_swarm_org_name", "swarm_definitions", ["org_id", "name"])
+    op.create_unique_constraint(
+        "uq_swarm_org_name", "swarm_definitions", ["org_id", "name"]
+    )
 
     op.add_column("runs", sa.Column("org_id", sa.String(length=255), nullable=False))
     op.create_index("ix_runs_org_id", "runs", ["org_id"])

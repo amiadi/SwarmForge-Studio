@@ -103,7 +103,9 @@ def test_run_agent_turn_tool_handler_exception_reports_error_to_model():
 
 
 def test_run_agent_turn_raises_after_exceeding_max_tool_rounds():
-    tool = ToolSpec(name="loop", description="d", parameters={}, handler=lambda args: "still going")
+    tool = ToolSpec(
+        name="loop", description="d", parameters={}, handler=lambda args: "still going"
+    )
     agent = AgentSpec(name="a", model="m", system_prompt="s", tools=(tool,), max_tool_rounds=2)
     provider = MagicMock()
     provider.complete.return_value = LLMResponse(

@@ -42,15 +42,8 @@ def test_allowed_networks_open_only_themselves():
     assert "localhost" in deny
     for open_ in ("10.20.0.15", "192.168.7.1", "192.168.7.254"):
         assert not denied(deny, open_), open_
-    for closed in (
-        "10.20.0.14",
-        "10.20.0.16",
-        "192.168.6.255",
-        "192.168.8.0",
-        "172.18.0.17",
-        "127.0.0.1",
-        "169.254.169.254",
-    ):
+    for closed in ("10.20.0.14", "10.20.0.16", "192.168.6.255", "192.168.8.0", "172.18.0.17",
+                   "127.0.0.1", "169.254.169.254"):
         assert denied(deny, closed), closed
 
 
@@ -91,10 +84,7 @@ def test_test_idp_network_is_checked():
 
 def test_compose_env_and_file(tmp_path):
     env = render.compose_env(
-        answers(org_sign_in={"internal_networks": ["10.20.0.15/32"]}),
-        SECRETS,
-        STATE,
-        tmp_path,
+        answers(org_sign_in={"internal_networks": ["10.20.0.15/32"]}), SECRETS, STATE, tmp_path,
         IMAGES,
     )
     deny = env["SWARMFORGE_ZITADEL_DENYLIST"].split(",")

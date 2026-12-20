@@ -600,7 +600,9 @@ async def test_a_system_admin_keeps_that_role_when_their_org_role_changes(
     zitadel.add_user("u-sys", "sys@example.com", ORG, role="admin")
     _make_system_admin(zitadel, "u-sys")
     sysadmin = _auth(make_token(roles=("admin", "system_admin"), user_id="user-test"))
-    resp = await api_client.patch("/v1/members/u-sys", json={"role": "editor"}, headers=sysadmin)
+    resp = await api_client.patch(
+        "/v1/members/u-sys", json={"role": "editor"}, headers=sysadmin
+    )
     assert resp.status_code == 200
     assert sorted(zitadel.roles_of("u-sys")) == ["editor", "system_admin"]
     resp = await api_client.delete("/v1/members/u-sys", headers=sysadmin)

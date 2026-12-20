@@ -297,7 +297,9 @@ def test_zitadels_nanosecond_times_are_read():
     assert ema._parse_time("2027-01-02T03:04:05Z").year == 2027
 
 
-def test_the_admin_api_account_has_its_own_name_role_and_token_env(zitadel, monkeypatch, capsys):
+def test_the_admin_api_account_has_its_own_name_role_and_token_env(
+    zitadel, monkeypatch, capsys
+):
     monkeypatch.setenv("ZITADEL_SEED_PAT", ADMIN)
     monkeypatch.setenv("SWARMFORGE_MEMBERS_TOKEN", "not-this-one")
     monkeypatch.setenv("SWARMFORGE_ADMIN_API_TOKEN", "")
