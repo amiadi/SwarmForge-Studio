@@ -4,9 +4,9 @@
 same web interface as chapter 11, at `<api>/app/system`, and replaces
 the old `/admin/deployment` page. Written so far: admin mode, the
 system overview (what needs attention, the health of every part, the
-installation's use), organizations, monitoring, workflows, and
-installation and versions. Sign-in and identity, system administrators
-and system mail come in the next parts of stage 4; they are listed in the menu as **Soon** until
+installation's use), organizations, monitoring, workflows,
+system mail, and installation and versions. Sign-in and identity and
+system administrators come in the next part of stage 4; they are listed in the menu as **Soon** until
 then, and are marked **TBD** below. Until they are done, system
 administrators use the system admin API for them
 ([admin-api.md](../deployment/admin-api.md), chapter 10) and each tool's
@@ -129,9 +129,38 @@ then: `POST /v1/admin/system-admins` (chapter 6).
 
 ## System mail
 
-*TBD (next part of stage 4).* The mail server for invitations and
-password resets, and its test. Until then: `PUT /v1/admin/mail`
-(chapter 6).
+`/app/system/mail`: the address invitations, password resets and
+sign-in codes come from, for the whole installation (Zitadel sends
+them).
+
+- **Now**: the sender, the server, and whether it's on; **Turn off**
+  asks first (invitations then go back to being handed out as links).
+- **Send from where?**: three cards, each opening its own steps beside
+  the form:
+  - **Gmail or Google Workspace**: a separate Gmail account with 2-Step
+    Verification and an app password (with a button to Google's app
+    passwords page). Workspace admins may need to allow app passwords.
+  - **Microsoft 365**: a mailbox with **Authenticated SMTP** turned on
+    (the admin center steps, or the PowerShell line with a copy button),
+    sent through `smtp.office365.com:587`. Microsoft says that at the
+    end of December 2026 password sign-in to SMTP is turned off by
+    default for existing tenants (an admin can still turn it back on);
+    the page says so, since that is the likely reason for a refused
+    password. Sending with OAuth instead is *TBD*.
+  - **Another SMTP server**: Exchange on-premises, Postfix, SendGrid,
+    Mailgun, Amazon SES; a relay with no password is fine.
+- **Check connection** signs in to the server from SwarmForge and sends
+  nothing; with an address in **Send a test email to** (your own, filled
+  in), it also sends a short test email there. The answer says what went
+  wrong in plain words (a refused password, a port that's closed, TLS).
+  Only mail ports are allowed (25, 465, 587, 2525). Then **Save and turn
+  on** (or **Save without a check**). The password goes to Zitadel and
+  is never shown again; leave it empty to keep it.
+
+The overview's "no mail server" item and the mail health card lead
+here. API: `GET/PUT /v1/admin/mail`, `POST /v1/admin/mail/check`,
+`POST /v1/admin/mail/disable`; all are written to the audit log
+(`admin.mail.*`), without passwords.
 
 ## Monitoring
 

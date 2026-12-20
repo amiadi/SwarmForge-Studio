@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import case, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -41,6 +41,8 @@ from app.admin.grafana import configured as grafana_configured
 from app.admin.schemas import (
     ComponentVersion,
     InstanceDomain,
+    MailCheck,
+    MailChecked,
     StatDay,
     StatModel,
     StatSpace,
@@ -59,6 +61,8 @@ from app.api.db import get_session_factory
 from app.api.models import Run, RunStatus, RunUsage, Schedule, SwarmDefinition
 from app.api.ratelimit import limit_api_requests
 from app.api.routers import admin as admin_tools
+from app.security.audit import OUTCOME_FAILURE, OUTCOME_SUCCESS, audit_user_action
+from app.tools import mail as mail_tools
 
 logger = logging.getLogger(__name__)
 
@@ -548,3 +552,103 @@ async def deployment(user: AuthContext = Depends(_system_admin)) -> SystemDeploy
         zitadel_domains=domains,
         consoles=admin_tools._consoles(settings),
     )
+
+
+# --- system mail: trying settings before they're saved ---------------------------
+
+# The ports mail servers take submissions on; anything else is refused, so
+# this can't be used to probe other services from the server.
+MAIL_PORTS = {25, 465, 587, 2525}
+_TEST_SUBJECT = "SwarmForge Studio: test email"
+_TEST_BODY = (
+    "This is a test email from SwarmForge Studio's system mail settings.\n"
+    "If it reached you, invitations and password resets can be sent from this address.\n"
+)
+
+
+def _mail_settings(body: MailCheck) -> mail_tools.MailSettings:
+    password = body.password
+    if body.gmail:
+        password = "".join(password.split()) if password else None
+        host = body.host or admin_tools.GMAIL_HOST
+        user = body.user or body.gmail
+        sender = body.sender_address or body.gmail
+    else:
+        host, user, sender = body.host or "", body.user or "", body.sender_address or ""
+    name, _, port_text = host.rpartition(":")
+    try:
+        port = int(port_text)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422, detail="the host needs a port, like smtp.example.com:587"
+        ) from exc
+    if port not in MAIL_PORTS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"use a mail port ({', '.join(str(p) for p in sorted(MAIL_PORTS))})",
+        )
+    if user and not password:
+        raise HTTPException(status_code=422, detail="give the password to try it")
+    security = "tls" if port == 465 else ("starttls" if body.tls else "none")
+    return mail_tools.MailSettings(
+        org_id="system",
+        account_id="system-mail",
+        from_address=sender,
+        username=user,
+        password=password,
+        smtp_host=name.strip("[]"),
+        smtp_port=port,
+        smtp_security=security,
+        send_enabled=True,
+        display_name=body.sender_name,
+    )
+
+
+def _try_mail(settings: mail_tools.MailSettings, send_to: str | None) -> tuple[bool, str | None]:
+    """Signs in and, when asked, sends the test email. (sent, error)."""
+    from email.message import EmailMessage
+    from email.utils import formataddr
+
+    try:
+        client = mail_tools.smtp_connect(settings)
+    except Exception as exc:  # noqa: BLE001 - reported, not raised
+        return False, mail_tools.describe_error(exc)
+    try:
+        if not send_to:
+            return False, None
+        message = EmailMessage()
+        message["From"] = formataddr((settings.display_name or "", settings.from_address))
+        message["To"] = send_to
+        message["Subject"] = _TEST_SUBJECT
+        message.set_content(_TEST_BODY)
+        client.send_message(message, from_addr=settings.from_address, to_addrs=[send_to])
+        return True, None
+    except Exception as exc:  # noqa: BLE001
+        return False, mail_tools.describe_error(exc)
+    finally:
+        try:
+            client.quit()
+        except Exception:  # noqa: BLE001, S110 - closing after the answer
+            pass
+
+
+@router.post("/mail/check", response_model=MailChecked)
+async def check_mail(
+    body: MailCheck, request: Request, user: AuthContext = Depends(_system_admin)
+) -> MailChecked:
+    settings = _mail_settings(body)
+    sent, error = await asyncio.to_thread(_try_mail, settings, body.send_to)
+    await audit_user_action(
+        request,
+        user,
+        "admin.mail.check",
+        outcome=OUTCOME_FAILURE if error else OUTCOME_SUCCESS,
+        resource_type="mail",
+        details={
+            "host": f"{settings.smtp_host}:{settings.smtp_port}",
+            "sender": settings.from_address,
+            "test_to": body.send_to,
+            "error": error,
+        },
+    )
+    return MailChecked(ok=error is None, sent=sent, error=error)

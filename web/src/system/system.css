@@ -79,3 +79,14 @@
 .recip textarea.in { min-height: 80px; font-family: var(--mono); font-size: 14px; direction: ltr; }
 .wf .ltr { word-break: break-all; }
 .workers { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.cards { margin: 10px 0 4px; }
+.pcard { display: flex; flex-direction: column; gap: 4px; text-align: start; border: 1px solid var(--edge); background: var(--panel); border-radius: var(--r-card); padding: 14px; min-height: 84px; }
+.pcard small { color: var(--mut); font-size: 13px; }
+.pcard:hover { background: var(--son); }
+.pcard.on { border-color: var(--acc); box-shadow: 0 0 0 2px var(--acc); }
+.setup { margin-top: 16px; }
+.guide { background: var(--soft); border-radius: var(--r-card); padding: 14px 16px; }
+.guide ol { margin: 6px 0 10px; padding-inline-start: 20px; display: flex; flex-direction: column; gap: 8px; }
+.guide .note { margin: 8px 0; background: var(--ptb); color: var(--ptt); border-color: transparent; }
+.copyline { display: flex; gap: 6px; align-items: center; margin-top: 6px; }
+.copyline code { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; word-break: break-all; }

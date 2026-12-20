@@ -28,6 +28,7 @@ import { Layout } from "./shell/Layout";
 import { SystemOnly } from "./system/common";
 import { SystemDeploymentPage } from "./system/Deployment";
 import { SystemOrgsPage } from "./system/Orgs";
+import { SystemMail } from "./system/Mail";
 import { SystemMonitoring } from "./system/Monitoring";
 import { SystemOverview } from "./system/Overview";
 import { SystemWorkflows } from "./system/Workflows";
@@ -246,6 +247,7 @@ export function AppRoutes() {
         <Route path="audit" element={<OrgAdmin><Audit /></OrgAdmin>} />
         <Route path="system" element={<SystemOnly><SystemOverview /></SystemOnly>} />
         <Route path="system/orgs" element={<SystemOnly><SystemOrgsPage /></SystemOnly>} />
+        <Route path="system/mail" element={<SystemOnly><SystemMail /></SystemOnly>} />
         <Route path="system/monitoring" element={<SystemOnly><SystemMonitoring /></SystemOnly>} />
         <Route path="system/workflows" element={<SystemOnly><SystemWorkflows /></SystemOnly>} />
         <Route path="system/deployment" element={<SystemOnly><SystemDeploymentPage /></SystemOnly>} />

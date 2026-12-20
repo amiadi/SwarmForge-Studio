@@ -589,3 +589,19 @@ class SystemDeployment(BaseModel):
     add_domain_command: str
     zitadel_domains: list[InstanceDomain] | None
     consoles: AdminConsoles
+
+
+class MailCheck(MailUpdate):
+    """POST /v1/admin/mail/check: the same settings as PUT /mail, tried
+    from this server before they're saved. With `send_to`, a short test
+    email goes there too; without it nothing is sent."""
+
+    send_to: EmailStr | None = None
+
+
+class MailChecked(BaseModel):
+    ok: bool
+    # Signed in, and (when asked) the test email was accepted by the server.
+    sent: bool
+    # Password-free: what went wrong and where to look.
+    error: str | None

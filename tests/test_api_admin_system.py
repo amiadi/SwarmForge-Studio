@@ -373,3 +373,125 @@ async def test_stats_on_postgres_count_days_in_the_asked_time_zone(api_client, m
     # The old page's own sign-in comes back here with a code: it stays.
     callback = await api_client.get("/admin/deployment?code=abc&state=x")
     assert callback.status_code == 200
+
+
+class FakeSmtp:
+    def __init__(self, fail_send: bool = False) -> None:
+        self.sent: list = []
+        self.fail_send = fail_send
+        self.quit_called = False
+
+    def send_message(self, message, from_addr, to_addrs):
+        if self.fail_send:
+            import smtplib
+
+            raise smtplib.SMTPRecipientsRefused({to_addrs[0]: (550, b"no")})
+        self.sent.append((message["Subject"], from_addr, to_addrs))
+
+    def quit(self):
+        self.quit_called = True
+
+
+@pytest.mark.asyncio
+async def test_mail_check_signs_in_and_sends_a_test(
+    api_client, monkeypatch, sqlite_session_factory
+):
+    from sqlalchemy import select
+
+    from app.api.routers.admin_system import mail_tools
+    from app.security.models import AuditEvent
+
+    seen = {}
+    smtp = FakeSmtp()
+
+    def connect(settings):
+        seen["settings"] = settings
+        return smtp
+
+    monkeypatch.setattr(mail_tools, "smtp_connect", connect)
+    resp = await api_client.post(
+        "/v1/admin/mail/check",
+        json={"gmail": "bot@gmail.com", "password": "abcd efgh ijkl mnop", "send_to": "me@x.co"},
+    )
+    assert resp.json() == {"ok": True, "sent": True, "error": None}
+    settings = seen["settings"]
+    assert (settings.smtp_host, settings.smtp_port, settings.smtp_security) == (
+        "smtp.gmail.com",
+        465,
+        "tls",
+    )
+    assert settings.password == "abcdefghijklmnop"
+    assert smtp.sent == [("SwarmForge Studio: test email", "bot@gmail.com", ["me@x.co"])]
+    assert smtp.quit_called
+
+    async with sqlite_session_factory() as session:
+        (event,) = (
+            await session.scalars(select(AuditEvent).where(AuditEvent.action == "admin.mail.check"))
+        ).all()
+    assert "abcd" not in str(event.details)
+
+    # Without send_to: sign in only.
+    smtp.sent.clear()
+    resp = await api_client.post(
+        "/v1/admin/mail/check",
+        json={
+            "host": "smtp.office365.com:587",
+            "user": "a@b.co",
+            "password": "p",
+            "sender_address": "a@b.co",
+        },
+    )
+    assert resp.json() == {"ok": True, "sent": False, "error": None}
+    assert seen["settings"].smtp_security == "starttls"
+    assert smtp.sent == []
+
+
+@pytest.mark.asyncio
+async def test_mail_check_says_what_failed(api_client, monkeypatch):
+    import smtplib
+
+    from app.api.routers.admin_system import mail_tools
+
+    def refuse(settings):
+        raise smtplib.SMTPAuthenticationError(535, b"bad")
+
+    monkeypatch.setattr(mail_tools, "smtp_connect", refuse)
+    resp = await api_client.post(
+        "/v1/admin/mail/check", json={"gmail": "bot@gmail.com", "password": "nope"}
+    )
+    assert resp.json() == {
+        "ok": False,
+        "sent": False,
+        "error": "the server refused the user name or password",
+    }
+
+    monkeypatch.setattr(mail_tools, "smtp_connect", lambda s: FakeSmtp(fail_send=True))
+    resp = await api_client.post(
+        "/v1/admin/mail/check",
+        json={"gmail": "bot@gmail.com", "password": "x", "send_to": "me@x.co"},
+    )
+    assert resp.json()["ok"] is False and resp.json()["sent"] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"host": "db.internal:5432", "sender_address": "a@b.co"},
+        {"host": "smtp.x.co:587", "user": "a@b.co", "sender_address": "a@b.co"},
+    ],
+)
+async def test_mail_check_refuses_other_ports_and_a_missing_password(api_client, body):
+    resp = await api_client.post("/v1/admin/mail/check", json=body)
+    assert resp.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_mail_check_is_for_system_admins(api_client, make_token):
+    token = make_token(roles=("admin",))
+    resp = await api_client.post(
+        "/v1/admin/mail/check",
+        json={"gmail": "bot@gmail.com", "password": "x"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 403

@@ -23,9 +23,9 @@ export function localZone(): string {
 }
 
 /** Where to fix an attention item: a page here, else the tool's console. */
-function fixFor(item: AttentionItem, consoles: Consoles | undefined): { to?: string; href?: string } | null {
+function fixFor(item: AttentionItem): { to?: string; href?: string } | null {
   if (item.code === "alert_firing" || item.code === "alerts_no_recipient") return { to: "/system/monitoring" };
-  if (item.code === "no_mail" && consoles?.zitadel) return { href: consoles.zitadel };
+  if (item.code === "no_mail") return { to: "/system/mail" };
   if (item.code === "no_workers") return { to: "/system/workflows" };
   return null;
 }
@@ -47,7 +47,7 @@ function Attention({ overview }: { overview: AdminOverview }) {
         {items.map((item, i) => {
           const message = `att_${item.code}` in S ? t(`att_${item.code}` as Key, { title: item.message }) : item.message;
           const hint = `att_${item.code}Fix` in S ? t(`att_${item.code}Fix` as Key) : null;
-          const fix = fixFor(item, overview.consoles);
+          const fix = fixFor(item);
           return (
             <li key={`${item.code}-${i}`} className="item">
               <span className="badge need" aria-hidden="true">!</span>
@@ -81,7 +81,7 @@ function Health({ overview }: { overview: AdminOverview }) {
       <div className="health">
         {overview.services.map((service) => {
           const console = consoleFor(service.name, overview.consoles);
-          const page = ({ grafana: "/system/monitoring", temporal: "/system/workflows" } as Record<string, string>)[service.name];
+          const page = ({ grafana: "/system/monitoring", temporal: "/system/workflows", mail: "/system/mail" } as Record<string, string>)[service.name];
           return (
             <div key={service.name} className={`svc ${service.status}`}>
               <div className="row">
