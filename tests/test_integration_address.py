@@ -42,8 +42,10 @@ async def test_a_wrong_address_says_what_to_do(api_client, sqlite_session_factor
     )
     assert resp.status_code == 400
     detail = resp.json()["detail"]
-    assert detail.startswith("return address not allowed:")
-    assert "https://api.sf.internal" in detail and DEFAULT_PUBLIC_BASE_URL in detail
+    assert detail.startswith(
+        "return address not allowed: https://api.sf.internal is neither this system's "
+        f"address ({DEFAULT_PUBLIC_BASE_URL})"
+    )
     assert "System > Integrations" in detail
 
 
