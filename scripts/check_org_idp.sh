@@ -311,11 +311,21 @@ done_url=$(curl -sS -o /dev/null -w '%{redirect_url}' $opts "$to_zitadel")
 # Read the test sign-in that came back to DONE_URL through PROVIDER_ID,
 # with the sign-in API; the answer in $work/out.
 finish_test() {
+    # Zitadel adds its own parameters and sorts them all by name.
+    query="${1#*\?}"
     case "$1" in
-        https://*"/app/sign-in?idp_test=$2&"*) ;;
+        https://*"/app/sign-in?"*) ;;
         *) echo "Zitadel didn't send the test sign-in back to the Sign-in page (it went to: ${1%%\?*})"; exit 1 ;;
     esac
-    query="${1#*\?}"
+    case "&$query&" in
+        *"&idp_test=$2&"*) ;;
+        *) echo "the test sign-in came back for another provider than $2"; exit 1 ;;
+    esac
+    case "&$query&" in
+        *"&error="*)
+            echo "the test sign-in failed: $(printf '%s' "$query" | tr '&' '\n' | grep '^error' | tr '\n' ' ')"
+            exit 1 ;;
+    esac
     jq -n --arg q "$query" '$q | split("&") | map(split("=") | {(.[0]): (.[1:] | join("="))}) | add
         | {intent_id: .id, token: .token}' >"$work/finish.json"
     # The values are as Zitadel put them in the address (URL-encoded).
