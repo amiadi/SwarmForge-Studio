@@ -6,7 +6,7 @@
 # The web interface (web/, React + Vite): built here, and only its static
 # files go into the api image, which serves them at /app/
 # (app/api/routers/web.py). Node isn't in the final image.
-FROM node:22-slim AS web
+FROM node:26-slim AS web
 WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
