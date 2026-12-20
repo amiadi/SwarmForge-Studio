@@ -365,3 +365,7 @@ small.good { color: var(--okt); display: block; }
   .dlg { min-height: 100%; border-radius: 0; }
   .dlg-h { border-radius: 0; }
 }
+/* A provider's logo sits on a white tile in both themes, as brands draw them. */
+.lg.logo { background: #fff; border: 1px solid var(--line); }
+.lg.logo svg { width: 62%; height: 62%; }
+.dlg-h .lg { width: 30px; height: 30px; font-size: 11px; }

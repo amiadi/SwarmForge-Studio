@@ -11,6 +11,7 @@ import { api } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import type { LdapTestResult, OrgIdentityProvider, SignInTestStart } from "../lib/types";
 import { AddLdap, AddOidc, AddSaml, Field, deniedAddress, errorText } from "./IdpForms";
+import { LOGOS } from "./idpLogos";
 import { GUIDES, domainToBaseDn, entraProblems, guideFor, parseEntraOutput, say, toRequest } from "./idpGuides";
 import type { Guide, GuideContext, ProviderKey, Step } from "./idpGuides";
 import { CopyValue, Overlay, Strong } from "./Overlay";
@@ -49,15 +50,32 @@ const MARK: Record<ProviderKey, string> = {
   saml: "SA",
 };
 
+/** The provider's logo where there is one (idpLogos.ts), else letters. */
+export function ProviderMark({ providerKey }: { providerKey: ProviderKey }) {
+  const logo = LOGOS[providerKey];
+  if (!logo) {
+    return (
+      <span className="lg" aria-hidden="true">
+        {MARK[providerKey]}
+      </span>
+    );
+  }
+  return (
+    <span className="lg logo" aria-hidden="true">
+      <svg viewBox="0 0 24 24" focusable="false">
+        <path d={logo.d} fill={logo.color} />
+      </svg>
+    </span>
+  );
+}
+
 export function ProviderCards({ onPick }: { onPick: (key: ProviderKey) => void }) {
   const { lang } = useI18n();
   return (
     <div className="pcards">
       {GUIDES.map((g) => (
         <button key={g.key} type="button" className="pcard" onClick={() => onPick(g.key)}>
-          <span className="lg" aria-hidden="true">
-            {MARK[g.key]}
-          </span>
+          <ProviderMark providerKey={g.key} />
           <span className="grow">
             <strong>{g.name}</strong> <span className="badge mut">{g.protocol.toUpperCase()}</span>
             <small>{say(lang, g.blurb)}</small>
@@ -398,7 +416,16 @@ export function ConnectProvider({
     onAdded();
   };
   return (
-    <Overlay title={t("idpConnectWith", { name: guide.name })} sub={say(lang, guide.blurb)} onClose={onClose}>
+    <Overlay
+      title={
+        <span className="row">
+          <ProviderMark providerKey={guide.key} />
+          {t("idpConnectWith", { name: guide.name })}
+        </span>
+      }
+      sub={say(lang, guide.blurb)}
+      onClose={onClose}
+    >
       {added ? (
         <AfterConnect guide={guide} provider={added} callback={callback} onDone={onClose} />
       ) : (

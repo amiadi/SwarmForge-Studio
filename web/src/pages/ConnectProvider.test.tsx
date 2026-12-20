@@ -86,6 +86,18 @@ describe("guides", () => {
   });
 });
 
+describe("cards", () => {
+  it("show a provider's logo where there is one, and letters elsewhere", async () => {
+    mockApi({ ...SIGNED_IN, "/v1/org/identity": IDENTITY });
+    renderAt("/sign-in");
+    const google = await screen.findByRole("button", { name: /^Google Workspace/ });
+    expect(google.querySelector(".lg.logo svg path")).toHaveAttribute("fill", "#4285F4");
+    const entra = screen.getByRole("button", { name: /^Microsoft Entra ID/ });
+    expect(entra.querySelector(".lg.logo")).toBeNull();
+    expect(entra.querySelector(".lg")).toHaveTextContent("En");
+  });
+});
+
 describe("connecting Entra ID", () => {
   it("fills in from the script's output, refuses the tenant as client id, and connects", async () => {
     const added = vi.fn();
