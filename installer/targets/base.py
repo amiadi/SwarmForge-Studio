@@ -9,7 +9,7 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from installer import config, members, tls
+from installer import adminapi, config, members, tls
 from installer.detect import HostInfo
 from installer.runner import Runner
 from installer.state import Workdir
@@ -175,33 +175,43 @@ class Target:
         raise NotImplementedError
 
     def admin_token(self) -> str:
-        """An instance admin's token for Zitadel's admin API: the one
-        Zitadel wrote on its first start (valid for a day), or
-        ZITADEL_SEED_PAT when that one has expired."""
-        token = os.environ.get("ZITADEL_SEED_PAT", "").strip()
+        """An instance admin's token for Zitadel's admin API, the first of:
+        ZITADEL_SEED_PAT; the one Zitadel wrote on its first start, while
+        it's valid (a day); the system admin API account's own token
+        (IAM_OWNER, kept in secrets.json). Raises DeployError, saying how
+        to go on, when there's none."""
+        token = self.optional_admin_token()
         if token:
-            self.run.add_secrets([token])
             return token
-        return self.read_admin_pat()
+        raise DeployError(
+            "no instance admin token for Zitadel: its one-time token has expired and the "
+            "system admin API's account (swarmforge-admin-api) has no valid token in "
+            "secrets.json yet. Run the installer again with ZITADEL_SEED_PAT set to an "
+            "instance admin's token (scripts/get_admin_token.sh prints one)."
+        )
 
     def read_admin_pat(self) -> str:
         raise NotImplementedError
 
     def optional_admin_token(self) -> str:
         """An instance admin token when one is at hand without asking:
-        ZITADEL_SEED_PAT, or Zitadel's one-time token while it's valid.
-        Empty otherwise (the member-management step can then still renew
-        its token with the token itself)."""
+        ZITADEL_SEED_PAT, Zitadel's one-time token while it's valid, or
+        the system admin API account's own token. Empty otherwise (the
+        member-management step can then still renew its token with the
+        token itself)."""
         token = os.environ.get("ZITADEL_SEED_PAT", "").strip()
         if token:
             self.run.add_secrets([token])
             return token
-        if not members.admin_token_usable(self.ctx.state):
-            return ""
-        try:
-            return self.read_admin_pat()
-        except DeployError:
-            return ""
+        if members.admin_token_usable(self.ctx.state):
+            try:
+                return self.read_admin_pat()
+            except DeployError:
+                pass
+        token = adminapi.stored_zitadel_token(self.ctx.secrets, self.ctx.state)
+        if token:
+            self.run.add_secrets([token])
+        return token
 
     def run_members_setup(self, args: list[str], input_text: str):
         """Runs deploy/ensure_members_account.py in the api image (see

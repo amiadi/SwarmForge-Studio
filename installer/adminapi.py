@@ -25,6 +25,7 @@ state["admin_api"] keeps what isn't secret (token ids, expiry).
 
 from __future__ import annotations
 
+import calendar
 import time
 
 from installer import members
@@ -96,6 +97,22 @@ def record(kind: str, result: dict, secrets: dict, state: dict) -> bool:
     entry[kind] = item
     state["admin_api"] = entry
     return changed
+
+
+def stored_zitadel_token(secrets: dict, state: dict, now: float | None = None) -> str:
+    """The admin API account's own Zitadel token (instance role IAM_OWNER)
+    when it's kept and not about to expire, else "". Once Zitadel's
+    one-time token has expired, it stands in as the instance admin's
+    token, so re-runs need no ZITADEL_SEED_PAT."""
+    token = secrets.get(ZITADEL_SECRET_KEY, "")
+    expires = ((state.get("admin_api") or {}).get("zitadel") or {}).get("expires", "")
+    if not token or not expires:
+        return ""
+    try:
+        limit = calendar.timegm(time.strptime(expires, "%Y-%m-%dT%H:%M:%SZ"))
+    except ValueError:
+        return ""
+    return token if (now if now is not None else time.time()) < limit - 300 else ""
 
 
 def token_revision(state: dict) -> str:

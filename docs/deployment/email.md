@@ -92,9 +92,11 @@ and kept in `secrets.json` in the work directory, never in
 The setup is applied after the first organization is created and again
 only when the answers or the password change. It uses the short-lived
 token Zitadel creates on its first start, which lasts one day; on a later
-run, set `ZITADEL_SEED_PAT` to an instance admin token. If the setup
-fails, the installer says why, keeps link mode and the rest of the
-install stands.
+run, the system admin API's own account (`zitadel_admin_api_token` in
+`secrets.json`, instance role IAM_OWNER). `ZITADEL_SEED_PAT`, when set,
+comes first; it's needed only by an install that has neither. If the
+setup fails, the installer says why, keeps link mode and the rest of the
+install stands, but it ends with a "Not finished" list and exit code 5.
 
 Answers file keys (`email`):
 

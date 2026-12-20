@@ -37,6 +37,9 @@ from installer.ui import UI, MissingAnswer
 REPO = Path(__file__).resolve().parent.parent
 
 EXIT_OK, EXIT_ERROR, EXIT_ANSWERS, EXIT_PREFLIGHT, EXIT_DEPLOY = 0, 1, 2, 3, 4
+# The stack runs, but a setup step the answers ask for (email, sign-in, ...)
+# failed: see unfinished_steps.
+EXIT_UNFINISHED = 5
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
@@ -341,6 +344,34 @@ def summary(
         ui.info("You'll be asked to change it at first sign-in.")
 
 
+def unfinished_steps(answers: dict, secrets: dict, state: dict) -> list[str]:
+    """The setup steps after the deploy that the answers ask for but that
+    didn't get done (each warned as it failed). The stack runs without
+    them, but the install isn't what the answers describe."""
+    if not (state.get("seed") or {}).get("project_id"):
+        return []
+    missing = []
+    if not secrets.get(members.SECRET_KEY):
+        missing.append("member management (/v1/members answers 501)")
+    if mailserver.wanted(answers) and mailserver.member_invites(state) != "email":
+        missing.append("email (Zitadel's mail server; invitations come back as links)")
+    if not sso.web_client_id(answers, state):
+        missing.append("the web interface's sign-in")
+    if config.single_sign_on(answers):
+        absent = sorted(set(sso.wanted(answers)) - set(sso.ready(answers, secrets, state)))
+        if absent:
+            missing.append("single sign-on for " + ", ".join(absent))
+    if not secrets.get(adminapi.ZITADEL_SECRET_KEY):
+        missing.append("the system admin API's Zitadel account")
+    if config.observability_enabled(answers) and not secrets.get(adminapi.GRAFANA_SECRET_KEY):
+        missing.append("the system admin API's Grafana account")
+    if "individual" in config.signup_kinds(answers) and not (state.get("signup") or {}).get(
+        "individuals_org_id"
+    ):
+        missing.append("sign-up for individuals")
+    return missing
+
+
 def run_install(args: argparse.Namespace) -> int:
     ui, workdir, runner, answers = setup(args)
     host = detect(runner)
@@ -486,6 +517,18 @@ def run_install(args: argparse.Namespace) -> int:
     except (CommandError, OSError):
         cluster_ip = None
     summary(ui, answers, workdir, ca, seed_result, state, cluster_ip)
+    unfinished = unfinished_steps(answers, secrets, state)
+    if unfinished:
+        ui.heading("Not finished")
+        for step in unfinished:
+            ui.fail(f"Not set up: {step}.")
+        ui.fail(
+            "The stack runs, but these steps failed (see the warnings above and "
+            f"{workdir.log_file}). Fix the cause and run the installer again (re-runs are safe). "
+            "If Zitadel's one-time admin token has expired and there's no admin API account "
+            "yet, set ZITADEL_SEED_PAT to an instance admin's token."
+        )
+        return EXIT_UNFINISHED
     return EXIT_OK
 
 

@@ -62,6 +62,7 @@ The installer exits with:
 | 2 | the answers are missing or invalid |
 | 3 | a pre-flight check failed (nothing was changed) |
 | 4 | the deployment or its health check failed (rolled back) |
+| 5 | the system runs, but a step you asked for (email, sign-in, the admin API, sign-up) failed; the end of the output lists them |
 
 Everything it ran is in `install.log` in the work directory, with
 secrets redacted.

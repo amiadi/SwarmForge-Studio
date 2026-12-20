@@ -23,7 +23,8 @@ logs today.
 | Exits with 4 | Deploying or the health check failed. It printed the container states and last log lines, saved them to `install.log`, and rolled back |
 | Port 80 or 443 is taken | The installer says by what and offers other ports. It never stops what's using them; choose others (`ports.http`, `ports.https`) |
 | The seed didn't run on a re-install | Zitadel's one-time token exists only on its very first start and lasts a day. Run `deploy/seed_admin_org.py` by hand with `ZITADEL_SEED_PAT` |
-| A step says it needs an instance admin token | An install made before that feature. Re-run with `ZITADEL_SEED_PAT=<token> ./install.sh` (chapter 13) |
+| Exits with 5 | The system runs, but a step you asked for didn't get done: email, the web interface's or the tools' sign-in, the admin API, sign-up. The output ends with a "Not finished" list, and each step's warning above it says why. Fix the cause and run it again |
+| A step says it needs an instance admin token | Zitadel's one-time token lasts a day; after that the installer uses the system admin API's own account (`zitadel_admin_api_token` in `secrets.json`). An install that doesn't have that account yet needs `ZITADEL_SEED_PAT=<token> ./install.sh` once (chapter 13) |
 
 ## Reaching the system
 
