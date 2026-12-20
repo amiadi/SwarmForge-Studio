@@ -234,6 +234,11 @@ services:
       SWARMFORGE_PLATFORM_ORG_ID: ${SWARMFORGE_PLATFORM_ORG_ID:-}
       # The web interface's sign-in app (/app/); empty: the login app's.
       SWARMFORGE_WEB_CLIENT_ID: ${SWARMFORGE_WEB_CLIENT_ID:-}
+      # The API's public address (the installer sets it from the API's
+      # name): each service's redirect address is {it}/v1/integrations/
+      # {provider}/callback. A system admin can change it on the
+      # Integrations page. Empty: http://localhost:8000.
+      SWARMFORGE_PUBLIC_BASE_URL: ${SWARMFORGE_PUBLIC_BASE_URL:-}
       # "email" once the installer has set up Zitadel's mail server
       # (answers "email"), else "link": invitations come back as a link.
       SWARMFORGE_MEMBER_INVITES: ${SWARMFORGE_MEMBER_INVITES:-link}

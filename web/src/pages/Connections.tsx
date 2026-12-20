@@ -3,8 +3,8 @@
 // integrations.py), the updates they bring, and the org's connections
 // (OrgConnections.tsx).
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useSearchParams } from "react-router-dom";
-import { api } from "../lib/api";
+import { Link, useSearchParams } from "react-router-dom";
+import { ApiError, api } from "../lib/api";
 import { useI18n } from "../lib/i18n";
 import { useSession } from "../lib/session";
 import type { IntegrationUpdate, Provider, UserConnection } from "../lib/types";
@@ -48,6 +48,27 @@ function ReturnFromConnect() {
   );
 }
 
+/** The API's word for a page to come back to that the system doesn't
+ * allow (app/integrations/service.py RETURN_NOT_ALLOWED). */
+const RETURN_NOT_ALLOWED = "return address not allowed";
+
+function ReturnRefused() {
+  const { t } = useI18n();
+  const session = useSession();
+  return (
+    <div className="note bad" role="alert">
+      <span className="grow">
+        {t("connReturnRefused")} {session.me?.system_admin ? null : t("connReturnAsk")}
+      </span>
+      {session.me?.system_admin && (
+        <Link className="btn sm" to="/system/integrations">
+          {t("connReturnFix")}
+        </Link>
+      )}
+    </div>
+  );
+}
+
 function Mine() {
   const { t, relative } = useI18n();
   const client = useQueryClient();
@@ -73,9 +94,11 @@ function Mine() {
     onSuccess: () => client.invalidateQueries({ queryKey: ["updates"] }),
   });
   if (providers.isLoading || mine.isLoading) return <Loading />;
+  const refused = connect.error instanceof ApiError && connect.error.detail.startsWith(RETURN_NOT_ALLOWED);
   return (
     <>
-      <ErrorNote error={providers.error ?? mine.error ?? connect.error ?? disconnect.error ?? sync.error} />
+      {refused && <ReturnRefused />}
+      <ErrorNote error={providers.error ?? mine.error ?? (refused ? null : connect.error) ?? disconnect.error ?? sync.error} />
       <div className="list">
         {(providers.data ?? []).map((p) => {
           const connection = mine.data?.find((c) => c.provider === p.name);
@@ -158,6 +181,9 @@ export function Connections() {
       <div className="cols">
         <section className="panel">
           <h2>{t("myConnections")}</h2>
+          <p className="muted small">
+            {t("myConnectionsHint")} {!session.isPersonal && t("myConnectionsOrgHint")}
+          </p>
           <Mine />
         </section>
         <section className="panel">

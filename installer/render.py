@@ -102,6 +102,10 @@ def compose_env(
         "SWARMFORGE_API_HOST": answers["dns"]["api_host"],
         "SWARMFORGE_AUTH_HOST": answers["dns"]["auth_host"],
         "SWARMFORGE_AUTH_URL": config.auth_url(answers),
+        # The API's own address: Slack's and Confluence's redirect
+        # addresses hang on it, and so does where the browser may come
+        # back to after someone connects an account (app/integrations).
+        "SWARMFORGE_PUBLIC_BASE_URL": config.api_url(answers),
         "SWARMFORGE_HTTP_PORT": str(answers["ports"]["http"]),
         "SWARMFORGE_HTTPS_PORT": str(answers["ports"]["https"]),
         "SWARMFORGE_CADDY_TLS": caddy_tls(answers),

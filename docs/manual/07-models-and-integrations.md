@@ -82,22 +82,34 @@ Any user can connect their own Slack or Confluence account, and their
 runs then get tools that act as them in those services
 ([Personal service connections](../technical-reference.md#personal-service-connections-appintegrations-phase-8)).
 For this, the platform needs its own registered Slack app and Atlassian
-OAuth app, and the API needs their settings:
+OAuth app. A system administrator sets both on **System** >
+**Integrations** (chapter 12), with a guide and the addresses to paste.
+The same page shows **the system's address**: each service's redirect
+address is `{address}/v1/integrations/{provider}/callback`, and people
+come back to that address after they connect. `./install.sh` and the
+Helm chart set it from the API's name; it can also be set on that page.
+The environment variables still work, and what's set on the page wins:
 
 | Variable | What |
 | --- | --- |
-| `SWARMFORGE_PUBLIC_BASE_URL` | the API's public address; the redirect address to register is `{this}/v1/integrations/{provider}/callback` |
-| `SWARMFORGE_INTEGRATION_REDIRECT_ALLOWLIST` | the web pages the browser may return to afterwards |
+| `SWARMFORGE_PUBLIC_BASE_URL` | the API's public address (the installer sets it; empty means `http://localhost:8000`) |
+| `SWARMFORGE_INTEGRATION_REDIRECT_ALLOWLIST` | other web pages the browser may return to, only when the web interface is served from another address |
 | `SWARMFORGE_SLACK_CLIENT_ID`, `SWARMFORGE_SLACK_CLIENT_SECRET`, `SWARMFORGE_SLACK_SIGNING_SECRET` | the Slack app |
 | `SWARMFORGE_ATLASSIAN_CLIENT_ID`, `SWARMFORGE_ATLASSIAN_CLIENT_SECRET` | the Atlassian app |
 
-**Not yet covered:** neither `./install.sh` nor the Helm chart sets
-these today, so on an installed system they have to be added to the
-API's and the worker's environment by hand. A provider without them
-shows `"configured": false` in `GET /v1/integrations/providers`.
+If **Connect** on **My accounts** says the system's address isn't set
+right, the address is wrong: before this change the installer didn't set
+it. Re-run `./install.sh`, or set it on the Integrations page.
+
+Slack is supported for an organization in two ways, side by side: a bot
+the organization's admin adds under the organization's connections,
+which starts a swarm when someone writes to it, and each person's own
+account through the system's Slack app, which gives their runs tools
+that act as them.
+
 Connecting to the real Slack and Atlassian services hasn't been tested;
-the code is tested against simulated responses. Both are planned for
-stage 5 (chapter 5).
+the code is tested against simulated responses. A test against the real
+services is planned for stage 5 (chapter 5).
 
 ## Email tools
 

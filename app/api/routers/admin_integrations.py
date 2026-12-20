@@ -8,12 +8,19 @@ What a system admin sets here is stored in `integration_apps`
 environment (app/integrations/config.py). Removing it goes back to the
 environment's values. Secrets are never sent back: the page sees only
 whether each one is set.
+
+The system's own address (`/address`) is set here too: each service's
+redirect address hangs on it, and so does where the browser may come
+back to after someone connects an account. The installer sets it from
+the API's name; what a system admin sets here (`integration_settings`,
+migration 0020) wins over that.
 """
 
 from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -26,12 +33,14 @@ from app.api.ratelimit import limit_api_requests
 from app.api.secrets import decrypt_secret, encrypt_secret
 from app.integrations.config import (
     APP_FIELDS,
+    DEFAULT_PUBLIC_BASE_URL,
+    admin_address,
     environment_settings,
     get_integration_settings,
     refresh_integration_apps,
 )
 from app.integrations.confluence import SCOPES as CONFLUENCE_SCOPES
-from app.integrations.models import IntegrationApp, UserConnection
+from app.integrations.models import IntegrationApp, IntegrationSettingsRow, UserConnection
 from app.integrations.registry import PROVIDER_CLASSES
 from app.integrations.slack import USER_SCOPES as SLACK_SCOPES
 from app.security.audit import audit_user_action
@@ -80,6 +89,81 @@ class IntegrationAppUpdate(BaseModel):
     # Left out or null: keep the stored one. "" clears it.
     client_secret: str | None = Field(default=None, max_length=1000)
     signing_secret: str | None = Field(default=None, max_length=1000)
+
+
+class AddressRead(BaseModel):
+    # The address in use now, and where it comes from: "admin" (set
+    # here), "environment" (SWARMFORGE_PUBLIC_BASE_URL, which the
+    # installer sets) or "default" (nothing set: http://localhost:8000,
+    # right only on a developer's own machine).
+    public_base_url: str
+    source: str
+    environment_value: str | None
+    # Other addresses the browser may come back to after a connect: the
+    # ones set here, and the environment's (read-only here).
+    return_origins: list[str]
+    environment_return_origins: list[str]
+    # What to paste into each service's app settings.
+    callback_urls: dict[str, str]
+    slack_events_url: str
+    updated_by: str | None
+    updated_at: datetime | None
+
+
+class AddressUpdate(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    # Null or "": forget what was set here, so the environment's applies.
+    public_base_url: str | None = Field(default=None, max_length=500)
+    return_origins: list[str] = Field(default_factory=list, max_length=20)
+
+
+def _origin_or_422(value: str, what: str) -> str:
+    """`scheme://host[:port]` in lower case, or a 422 that says what's wrong.
+    Only an address with nothing after the host: the paths are added."""
+    raw = value.strip()
+    parts = urlsplit(raw)
+    problem = None
+    if parts.scheme.lower() not in ("http", "https"):
+        problem = "must start with https:// (or http://)"
+    elif not parts.hostname:
+        problem = "needs a host name"
+    elif parts.username or parts.password:
+        problem = "can't hold a user name or password"
+    elif parts.path not in ("", "/") or parts.query or parts.fragment:
+        problem = (
+            "must be just the address, with nothing after the host (like https://api.example.com)"
+        )
+    else:
+        try:
+            parts.port  # noqa: B018 - raises on a bad port
+        except ValueError:
+            problem = "has a port that isn't a number"
+    if problem:
+        raise HTTPException(status_code=422, detail=f"{what} {raw!r} {problem}")
+    return f"{parts.scheme.lower()}://{parts.netloc.lower()}"
+
+
+def _address_read() -> AddressRead:
+    env = environment_settings()
+    effective = get_integration_settings()
+    stored = admin_address()
+    env_value = env.public_base_url if env.public_base_url != DEFAULT_PUBLIC_BASE_URL else None
+    source = "admin" if stored.get("public_base_url") else "environment" if env_value else "default"
+    base = effective.public_base_url.rstrip("/")
+    return AddressRead(
+        public_base_url=base,
+        source=source,
+        environment_value=env_value,
+        return_origins=list(stored.get("return_origins") or []),
+        environment_return_origins=list(env.integration_redirect_allowlist),
+        callback_urls={
+            name: effective.redirect_uri(name) for name in PROVIDER_CLASSES if name in APP_FIELDS
+        },
+        slack_events_url=f"{base}/v1/integrations/slack/events",
+        updated_by=stored.get("updated_by"),
+        updated_at=stored.get("updated_at"),
+    )
 
 
 def _fields(provider: str) -> dict[str, str]:
@@ -143,6 +227,54 @@ async def list_integration_apps(
 ) -> list[IntegrationAppRead]:
     await refresh_integration_apps(force=True)
     return [await _read(session, name) for name in PROVIDER_CLASSES if name in APP_FIELDS]
+
+
+@router.get("/address", response_model=AddressRead)
+async def get_address(user: AuthContext = Depends(_system_admin)) -> AddressRead:
+    await refresh_integration_apps(force=True)
+    return _address_read()
+
+
+@router.put("/address", response_model=AddressRead)
+async def set_address(
+    body: AddressUpdate,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    user: AuthContext = Depends(_system_admin),
+) -> AddressRead:
+    base = (body.public_base_url or "").strip()
+    public_base_url = _origin_or_422(base, "The system's address") if base else None
+    origins: list[str] = []
+    for value in body.return_origins:
+        if not value.strip():
+            continue
+        origin = _origin_or_422(value, "The return address")
+        if origin not in origins:
+            origins.append(origin)
+    row = await session.get(IntegrationSettingsRow, 1)
+    now = datetime.now(timezone.utc)
+    if public_base_url is None and not origins:
+        if row is not None:
+            await session.delete(row)
+    else:
+        if row is None:
+            row = IntegrationSettingsRow(id=1, updated_at=now)
+            session.add(row)
+        row.public_base_url = public_base_url
+        row.return_origins = origins
+        row.updated_by = user.user_id
+        row.updated_at = now
+    await session.commit()
+    await refresh_integration_apps(force=True)
+    await audit_user_action(
+        request,
+        user,
+        "admin.integration.address_update",
+        resource_type="integration_settings",
+        resource_id="address",
+        details={"public_base_url": public_base_url, "return_origins": origins},
+    )
+    return _address_read()
 
 
 @router.put("/{provider}", response_model=IntegrationAppRead)

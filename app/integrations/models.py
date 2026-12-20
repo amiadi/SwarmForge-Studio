@@ -113,3 +113,23 @@ class IntegrationApp(Base):
     encrypted_secrets: Mapped[str | None] = mapped_column(Text, default=None)
     updated_by: Mapped[str | None] = mapped_column(String(255), default=None)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class IntegrationSettingsRow(Base):
+    """The system's own address for connecting services, as a system admin
+    set it in the admin area (migration 0020): one row, id 1.
+
+    `public_base_url` wins over SWARMFORGE_PUBLIC_BASE_URL: each service's
+    redirect address is `{it}/v1/integrations/{provider}/callback`, and
+    the browser may come back to it after a connect. `return_origins`
+    adds other addresses the browser may come back to (a web interface
+    served from another address) to SWARMFORGE_INTEGRATION_REDIRECT_ALLOWLIST.
+    """
+
+    __tablename__ = "integration_settings"
+
+    id: Mapped[int] = mapped_column(primary_key=True, default=1)
+    public_base_url: Mapped[str | None] = mapped_column(String(500), default=None)
+    return_origins: Mapped[list[str] | None] = mapped_column(JSON, default=None)
+    updated_by: Mapped[str | None] = mapped_column(String(255), default=None)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

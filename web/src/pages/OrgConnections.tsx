@@ -192,6 +192,7 @@ function AddForm({ onDone }: { onDone: () => void }) {
           </div>
         </div>
       )}
+      {form.kind === "slack" && <p className="muted small">{t("kind_slackHint")}</p>}
       {form.kind === "slack" && (
         <div className="f2">
           <div className="field">

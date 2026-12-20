@@ -329,6 +329,22 @@ workflows**, which opens this page at that run's workflow. API:
 `/app/system/integrations`: everything the installation connects to, in
 one place.
 
+**The system's address** comes first. Slack and Confluence send people
+back to it after they approve their account, and the addresses to paste
+into each service's settings hang on it. `./install.sh` sets it from the
+API's name (`https://<api host>`, with the port when it isn't 443); with
+nothing set the API assumes `http://localhost:8000`, and nobody can
+connect. The panel shows the address in use and where it comes from
+(**Set here**, **From the installation** or **Not set**), warns when
+it isn't set or differs from the address you're browsing at (with **Use
+this page's address**), takes other return addresses for a web
+interface served from another address, and lists the redirect and events
+addresses to copy into Slack and Confluence. What's set here wins over
+`SWARMFORGE_PUBLIC_BASE_URL`; **Back to the installation's address**
+forgets it. Change the addresses in Slack and Confluence too after
+changing it. The overview lists an address that isn't set as something
+that needs attention.
+
 **Services people connect** (Slack and Atlassian Confluence). Each person
 connects their own account on **Connections** (chapter 11), through one
 app the system registers with the service. Here a system administrator:
@@ -350,6 +366,12 @@ app the system registers with the service. Here a system administrator:
 
 What's set here wins over the environment, and every API process reads
 it again within 30 seconds.
+
+**Slack for a whole organization** is a different thing: a bot that
+starts a swarm when someone writes to it, which an organization's admin
+adds under **Connections** > the organization's connections (an `xoxb-`
+bot token and signing secret; chapter 7). It doesn't use the system's
+Slack app, and the two can be used side by side.
 
 **The system's own parts**: sign-in (Zitadel), durable runs (Temporal),
 monitoring (Grafana), system mail and the database, each with its state

@@ -16,6 +16,7 @@ import logging
 import time
 from typing import Any
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 logger = logging.getLogger(__name__)
@@ -36,6 +37,11 @@ APP_FIELDS: dict[str, dict[str, str]] = {
 # How often a process reads the admin's values again, so a change made
 # through another API replica takes effect without a restart.
 APP_REFRESH_SECONDS = 30
+# The API's address when nothing says otherwise: right for a developer's
+# own machine only. The installer sets the real one
+# (SWARMFORGE_PUBLIC_BASE_URL); a system admin can set it in the admin
+# area too (table `integration_settings`).
+DEFAULT_PUBLIC_BASE_URL = "http://localhost:8000"
 
 
 class IntegrationSettings(BaseSettings):
@@ -44,7 +50,7 @@ class IntegrationSettings(BaseSettings):
     # The API's externally reachable base URL. Each provider's OAuth
     # redirect URI is `{public_base_url}/v1/integrations/{provider}/callback`
     # and must be registered, exactly, in that provider's app settings.
-    public_base_url: str = "http://localhost:8000"
+    public_base_url: str = DEFAULT_PUBLIC_BASE_URL
 
     # Where the browser may be sent back to after a connect finishes (a
     # frontend page). A `redirect_after` that doesn't start with one of
@@ -71,12 +77,24 @@ class IntegrationSettings(BaseSettings):
     # admin area; SWARMFORGE_DISABLED_PROVIDERS='["slack"]' also works.
     disabled_providers: list[str] = []
 
+    @field_validator("public_base_url", mode="before")
+    @classmethod
+    def _base_url(cls, value: object) -> object:
+        # An empty value (an env file that leaves it out) means "not set".
+        if isinstance(value, str):
+            value = value.strip().rstrip("/")
+            return value or DEFAULT_PUBLIC_BASE_URL
+        return value
+
     def redirect_uri(self, provider: str) -> str:
         return f"{self.public_base_url.rstrip('/')}/v1/integrations/{provider}/callback"
 
 
 _app_values: dict[str, Any] = {}
 _app_disabled: list[str] = []
+# The system's address and extra return addresses, as a system admin set
+# them (table `integration_settings`).
+_address: dict[str, Any] = {}
 _app_loaded_at: float | None = None
 
 
@@ -84,10 +102,30 @@ def get_integration_settings() -> IntegrationSettings:
     """The environment's settings, with what a system admin set in the
     admin area on top (as last read by `refresh_integration_apps`)."""
     settings = IntegrationSettings()
+    update: dict[str, Any] = {}
     if _app_values or _app_disabled:
         disabled = sorted({*settings.disabled_providers, *_app_disabled})
-        settings = settings.model_copy(update={**_app_values, "disabled_providers": disabled})
+        update = {**_app_values, "disabled_providers": disabled}
+    if _address.get("public_base_url"):
+        update["public_base_url"] = _address["public_base_url"]
+    if _address.get("return_origins"):
+        # Added to the environment's list, never instead of it.
+        update["integration_redirect_allowlist"] = [
+            *settings.integration_redirect_allowlist,
+            *(
+                origin
+                for origin in _address["return_origins"]
+                if origin not in settings.integration_redirect_allowlist
+            ),
+        ]
+    if update:
+        settings = settings.model_copy(update=update)
     return settings
+
+
+def admin_address() -> dict[str, Any]:
+    """What a system admin set for the system's address (as last read)."""
+    return dict(_address)
 
 
 def environment_settings() -> IntegrationSettings:
@@ -99,7 +137,7 @@ async def refresh_integration_apps(force: bool = False) -> None:
     """Reads the admin's values from the database, at most every
     APP_REFRESH_SECONDS unless `force`. If the database can't be read,
     the last values read stay in use."""
-    global _app_values, _app_disabled, _app_loaded_at
+    global _app_values, _app_disabled, _address, _app_loaded_at
     now = time.monotonic()
     if not force and _app_loaded_at is not None and now - _app_loaded_at < APP_REFRESH_SECONDS:
         return
@@ -107,11 +145,12 @@ async def refresh_integration_apps(force: bool = False) -> None:
 
     from app.api.db import get_session_factory
     from app.api.secrets import decrypt_secret
-    from app.integrations.models import IntegrationApp
+    from app.integrations.models import IntegrationApp, IntegrationSettingsRow
 
     try:
         async with get_session_factory()() as session:
             rows = (await session.scalars(select(IntegrationApp))).all()
+            address_row = await session.get(IntegrationSettingsRow, 1)
     except Exception:  # noqa: BLE001 - keep serving with what we had
         logger.warning("couldn't read the integration apps; keeping the last values read")
         _app_loaded_at = now
@@ -135,10 +174,18 @@ async def refresh_integration_apps(force: bool = False) -> None:
             for name in ("client_secret", "signing_secret"):
                 if stored.get(name) and name in fields:
                     values[fields[name]] = stored[name]
-    _app_values, _app_disabled, _app_loaded_at = values, disabled, now
+    address: dict[str, Any] = {}
+    if address_row is not None:
+        address = {
+            "public_base_url": address_row.public_base_url,
+            "return_origins": list(address_row.return_origins or []),
+            "updated_by": address_row.updated_by,
+            "updated_at": address_row.updated_at,
+        }
+    _app_values, _app_disabled, _address, _app_loaded_at = values, disabled, address, now
 
 
 def forget_integration_apps() -> None:
     """For tests: drop the values read, as if no admin had set any."""
-    global _app_values, _app_disabled, _app_loaded_at
-    _app_values, _app_disabled, _app_loaded_at = {}, [], None
+    global _app_values, _app_disabled, _address, _app_loaded_at
+    _app_values, _app_disabled, _address, _app_loaded_at = {}, [], {}, None

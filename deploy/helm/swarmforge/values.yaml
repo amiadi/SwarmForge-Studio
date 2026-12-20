@@ -99,6 +99,9 @@ dns:
 api:
   replicas: 1
   hstsMaxAgeSeconds: 15552000
+  # The API's public address, for Slack's and Confluence's redirect
+  # addresses. Empty: https://<hosts.api>[:<hosts.httpsPort>].
+  publicBaseUrl: ""
   unlimitedOrgId: ""
   # The platform org: only a system_admin role granted there makes
   # someone a system administrator (deployment settings, Grafana, the
