@@ -38,33 +38,12 @@ export const browser = {
   },
 };
 
-const MARK: Record<ProviderKey, string> = {
-  entra: "En",
-  google: "G",
-  okta: "Ok",
-  keycloak: "Kc",
-  adfs: "FS",
-  ad: "AD",
-  openldap: "L",
-  oidc: "ID",
-  saml: "SA",
-};
 
-/** The provider's logo where there is one (idpLogos.ts), else letters. */
+/** The provider's logo (idpLogos.ts). */
 export function ProviderMark({ providerKey }: { providerKey: ProviderKey }) {
-  const logo = LOGOS[providerKey];
-  if (!logo) {
-    return (
-      <span className="lg" aria-hidden="true">
-        {MARK[providerKey]}
-      </span>
-    );
-  }
   return (
     <span className="lg logo" aria-hidden="true">
-      <svg viewBox="0 0 24 24" focusable="false">
-        <path d={logo.d} fill={logo.color} />
-      </svg>
+      <img src={LOGOS[providerKey]} alt="" width={128} height={128} />
     </span>
   );
 }

@@ -367,5 +367,6 @@ small.good { color: var(--okt); display: block; }
 }
 /* A provider's logo sits on a white tile in both themes, as brands draw them. */
 .lg.logo { background: #fff; border: 1px solid var(--line); }
-.lg.logo svg { width: 62%; height: 62%; }
-.dlg-h .lg { width: 30px; height: 30px; font-size: 11px; }
+.lg.logo img { width: 80%; height: 80%; object-fit: contain; }
+.pcard .lg.logo { width: 44px; height: 44px; border-radius: 12px; }
+.dlg-h .lg { width: 34px; height: 34px; }
