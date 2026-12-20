@@ -140,3 +140,94 @@ export function DayBars({
     </figure>
   );
 }
+
+/** A line over time for one measure (a Grafana chart's points), with a
+ * crosshair and tooltip at the nearest point and the same numbers as a
+ * table. */
+export function TimeLine({ points, title, unitTime }: { points: [number, number][]; title: string; unitTime: "short" | "long" }) {
+  const { t, lang } = useI18n();
+  const [hover, setHover] = useState<number | null>(null);
+  const W = 480;
+  const H = 110;
+  if (!points.length) {
+    return (
+      <figure className="chart">
+        <figcaption>{title}</figcaption>
+        <p className="muted">{t("serNoData")}</p>
+      </figure>
+    );
+  }
+  const t0 = points[0][0];
+  const t1 = points[points.length - 1][0];
+  const span = Math.max(1, t1 - t0);
+  const max = Math.max(...points.map((p) => p[1]), 0) || 1;
+  const x = (time: number) => ((time - t0) / span) * W;
+  const y = (value: number) => H - (value / max) * (H - 8);
+  const path = points.map((p, i) => `${i ? "L" : "M"}${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join(" ");
+  const area = `${path} L${x(t1).toFixed(1)},${H} L0,${H} Z`;
+  const fmt = new Intl.DateTimeFormat(lang === "he" ? "he-IL" : "en-GB", unitTime === "short" ? { timeStyle: "short" } : { dateStyle: "short", timeStyle: "short" });
+  const when = (time: number) => fmt.format(new Date(time * 1000));
+  const current = hover === null ? null : points[hover];
+  const value = (v: number) => new Intl.NumberFormat(lang === "he" ? "he-IL" : "en-GB", { maximumFractionDigits: 2 }).format(v);
+  return (
+    <figure className="chart">
+      <figcaption className="row">
+        <span className="grow">{title}</span>
+        <span className="muted num">{value(points[points.length - 1][1])}</span>
+      </figcaption>
+      <div
+        className="plot"
+        dir="ltr"
+        onMouseLeave={() => setHover(null)}
+        onMouseMove={(e) => {
+          const box = e.currentTarget.getBoundingClientRect();
+          const at = t0 + ((e.clientX - box.left) / Math.max(1, box.width)) * span;
+          let best = 0;
+          points.forEach((p, i) => {
+            if (Math.abs(p[0] - at) < Math.abs(points[best][0] - at)) best = i;
+          });
+          setHover(best);
+        }}
+      >
+        <svg viewBox={`0 0 ${W} ${H + 16}`} role="img" aria-label={title} preserveAspectRatio="none">
+          <line className="base" x1="0" x2={W} y1={H} y2={H} />
+          <path className="area" d={area} />
+          <path className="line" d={path} />
+          {current && <line className="cross" x1={x(current[0])} x2={x(current[0])} y1="0" y2={H} />}
+          {current && <circle className="pt" cx={x(current[0])} cy={y(current[1])} r="4" />}
+          <text x="0" y={H + 13}>{when(t0)}</text>
+          <text x={W} y={H + 13} textAnchor="end">
+            {when(t1)}
+          </text>
+        </svg>
+        {current && (
+          <div className="tip" role="status" style={{ left: `${(x(current[0]) / W) * 100}%` }}>
+            <b>{when(current[0])}</b>
+            <span className="num">{value(current[1])}</span>
+          </div>
+        )}
+      </div>
+      <details className="tableview">
+        <summary>{t("chTable")}</summary>
+        <div className="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>{t("serTime")}</th>
+                <th>{t("serValue")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {points.map((p) => (
+                <tr key={p[0]}>
+                  <td>{when(p[0])}</td>
+                  <td className="num">{value(p[1])}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </details>
+    </figure>
+  );
+}

@@ -138,10 +138,7 @@ describe("system overview", () => {
     expect(within(panel).getByText(/No worker is taking runs from Temporal/)).toBeInTheDocument();
     expect(within(panel).getByText("Alert firing: Runs failing")).toBeInTheDocument();
     const fixes = within(panel).getAllByRole("link", { name: "Fix" });
-    expect(fixes.map((a) => a.getAttribute("href"))).toEqual([
-      "https://temporal.sf.internal",
-      "https://grafana.sf.internal/alerting/list",
-    ]);
+    expect(fixes.map((a) => a.getAttribute("href"))).toEqual(["/system/workflows", "/system/monitoring"]);
 
     expect(screen.getByText("Run engine (Temporal)")).toBeInTheDocument();
     expect(screen.getByText("Partly working")).toBeInTheDocument();

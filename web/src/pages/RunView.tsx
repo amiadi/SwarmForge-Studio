@@ -299,6 +299,11 @@ export function RunView() {
             {t("stop")}
           </button>
         )}
+        {session.me?.system_admin && r.temporal_workflow_id && (
+          <Link className="btn" to={`/system/workflows?workflow=${encodeURIComponent(r.temporal_workflow_id)}`}>
+            {t("runInSystem")}
+          </Link>
+        )}
       </PageHead>
       <ErrorNote error={stop.error} />
       <SummaryBar run={r} events={events} active={isActive(r.status)} />

@@ -28,7 +28,9 @@ import { Layout } from "./shell/Layout";
 import { SystemOnly } from "./system/common";
 import { SystemDeploymentPage } from "./system/Deployment";
 import { SystemOrgsPage } from "./system/Orgs";
+import { SystemMonitoring } from "./system/Monitoring";
 import { SystemOverview } from "./system/Overview";
+import { SystemWorkflows } from "./system/Workflows";
 import "./system/system.css";
 
 const BASE = import.meta.env.BASE_URL; // "/app/"
@@ -244,6 +246,8 @@ export function AppRoutes() {
         <Route path="audit" element={<OrgAdmin><Audit /></OrgAdmin>} />
         <Route path="system" element={<SystemOnly><SystemOverview /></SystemOnly>} />
         <Route path="system/orgs" element={<SystemOnly><SystemOrgsPage /></SystemOnly>} />
+        <Route path="system/monitoring" element={<SystemOnly><SystemMonitoring /></SystemOnly>} />
+        <Route path="system/workflows" element={<SystemOnly><SystemWorkflows /></SystemOnly>} />
         <Route path="system/deployment" element={<SystemOnly><SystemDeploymentPage /></SystemOnly>} />
         <Route path="*" element={<NotFound />} />
       </Route>

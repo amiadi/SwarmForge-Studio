@@ -4,9 +4,9 @@
 same web interface as chapter 11, at `<api>/app/system`, and replaces
 the old `/admin/deployment` page. Written so far: admin mode, the
 system overview (what needs attention, the health of every part, the
-installation's use), organizations, and installation and versions.
-Sign-in and identity, system mail, monitoring and workflows come in the
-next parts of stage 4; they are listed in the menu as **Soon** until
+installation's use), organizations, monitoring, workflows, and
+installation and versions. Sign-in and identity, system administrators
+and system mail come in the next parts of stage 4; they are listed in the menu as **Soon** until
 then, and are marked **TBD** below. Until they are done, system
 administrators use the system admin API for them
 ([admin-api.md](../deployment/admin-api.md), chapter 10) and each tool's
@@ -47,16 +47,17 @@ behind one switch:
 
 1. **What needs attention**, or a green line saying everything works.
    Each item says what is wrong in plain words, what to do about it, and
-   where there is one, a **Fix** button to the right place (Grafana's
-   alert list for an alert that fires, the Temporal UI when no worker is
-   taking runs, and so on). The items come from
+   where there is one, a **Fix** button to the right place (Monitoring
+   for an alert that fires or has no recipient, Workflows when no worker
+   is taking runs). The items come from
    `GET /v1/admin/overview`: no worker taking runs, Zitadel's settings
    account missing, alerts with no recipient, no mail server, and every
    alert that fires.
 2. **Service health**: one card each for the API, the database,
    Temporal, Zitadel, Grafana and system mail, with a coloured badge
    (Working, Partly working, Unavailable, Not set up), a short detail,
-   and a link into the tool's own console. The page checks again every
+   **Details** (Monitoring for Grafana, Workflows for Temporal) and a link
+   into the tool's own console. The page checks again every
    30 seconds; **Check again** checks now.
 3. **Use**, for the last 7, 14, 30 or 90 days (in your browser's time
    zone):
@@ -134,14 +135,54 @@ password resets, and its test. Until then: `PUT /v1/admin/mail`
 
 ## Monitoring
 
-*TBD (next part of stage 4).* Health, alert rules, who gets alerts,
-charts, and links into Grafana and back. Until then: chapter 9.
+`/app/system/monitoring`: Grafana inside the system area.
+
+- **Grafana and its data sources** (Prometheus, Loki, Tempo), each with
+  a health badge; a source that fails says why on hover.
+- **Right now**: six charts for the last hour, 6 hours, day or week:
+  runs started and failed per minute, model tokens per minute, model
+  turn time (95th percentile), API requests and API server errors per
+  minute. Each has a crosshair and tooltip, and **Show as a table**.
+  They are the named charts of `GET /v1/admin/monitoring/series/{name}`;
+  the page never sends a query of its own.
+- **Alert rules**: every rule, the firing ones first and marked red,
+  with how long each has fired, its severity and summary. **Pause** asks
+  first (a paused rule reaches no one), **Resume** brings it back, and
+  **Open in Grafana** opens that rule.
+- **Who gets alerts**: email addresses (one per line), a Slack incoming
+  webhook and any other webhook. A webhook that is set isn't shown; leave
+  its box empty to keep it, or tick **Remove**. The page says when alerts
+  reach no one, when the last delivery failed and why, and when Grafana
+  has no mail server (then email waits, while Slack and webhooks work).
+
+The overview's alert items and Grafana's health card lead here. Changes
+are written to the audit log (`admin.monitoring.*`). More in chapter 9.
 
 ## Workflows
 
-*TBD (next part of stage 4).* Temporal's namespace and retention, and
-listing, inspecting, cancelling and terminating runs, with links into
-the Temporal UI and back to the run's page. Until then: chapter 10.
+`/app/system/workflows`: Temporal inside the system area. Every run is a
+Temporal workflow.
+
+- **The namespace**: its health, workflows running now and failed in 24
+  hours, and the **workers** taking runs (a red note when none is, since
+  then new runs won't start).
+- **How long finished workflows are kept** (1 to 365 days): after that
+  Temporal deletes their history; the runs stay in SwarmForge.
+- **Workflows**, running ones first, filtered by state (running, failed,
+  completed, cancelled, terminated, timed out, all), 50 at a time with
+  **More**. Each row shows its space and, where you're a member of that
+  space, a link to the run's own page. A row opens to its pending
+  activities (with the attempt and the last failure, which is usually
+  why a run is stuck), **Open in Temporal** (the workflow's history in
+  the Temporal UI), and for a running one:
+  - **Cancel**: asks the workflow to stop; the run ends as cancelled once
+    its current step finishes.
+  - **Terminate now**: stops it at once, mid-step; needs a reason, which
+    is kept in the audit log. Only when cancelling doesn't help.
+
+And back: a system administrator's run page (chapter 11) has **In system
+workflows**, which opens this page at that run's workflow. API:
+`/v1/admin/temporal`, `/v1/admin/workflows` (chapter 10).
 
 ## Tests for the admin area
 

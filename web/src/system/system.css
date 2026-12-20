@@ -70,3 +70,12 @@
 .tableview { margin-top: 8px; font-size: 13px; }
 .tableview summary { color: var(--mut); cursor: pointer; }
 .tableview table { margin-top: 6px; font-size: 13px; }
+.chart .line { fill: none; stroke: var(--acc); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.chart .area { fill: var(--acc); opacity: 0.08; }
+.chart .cross { stroke: var(--edge); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.chart .pt { fill: var(--acc); stroke: var(--panel); stroke-width: 2; }
+.chart svg text { font-size: 10px; }
+.alerts .item.firing { background: var(--ndb); border-radius: var(--r); padding-inline: 8px; }
+.recip textarea.in { min-height: 80px; font-family: var(--mono); font-size: 14px; direction: ltr; }
+.wf .ltr { word-break: break-all; }
+.workers { display: flex; flex-wrap: wrap; gap: 6px 16px; }

@@ -1,7 +1,6 @@
 // What the system pages share: the gate for system admins, the status
 // badge of a service, and links to each tool's own console.
 import type { ReactNode } from "react";
-import { useState } from "react";
 import { S, useI18n } from "../lib/i18n";
 import type { Key } from "../lib/i18n";
 import { useSession } from "../lib/session";
@@ -57,23 +56,5 @@ export function consoleFor(name: string, consoles: Consoles | undefined): { url:
   return null;
 }
 
-export function CopyButton({ text }: { text: string }) {
-  const { t } = useI18n();
-  const [done, setDone] = useState(false);
-  return (
-    <button
-      className="btn sm"
-      onClick={async () => {
-        try {
-          await navigator.clipboard.writeText(text);
-          setDone(true);
-          setTimeout(() => setDone(false), 1500);
-        } catch {
-          /* no clipboard (an insecure page): the text is on screen to copy */
-        }
-      }}
-    >
-      {done ? t("copied") : t("copy")}
-    </button>
-  );
-}
+// One copy button for the whole interface.
+export { CopyButton } from "../pages/CopyButton";

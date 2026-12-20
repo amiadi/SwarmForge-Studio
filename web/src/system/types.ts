@@ -121,3 +121,74 @@ export interface SystemDeployment {
   zitadel_domains: { domain: string; primary: boolean; generated: boolean }[] | null;
   consoles: Consoles;
 }
+
+export interface AlertRule {
+  uid: string;
+  title: string;
+  severity: string | null;
+  summary: string | null;
+  paused: boolean;
+  firing: boolean;
+  firing_since: string | null;
+}
+
+export interface AlertRecipients {
+  emails: string[];
+  slack_webhook_set: boolean;
+  webhook_set: boolean;
+  in_use: boolean;
+  default_receiver: string | null;
+  email_enabled: boolean;
+  last_delivery: { at: string | null; error: string | null } | null;
+}
+
+export interface MonitoringRead {
+  configured: boolean;
+  health: {
+    grafana: string;
+    version: string | null;
+    datasources: Record<string, { status: string; message: string | null }>;
+  } | null;
+  alerts: AlertRule[] | null;
+  recipients: AlertRecipients | null;
+}
+
+export interface Series {
+  name: string;
+  title: string;
+  step_seconds: number;
+  points: [number, number][];
+}
+
+export interface TemporalRead {
+  healthy: boolean;
+  namespace: string;
+  namespace_state: string;
+  retention_days: number | null;
+  task_queue: string;
+  workers: Record<string, { identity: string; last_seen: string | null }[]>;
+  running_workflows: number;
+  failed_last_day: number;
+}
+
+export interface WorkflowRead {
+  workflow_id: string;
+  run_id: string;
+  type: string;
+  status: string;
+  task_queue: string;
+  started_at: string | null;
+  closed_at: string | null;
+  history_length: number;
+  swarmforge_run_id: string | null;
+  org_id: string | null;
+}
+
+export interface WorkflowDetail extends WorkflowRead {
+  pending_activities: { type: string; state: string; attempt: number; last_failure: string | null }[];
+}
+
+export interface WorkflowPage {
+  items: WorkflowRead[];
+  next_page_token: string | null;
+}

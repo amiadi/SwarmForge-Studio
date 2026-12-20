@@ -24,10 +24,9 @@ export function localZone(): string {
 
 /** Where to fix an attention item: a page here, else the tool's console. */
 function fixFor(item: AttentionItem, consoles: Consoles | undefined): { to?: string; href?: string } | null {
-  if (item.code === "alert_firing" && consoles?.grafana) return { href: `${consoles.grafana.replace(/\/$/, "")}/alerting/list` };
-  if (item.code === "alerts_no_recipient" && consoles?.grafana) return { href: `${consoles.grafana.replace(/\/$/, "")}/alerting/notifications` };
+  if (item.code === "alert_firing" || item.code === "alerts_no_recipient") return { to: "/system/monitoring" };
   if (item.code === "no_mail" && consoles?.zitadel) return { href: consoles.zitadel };
-  if (item.code === "no_workers" && consoles?.temporal_ui) return { href: consoles.temporal_ui };
+  if (item.code === "no_workers") return { to: "/system/workflows" };
   return null;
 }
 
@@ -82,6 +81,7 @@ function Health({ overview }: { overview: AdminOverview }) {
       <div className="health">
         {overview.services.map((service) => {
           const console = consoleFor(service.name, overview.consoles);
+          const page = ({ grafana: "/system/monitoring", temporal: "/system/workflows" } as Record<string, string>)[service.name];
           return (
             <div key={service.name} className={`svc ${service.status}`}>
               <div className="row">
@@ -89,11 +89,18 @@ function Health({ overview }: { overview: AdminOverview }) {
                 <HealthBadge status={service.status} />
               </div>
               {service.detail && <small className="muted ltr">{service.detail}</small>}
-              {console && (
-                <a className="lk" href={console.url} target="_blank" rel="noreferrer">
-                  {t("sysOpenConsole", { tool: console.tool })}
-                </a>
-              )}
+              <div className="row">
+                {page && (
+                  <Link className="lk" to={page}>
+                    {t("sysOpenPage")}
+                  </Link>
+                )}
+                {console && (
+                  <a className="lk" href={console.url} target="_blank" rel="noreferrer">
+                    {t("sysOpenConsole", { tool: console.tool })} ↗
+                  </a>
+                )}
+              </div>
             </div>
           );
         })}

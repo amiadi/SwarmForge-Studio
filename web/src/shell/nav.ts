@@ -33,8 +33,8 @@ export const NAV: NavItem[] = [
   { to: "/system/orgs", label: "sysNavOrgs", icon: "building", group: "system", systemOnly: true },
   { to: "/system/identity", label: "sysNavIdentity", icon: "lock", group: "system", systemOnly: true, soon: true },
   { to: "/system/mail", label: "sysNavMail", icon: "mail", group: "system", systemOnly: true, soon: true },
-  { to: "/system/monitoring", label: "sysNavMonitoring", icon: "chart", group: "system", systemOnly: true, soon: true },
-  { to: "/system/workflows", label: "sysNavWorkflows", icon: "flow", group: "system", systemOnly: true, soon: true },
+  { to: "/system/monitoring", label: "sysNavMonitoring", icon: "chart", group: "system", systemOnly: true },
+  { to: "/system/workflows", label: "sysNavWorkflows", icon: "flow", group: "system", systemOnly: true },
   { to: "/system/deployment", label: "sysNavDeployment", icon: "server", group: "system", systemOnly: true },
 ];
 
