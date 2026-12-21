@@ -16,12 +16,34 @@ from sqlalchemy import Select, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.secrets import decrypt_secret, encrypt_secret
-from app.integrations.base import ConnectedAccount, IncomingUpdate, OAuthTokens
+from app.integrations.base import (
+    ConnectedAccount,
+    IncomingUpdate,
+    IntegrationProvider,
+    OAuthTokens,
+)
 from app.integrations.config import IntegrationSettings, get_integration_settings
 from app.integrations.models import IntegrationUpdate, OAuthState, UserConnection
+from app.integrations.org_settings import settings_for
 from app.integrations.registry import get_provider
 
 logger = logging.getLogger(__name__)
+
+
+async def provider_for(
+    session: AsyncSession,
+    name: str,
+    org_id: str | None,
+    account: ConnectedAccount | None = None,
+    settings: IntegrationSettings | None = None,
+) -> IntegrationProvider:
+    """The provider as the person uses it in `org_id` (Microsoft signs an
+    org's people in through its tenant, or its own app)."""
+    provider = get_provider(name, settings)
+    if provider.needs_org_settings:
+        provider = provider.configured_for(org_id, await settings_for(session, org_id), account)
+    return provider
+
 
 # Refresh an access token this long before it actually expires, so a tool
 # call partway through a run doesn't start with a token about to lapse.
@@ -100,7 +122,7 @@ async def start_connect(
     """Returns the provider's consent-screen URL for this user, and when
     the handshake expires."""
     settings = settings or get_integration_settings()
-    provider = get_provider(provider_name, settings)
+    provider = await provider_for(session, provider_name, org_id, settings=settings)
     if redirect_after is not None:
         check_redirect_allowed(redirect_after, settings)
 
@@ -177,7 +199,7 @@ async def hold_for_confirmation(
     Returns the one-time confirmation token and the account to show.
     """
     settings = settings or get_integration_settings()
-    provider = get_provider(pending.provider, settings)
+    provider = await provider_for(session, pending.provider, pending.org_id, settings=settings)
     try:
         tokens, account = await provider.exchange_code(
             code, settings.redirect_uri(pending.provider)
@@ -290,7 +312,10 @@ async def delete_connection(session: AsyncSession, user_id: str, connection_id: 
     connection = await get_connection(session, user_id, connection_id)
     try:
         access_token = _decrypt_tokens(connection)["access_token"]
-        await get_provider(connection.provider).revoke(access_token)
+        provider = await provider_for(
+            session, connection.provider, connection.org_id, account_of(connection)
+        )
+        await provider.revoke(access_token)
     except Exception:
         # Disconnecting must work even if the service is down or the
         # token is already dead; the stored copy is deleted regardless.
@@ -326,7 +351,10 @@ async def fresh_access_token(session: AsyncSession, connection: UserConnection) 
         raise ConnectionExpiredError(
             f"the {connection.provider} connection has expired; reconnect it"
         )
-    tokens = await get_provider(connection.provider).refresh(stored["refresh_token"])
+    provider = await provider_for(
+        session, connection.provider, connection.org_id, account_of(connection)
+    )
+    tokens = await provider.refresh(stored["refresh_token"])
     connection.encrypted_tokens = _encrypt_tokens(tokens)
     connection.expires_at = tokens.expires_at
     if tokens.scopes:

@@ -37,6 +37,10 @@ APP_FIELDS: dict[str, dict[str, str]] = {
         "client_id": "bitbucket_client_id",
         "client_secret": "bitbucket_client_secret",
     },
+    "microsoft365": {
+        "client_id": "microsoft_client_id",
+        "client_secret": "microsoft_client_secret",
+    },
 }
 # The Atlassian products one Atlassian sign-in can cover. Atlassian keeps
 # one grant per app and person, and a new consent replaces the old one,
@@ -90,6 +94,11 @@ class IntegrationSettings(BaseSettings):
     # settings (Bitbucket doesn't use Atlassian's developer console).
     bitbucket_client_id: str | None = None
     bitbucket_client_secret: str | None = None
+
+    # Microsoft 365: the system's Entra app, for personal and work
+    # accounts (an org can use its own app instead, from its settings).
+    microsoft_client_id: str | None = None
+    microsoft_client_secret: str | None = None
 
     # The "Collaboration tools" area's live stream (GET /v1/me/collab/stream):
     # how often it looks for new updates in the database, and how often it

@@ -30,6 +30,7 @@ import type {
 import { Icon } from "../shell/icons";
 import type { IconName } from "../shell/icons";
 import { ReturnFromConnect } from "./Connections";
+import { CopyValue } from "./Overlay";
 import { Loading, PageHead } from "./common";
 import "./collab.css";
 
@@ -230,14 +231,19 @@ function OrgSettings() {
   const settings = useQuery({ queryKey: ["org-collab"], queryFn: () => api<OrgCollabSettings>("/v1/org/collab-settings") });
   const [off, setOff] = useState<string[] | null>(null);
   const [sites, setSites] = useState<string | null>(null);
+  const [tenant, setTenant] = useState<string | null>(null);
+  const [msId, setMsId] = useState<string | null>(null);
+  const [msSecret, setMsSecret] = useState("");
   const save = useMutation({
-    mutationFn: (body: { disabled_tools: string[]; atlassian_sites: string[] }) =>
-      api<OrgCollabSettings>("/v1/org/collab-settings", { method: "PUT", body }),
+    mutationFn: (body: Record<string, unknown>) => api<OrgCollabSettings>("/v1/org/collab-settings", { method: "PUT", body }),
     onSuccess: (data) => {
       client.setQueryData(["org-collab"], data);
       void client.invalidateQueries({ queryKey: ["collab"] });
       setOff(null);
       setSites(null);
+      setTenant(null);
+      setMsId(null);
+      setMsSecret("");
     },
   });
   if (settings.isLoading) return null;
@@ -245,6 +251,8 @@ function OrgSettings() {
   const data = settings.data;
   const disabled = off ?? data.disabled_tools;
   const siteText = sites ?? data.atlassian_sites.join("\n");
+  const tenantValue = tenant ?? data.microsoft_tenant ?? "";
+  const msIdValue = msId ?? data.microsoft_client_id ?? "";
   return (
     <section className="panel corg" aria-labelledby="corg-title">
       <h2 id="corg-title">{t("collabOrgTitle")}</h2>
@@ -252,7 +260,13 @@ function OrgSettings() {
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          save.mutate({ disabled_tools: disabled, atlassian_sites: siteText.split(/\s+/).filter(Boolean) });
+          save.mutate({
+            disabled_tools: disabled,
+            atlassian_sites: siteText.split(/\s+/).filter(Boolean),
+            microsoft_tenant: tenantValue.trim() || null,
+            microsoft_client_id: msIdValue.trim() || null,
+            ...(msSecret.trim() ? { microsoft_client_secret: msSecret.trim() } : !msIdValue.trim() ? { microsoft_client_secret: "" } : {}),
+          });
         }}
       >
         <fieldset className="field">
@@ -279,6 +293,47 @@ function OrgSettings() {
           <textarea id="corg-sites" className="in ltr" dir="ltr" rows={2} value={siteText} onChange={(e) => setSites(e.target.value)} />
           <p className="hint">{t("collabOrgSitesHint")}</p>
         </div>
+        <fieldset className="field cms">
+          <legend className="l">{t("collabMsTitle")}</legend>
+          <p className="muted small">{t("collabMsSub")}</p>
+          <div className="f2">
+            <div className="field">
+              <label className="l" htmlFor="corg-tenant">
+                {t("collabMsTenant")}
+              </label>
+              <input id="corg-tenant" className="in ltr" dir="ltr" placeholder="acme.onmicrosoft.com" value={tenantValue} onChange={(e) => setTenant(e.target.value)} />
+            </div>
+          </div>
+          {data.microsoft_admin_consent_url && (
+            <div className="row">
+              <a className="btn" href={data.microsoft_admin_consent_url} target="_blank" rel="noreferrer">
+                <Icon name="external" />
+                {t("collabMsConsent")}
+              </a>
+              <span className="hint">{t("collabMsConsentHint")}</span>
+            </div>
+          )}
+          <details>
+            <summary>{t("collabMsOwnApp")}</summary>
+            <p className="hint">{t("collabMsOwnAppHint")}</p>
+            <CopyValue value={data.microsoft_setup_script} block />
+            <div className="f2">
+              <div className="field">
+                <label className="l" htmlFor="corg-ms-id">
+                  Client ID
+                </label>
+                <input id="corg-ms-id" className="in ltr" dir="ltr" autoComplete="off" value={msIdValue} onChange={(e) => setMsId(e.target.value)} />
+              </div>
+              <div className="field">
+                <label className="l" htmlFor="corg-ms-secret">
+                  Client secret
+                </label>
+                <input id="corg-ms-secret" className="in ltr" dir="ltr" type="password" autoComplete="new-password" value={msSecret} onChange={(e) => setMsSecret(e.target.value)} />
+                {data.has_microsoft_secret && <p className="hint">{t("collabMsSecretKept")}</p>}
+              </div>
+            </div>
+          </details>
+        </fieldset>
         <Problem error={save.error} />
         <div className="row">
           <button className="btn pri" disabled={save.isPending}>
@@ -289,6 +344,23 @@ function OrgSettings() {
         </div>
       </form>
     </section>
+  );
+}
+
+/** Microsoft sends an org's admin back here after the admin consent
+ * (`admin_consent=True`), or with an error. */
+function ConsentReturn() {
+  const { t } = useI18n();
+  const [params, setParams] = useSearchParams();
+  if (!params.has("admin_consent") && !(params.has("error") && params.get("state") === "admin-consent")) return null;
+  const ok = params.get("admin_consent") === "True";
+  return (
+    <div className={`note ${ok ? "good" : "bad"}`} role="status">
+      <span className="grow">{ok ? t("collabMsConsentDone") : t("collabMsConsentFailed", { error: params.get("error_description") ?? params.get("error") ?? "" })}</span>
+      <button className="btn sm" onClick={() => setParams({}, { replace: true })}>
+        {t("close")}
+      </button>
+    </div>
   );
 }
 
@@ -308,6 +380,7 @@ export function CollabHome() {
         </Link>
       </PageHead>
       <ReturnFromConnect />
+      <ConsentReturn />
       {tools.isLoading && <Loading />}
       <Problem error={tools.error} onRetry={() => tools.refetch()} />
       {tools.data && !connected.length && <p className="note">{t("collabNoneConnected")}</p>}
@@ -613,6 +686,19 @@ function OptionsFrom({ tool, collection, parent, value, onChange, required, labe
   );
 }
 
+/** The form's values as the API takes them: a date and time typed in the
+ * person's own time zone goes as an exact moment (UTC). */
+export function toSend(action: CollabAction, values: Record<string, string>): Record<string, string> {
+  const out = { ...values };
+  for (const field of action.fields) {
+    if (field.kind === "datetime" && out[field.name]) {
+      const moment = new Date(out[field.name]);
+      if (!Number.isNaN(moment.getTime())) out[field.name] = moment.toISOString();
+    }
+  }
+  return out;
+}
+
 /** One action's form: a new page, a comment, a message. */
 function ActionForm({
   tool,
@@ -639,7 +725,7 @@ function ActionForm({
   const run = useMutation({
     mutationFn: () =>
       api<CollabResult>(`/v1/me/collab/${tool.id}/actions/${action.id}`, {
-        body: { target: target ?? parent ?? null, values },
+        body: { target: target ?? parent ?? null, values: toSend(action, values) },
       }),
     onSuccess: (result) => {
       setValues({});
@@ -714,6 +800,8 @@ function ActionForm({
                   </option>
                 ))}
               </select>
+            ) : field.kind === "datetime" ? (
+              <input id={`cf-${field.name}`} className="in" type="datetime-local" required={field.required} value={value} onChange={(e) => set(field.name, e.target.value)} />
             ) : (
               <input id={`cf-${field.name}`} className="in" required={field.required} value={value} onChange={(e) => set(field.name, e.target.value)} />
             )}

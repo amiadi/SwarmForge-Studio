@@ -540,7 +540,7 @@ export type Pair = [string, string];
 export interface CollabField {
   name: string;
   label: Pair;
-  kind: "text" | "textarea" | "select";
+  kind: "text" | "textarea" | "select" | "datetime";
   required: boolean;
   options: [string, Pair][];
   options_from: string | null;
@@ -643,6 +643,12 @@ export interface CollabResult {
 export interface OrgCollabSettings {
   disabled_tools: string[];
   atlassian_sites: string[];
+  microsoft_tenant: string | null;
+  microsoft_client_id: string | null;
+  has_microsoft_secret: boolean;
+  microsoft_redirect_uris: string[];
+  microsoft_setup_script: string;
+  microsoft_admin_consent_url: string | null;
   tools: { id: string; name: string; vendor: string }[];
   updated_by: string | null;
   updated_at: string | null;

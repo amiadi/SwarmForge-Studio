@@ -228,3 +228,20 @@ describe("an issue tool", () => {
     expect(await screen.findByText("The issue is assigned to you.")).toBeInTheDocument();
   });
 });
+
+describe("dates in forms", () => {
+  it("sends a date and time typed in the person's own time zone as an exact moment", async () => {
+    const { toSend } = await import("./Collab");
+    const action = {
+      id: "new_event",
+      label: ["", ""] as [string, string],
+      on: "collection" as const,
+      applies_to: ["calendar"],
+      confirm: null,
+      fields: [{ name: "start", label: ["", ""] as [string, string], kind: "datetime" as const, required: true, options: [], options_from: null, from_parent: false }],
+    };
+    const sent = toSend(action, { start: "2026-12-22T10:00", subject: "x" });
+    expect(sent.start).toBe(new Date("2026-12-22T10:00").toISOString());
+    expect(sent.subject).toBe("x");
+  });
+});

@@ -21,6 +21,7 @@ from __future__ import annotations
 import ipaddress
 import json
 from datetime import datetime, timezone
+from typing import Any
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -42,6 +43,7 @@ from app.integrations.config import (
     refresh_integration_apps,
 )
 from app.integrations.confluence import PRODUCT_NAMES, scopes_for
+from app.integrations.microsoft import setup_script as microsoft_setup
 from app.integrations.models import IntegrationApp, IntegrationSettingsRow, UserConnection
 from app.integrations.registry import PROVIDER_CLASSES
 from app.integrations.slack import USER_SCOPES as SLACK_SCOPES
@@ -95,6 +97,11 @@ class IntegrationAppRead(BaseModel):
     # settings to paste by hand.
     create_app_url: str | None = None
     manifest: dict | None = None
+    # A script that makes the service's app (Microsoft: Azure's CLI).
+    setup_script: str | None = None
+    # More redirect addresses to register (Microsoft: the page an org's
+    # admin comes back to after approving).
+    extra_redirect_uris: list[str] = []
     # Whether the service can reach this system's address from the
     # internet (needed for pushed events); False for a private address.
     public_address: bool = True
@@ -140,6 +147,12 @@ class AddressUpdate(BaseModel):
     # Null or "": forget what was set here, so the environment's applies.
     public_base_url: str | None = Field(default=None, max_length=500)
     return_origins: list[str] = Field(default_factory=list, max_length=20)
+
+
+def consent_return(settings: Any) -> str:
+    """Where Microsoft sends an org's admin back after they approve the
+    permissions: the collaboration area, which says so."""
+    return f"{settings.public_base_url.rstrip('/')}/app/collab"
 
 
 _PRIVATE_SUFFIXES = (".internal", ".local", ".lan", ".home", ".corp", ".localdomain", ".test")
@@ -268,6 +281,12 @@ async def _read(session: AsyncSession, provider: str) -> IntegrationAppRead:
         if provider == "confluence"
         else None,
         create_app_url=slack_new_app_link(manifest) if manifest else None,
+        setup_script=microsoft_setup(
+            [effective.redirect_uri(provider), consent_return(effective)], org_only=False
+        )
+        if provider == "microsoft365"
+        else None,
+        extra_redirect_uris=[consent_return(effective)] if provider == "microsoft365" else [],
         manifest=manifest,
         public_address=public,
         connected_users=int(connected or 0),

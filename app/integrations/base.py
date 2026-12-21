@@ -102,6 +102,9 @@ class IntegrationProvider(ABC):
     workspace: ClassVar[WorkspaceSpec | None] = None
     # Who makes the service, for grouping on the admin and collab pages.
     vendor: ClassVar[str] = ""
+    # The org a person works in changes how they sign in (Microsoft: the
+    # org's tenant, or its own app): see `configured_for`.
+    needs_org_settings: ClassVar[bool] = False
 
     def __init__(self, settings: IntegrationSettings) -> None:
         self.settings = settings
@@ -133,6 +136,14 @@ class IntegrationProvider(ABC):
         raise NotImplementedError(f"{self.display_name} has no pull-based updates")
 
     # --- the "Collaboration tools" area (only with a `workspace`) ----------
+
+    def configured_for(
+        self, org_id: str | None, org: dict, account: ConnectedAccount | None = None
+    ) -> "IntegrationProvider":
+        """This provider as a person of `org_id` uses it (`org`: that org's
+        collaboration settings; `account`: their saved connection, for a
+        refresh). Most providers are the same for everyone."""
+        return self
 
     def collab_tools(self) -> list[CollabTool]:
         """The screens this provider's connection gives the user."""

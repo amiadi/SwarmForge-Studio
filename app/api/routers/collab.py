@@ -149,9 +149,11 @@ def _fail(exc: Exception) -> HTTPException:
 
 
 def _tool_read(
-    tool: CollabTool, connection: UserConnection | None, org: dict[str, Any]
+    tool: CollabTool, connection: UserConnection | None, org: dict[str, Any], org_id: str | None
 ) -> dict[str, Any]:
     provider = tool.connection
+    if provider.needs_org_settings:
+        provider = provider.configured_for(org_id, org)
     connected = connection is not None and provider.tool_available(
         tool.id, service.account_of(connection)
     )
@@ -189,7 +191,9 @@ async def list_tools(
     caller connected, what they can do in it."""
     mine = {c.provider: c for c in await service.list_connections(session, user.user_id)}
     org = await settings_for(session, user.org_id)
-    return {"tools": [_tool_read(t, mine.get(t.provider), org) for t in all_collab_tools()]}
+    return {
+        "tools": [_tool_read(t, mine.get(t.provider), org, user.org_id) for t in all_collab_tools()]
+    }
 
 
 @router.get("/{tool_id}/items")
@@ -357,7 +361,7 @@ async def _pull_all(session_factory: async_sessionmaker[AsyncSession], user_id: 
                 provider = get_provider(connection.provider)
             except UnknownProviderError:
                 continue
-            if not provider.supports_sync or not provider.is_available():
+            if not provider.supports_sync or provider.is_disabled():
                 continue
             try:
                 await service.sync_connection(session, user_id, connection.id)

@@ -30,9 +30,13 @@ const GUIDES: Record<string, { console: string; steps: Key[] }> = {
     console: "https://bitbucket.org/account/workspaces/",
     steps: ["intBb1", "intBb2", "intBb3", "intBb4"],
   },
+  microsoft365: {
+    console: "https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade",
+    steps: ["intMs1", "intMs2", "intMs3", "intMs4", "intMsConsent"],
+  },
 };
 
-const LOGO: Record<string, string> = { slack: "S", confluence: "A", bitbucket: "B" };
+const LOGO: Record<string, string> = { slack: "S", confluence: "A", bitbucket: "B", microsoft365: "M" };
 
 function stateOf(app: IntegrationApp): { cls: string; label: Key } {
   if (!app.enabled) return { cls: "mut", label: "intStateOff" };
@@ -94,7 +98,17 @@ function SetupDialog({ app, onClose }: { app: IntegrationApp; onClose: () => voi
             {guide.steps.map((key) => (
               <li key={key}>
                 <Strong text={t(key)} />
-                {key === "intSlack1" || key === "intAtl1" || key === "intBb1" ? (
+                {key === "intMs1" && app.setup_script ? <CopyValue value={app.setup_script} block /> : null}
+                {key === "intMs2" && (
+                  <>
+                    <CopyValue value={app.redirect_uri} />
+                    {(app.extra_redirect_uris ?? []).map((uri) => (
+                      <CopyValue key={uri} value={uri} />
+                    ))}
+                  </>
+                )}
+                {key === "intMs3" && <CopyValue value={app.scopes.join(" ")} />}
+                {key === "intSlack1" || key === "intAtl1" || key === "intBb1" || key === "intMs2" ? (
                   <div>
                     <a className="lk" href={guide.console} target="_blank" rel="noreferrer">
                       {guide.console} ↗
@@ -293,6 +307,7 @@ function AddressPanel() {
     slack: "pubAddrCallback_slack",
     confluence: "pubAddrCallback_confluence",
     bitbucket: "pubAddrCallback_bitbucket",
+    microsoft365: "pubAddrCallback_microsoft365",
   };
   return (
     <section className="panel" aria-labelledby="addr-title">

@@ -232,6 +232,7 @@ input.switch:disabled { opacity: 0.5; }
 .app-logo.slack { background: #4a154b; }
 .app-logo.confluence { background: #1868db; }
 .app-logo.bitbucket { background: #2b5bd7; }
+.app-logo.microsoft365 { background: #0f6cbd; }
 .dlg fieldset { border: 0; padding: 0; margin: 0 0 12px; }
 .dlg fieldset legend { font-weight: 600; font-size: 13px; margin-bottom: 6px; }
 .app-card .tools { display: flex; flex-wrap: wrap; gap: 4px; }

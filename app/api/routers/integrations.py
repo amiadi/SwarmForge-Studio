@@ -78,11 +78,16 @@ async def list_providers(
     user: AuthContext = Depends(get_current_user),
 ) -> list[ProviderRead]:
     connected = {c.provider for c in await service.list_connections(session, user.user_id)}
+    from app.integrations.org_settings import settings_for
+
+    org = await settings_for(session, user.org_id)
     return [
         ProviderRead(
             name=p.name,
             display_name=p.display_name,
-            configured=p.is_available(),
+            configured=(
+                p.configured_for(user.org_id, org) if p.needs_org_settings else p
+            ).is_available(),
             supports_events=p.supports_events,
             supports_sync=p.supports_sync,
             tools=list(p.tool_names),

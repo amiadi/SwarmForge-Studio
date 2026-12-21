@@ -127,6 +127,28 @@ workspace's settings, with the callback
 repository and pull requests (`SWARMFORGE_BITBUCKET_CLIENT_ID` and
 `_SECRET`, or the Integrations page).
 
+**Microsoft 365** (Outlook mail and calendar, OneDrive, and Teams chats
+for work accounts) uses one Entra app for the system, registered for
+**work and personal accounts**, with two web redirect addresses:
+`/v1/integrations/microsoft365/callback` and `/app/collab` (where an
+organization's admin comes back after approving). The Integrations page
+gives a script for Azure Cloud Shell that makes it: it registers the
+app, adds the Graph permissions by name, and prints the client id and a
+secret (secrets last at most 24 months). Environment:
+`SWARMFORGE_MICROSOFT_CLIENT_ID` and `_SECRET`.
+
+Who signs in where: in a personal space, any Microsoft account
+(`common`); in an organization's space, work accounts only
+(`organizations`), or only the organization's own tenant once its admin
+sets it. Since late 2025 Microsoft's default consent policy doesn't let
+people approve mail, calendar and chat permissions themselves, so the
+organization's Microsoft admin approves them once, from **Approve in
+Microsoft** on the organization's collaboration settings. An
+organization can also use its own Entra app (a script for that is on the
+same page; it also grants the approval). Teams chats exist only for work
+accounts. Updates (new mail) are pulled while the screen is open, since
+Microsoft can only push to an address reachable from the internet.
+
 Each person then works with the tools they connected in the web
 interface's **Collaboration tools** area (chapter 11).
 

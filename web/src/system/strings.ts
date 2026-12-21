@@ -308,6 +308,7 @@ export const SYSTEM_STRINGS = {
   pubAddrCallback_slack: ["Slack: Redirect URL", "Slack: Redirect URL"],
   pubAddrCallback_confluence: ["Atlassian (Confluence, Jira): Callback URL", "Atlassian (Confluence, Jira): Callback URL"],
   pubAddrCallback_bitbucket: ["Bitbucket: Callback URL", "Bitbucket: Callback URL"],
+  pubAddrCallback_microsoft365: ["Microsoft 365: Redirect URI", "Microsoft 365: Redirect URI"],
   pubAddrEvents: ["Slack: Request URL לעדכונים", "Slack: Request URL for updates"],
   pubAddrChanged: ["אחרי שינוי הכתובת צריך לעדכן אותן גם בהגדרות של Slack ושל Confluence.", "After changing the address, update them in Slack's and Confluence's settings too."],
   intStateOn: ["זמין", "Available"],
@@ -327,6 +328,27 @@ export const SYSTEM_STRINGS = {
   intAbout_bitbucket: [
     "כל אדם מחבר את חשבון ה-Bitbucket שלו: ה-PR שלו, המאגרים, קריאה, תגובות ואישור.",
     "Each person connects their own Bitbucket account: their pull requests and repositories, reading, comments and approvals.",
+  ],
+  intAbout_microsoft365: [
+    "Outlook (דואר ויומן), OneDrive ו-Teams של כל אדם: חשבון אישי למשתמש פרטי, וחשבון עבודה בארגון דרך ה-tenant של הארגון.",
+    "Each person's Outlook (mail and calendar), OneDrive and Teams: a personal account in a personal space, and a work account in an organization, through its tenant.",
+  ],
+  intMs1: [
+    "הדרך המהירה: פותחים את Azure Cloud Shell (Bash) כמנהל, מדביקים את הסקריפט ומריצים. הוא יוצר את האפליקציה לחשבונות עבודה ואישיים, מוסיף את כתובות החזרה וההרשאות, ומדפיס Client ID וסוד.",
+    "The quick way: open Azure Cloud Shell (Bash) as an admin, paste the script and run it. It makes the app for work and personal accounts, adds the redirect addresses and permissions, and prints the Client ID and a secret.",
+  ],
+  intMs2: [
+    "או ידנית ב-**Microsoft Entra** > **App registrations** > **New registration**: בוחרים **Accounts in any organizational directory and personal Microsoft accounts**, ומוסיפים ב-**Web** את כתובות החזרה:",
+    "Or by hand in **Microsoft Entra** > **App registrations** > **New registration**: choose **Accounts in any organizational directory and personal Microsoft accounts**, and add these **Web** redirect addresses:",
+  ],
+  intMs3: ["ב-**API permissions** מוסיפים מ-**Microsoft Graph** את ההרשאות האלה (Delegated):", "In **API permissions**, add these **Microsoft Graph** permissions (Delegated):"],
+  intMs4: [
+    "ב-**Certificates & secrets** יוצרים סוד, ומעתיקים אותו ואת **Application (client) ID** לטופס שלמטה. סוד תקף עד 24 חודשים, וצריך לחדש אותו לפני שיפוג.",
+    "In **Certificates & secrets**, create a secret, and copy it and the **Application (client) ID** into the form below. A secret lasts up to 24 months; renew it before it expires.",
+  ],
+  intMsConsent: [
+    "בארגונים, מנהל Microsoft של כל ארגון מאשר פעם אחת את ההרשאות לכולם, מהכפתור שבעמוד כלי הקולבורציה של הארגון.",
+    "In organizations, each organization's Microsoft admin approves the permissions once for everyone, from the button on that organization's collaboration tools page.",
   ],
   intProducts: ["מוצרי Atlassian בחיבור", "Atlassian products in the connection"],
   intProductsHint: [

@@ -414,15 +414,25 @@ their repositories (a repository opens its open pull requests); a pull
 request shows its description, branches and comments, with **Comment**
 and **Approve**.
 
+**Outlook** has **Inbox** (with search), **Sent** and **Calendar: next
+two weeks**; a message shows its text and who it's from and to, with
+**Reply**, and **New message** and **New event** make new ones (sending
+mail asks first). **OneDrive** shows **My files** (with search; a folder
+opens its files), **Recent**, and **New text file**. **Teams** (work
+accounts only) shows the person's chats as conversations, with a box to
+write in.
+
 An organization's admin sees **Your organization's collaboration tools**
 at the bottom of **All tools**: which tools members may connect and use
 in the organization's space, and the organization's own Atlassian sites
-(one address per line). With sites set, a member's Atlassian connection
+(one address per line), and for Microsoft 365 the organization's tenant,
+**Approve in Microsoft** for its Microsoft admin, and, optionally, its
+own Entra app. With sites set, a member's Atlassian connection
 is used on one of them; one that reaches none of them is told so. What
 agents may use stays in the tool policy.
 
 Tested against simulated answers only, not yet against the real
-Confluence, Jira, Bitbucket and Slack.
+Confluence, Jira, Bitbucket, Slack and Microsoft 365.
 
 ## Mail
 

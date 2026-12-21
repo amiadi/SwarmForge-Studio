@@ -256,6 +256,8 @@ export interface IntegrationApp {
   products?: string[] | null;
   product_choices?: { id: string; name: string }[] | null;
   create_app_url?: string | null;
+  setup_script?: string | null;
+  extra_redirect_uris?: string[];
   manifest?: Record<string, unknown> | null;
   public_address?: boolean;
   connected_users: number;
