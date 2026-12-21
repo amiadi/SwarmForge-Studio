@@ -132,6 +132,39 @@ once. Jira's agent tools are `jira_search`, `jira_get_issue`,
 `jira_create_issue`, `jira_add_comment` and `jira_transition_issue`
 (`connected:jira` in a swarm gives them all).
 
+The Atlassian app's permissions, all of which must be turned on:
+
+| Product | Tab in the developer console | Scopes |
+| --- | --- | --- |
+| Confluence | Granular scopes | `read:space:confluence`, `read:page:confluence`, `write:page:confluence`, `read:comment:confluence`, `write:comment:confluence`, `read:user:confluence` |
+| Confluence | Classic scopes | `search:confluence` |
+| Jira | Classic scopes | `read:jira-work`, `write:jira-work`, `read:jira-user` |
+| Jira Service Management | Classic scopes | `read:servicedesk-request`, `write:servicedesk-request` |
+| User identity API | | `read:me` (and `offline_access`, which every sign-in asks for) |
+
+Atlassian leaves out any scope the app doesn't
+have, without an error. So connecting asks each product once on each
+site and keeps only what works. A product that doesn't work shows on
+its tool's card with the scopes the app is missing. If no product
+works, the sign-in fails with Atlassian's own reason. A request
+Atlassian refuses gets one more try with a new token before the person
+is asked to connect again.
+
+**Connect with a personal token.** Anyone can connect their own
+Atlassian account without the system admin's app. They make an API
+token at id.atlassian.com, ideally with scopes for one product (the
+same scopes as in the table). For Confluence and Jira in one token,
+they make one without scopes. In the collaboration area they choose
+**Connect with a personal token** and enter their site
+(`acme.atlassian.net`), their email and the token
+(`POST /v1/me/integrations/confluence/token`). Only `*.atlassian.net`
+sites are accepted. The site's cloud id comes from its public
+`/_edge/tenant_info`. A token with scopes is used through
+`api.atlassian.com`, and one without scopes on the site's own address.
+The token is stored encrypted like any other and never logged. Atlassian
+tokens expire after 1 to 365 days; when one does, the person connects
+again with a new one.
+
 **Bitbucket** has its own app: an OAuth consumer in a Bitbucket
 workspace's settings, with the callback
 `/v1/integrations/bitbucket/callback` and the permissions account,

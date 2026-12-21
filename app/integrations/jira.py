@@ -210,6 +210,9 @@ def _name(person: Any) -> str:
 
 
 def jira_base(account: ConnectedAccount) -> str:
+    # A personal API token without scopes works on the site's own address.
+    if account.config.get("via") == "site":
+        return str(account.config.get("site_url") or "").rstrip("/")
     return f"{ATLASSIAN_API_BASE}/ex/jira/{account.config['cloud_id']}"
 
 
@@ -563,7 +566,7 @@ class JiraWorkspace:
 def build_tools(access_token: str, account: ConnectedAccount) -> list[ToolSpec]:
     base = jira_base(account)
     site = _site(account)
-    headers = {"Authorization": f"Bearer {access_token}", "Accept": "application/json"}
+    headers = {"Authorization": workspace.auth_header(access_token), "Accept": "application/json"}
 
     def call(method: str, path: str, **kwargs: Any) -> Any:
         with http.sync_client() as client:
@@ -747,7 +750,10 @@ async def fetch_updates(
     async with http.async_client() as client:
         response = await client.post(
             f"{jira_base(account)}/rest/api/3/search/jql",
-            headers={"Authorization": f"Bearer {access_token}", "Accept": "application/json"},
+            headers={
+                "Authorization": workspace.auth_header(access_token),
+                "Accept": "application/json",
+            },
             json={"jql": jql, "maxResults": 50, "fields": _FIELDS},
         )
     response.raise_for_status()

@@ -3,7 +3,7 @@ appear in any of them."""
 
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class ProviderRead(BaseModel):
@@ -14,6 +14,8 @@ class ProviderRead(BaseModel):
     supports_sync: bool
     tools: list[str]
     connected: bool = False
+    # The person can connect with their own API token instead of OAuth.
+    token_connect: bool = False
 
 
 class ConnectStart(BaseModel):
@@ -25,6 +27,17 @@ class ConnectStart(BaseModel):
 
 class ConnectConfirm(BaseModel):
     confirm_token: str
+
+
+class TokenConnect(BaseModel):
+    """A personal API token (Atlassian: id.atlassian.com), for the
+    person's own account."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    site: str = Field(min_length=1, max_length=300)
+    email: str = Field(min_length=3, max_length=320)
+    api_token: str = Field(min_length=1, max_length=1000, repr=False)
 
 
 class ConnectStarted(BaseModel):

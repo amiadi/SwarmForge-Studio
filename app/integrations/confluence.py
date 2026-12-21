@@ -18,11 +18,14 @@ app register Confluence webhooks, so `fetch_updates` asks Confluence
 that changed since the last pull.
 """
 
+import base64
 import html
 import json
 import re
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlsplit
+
+import httpx
 
 from app.integrations import http, jira, workspace
 from app.integrations.base import (
@@ -147,6 +150,89 @@ def _tokens_from(body: dict, previous_refresh: str | None = None) -> OAuthTokens
         refresh_token=body.get("refresh_token") or previous_refresh,
         expires_at=expires_at,
         scopes=tuple((body.get("scope") or "").split()),
+    )
+
+
+# One cheap read per product, to see that it works on a site for this person.
+_PROBES = {
+    "confluence": "/ex/confluence/{id}/wiki/api/v2/spaces?limit=1",
+    "jira": "/ex/jira/{id}/rest/api/3/myself",
+    "jsm": "/ex/jira/{id}/rest/servicedeskapi/request?limit=1",
+}
+
+
+def _said(response: httpx.Response) -> str:
+    try:
+        body = response.json()
+    except ValueError:
+        return response.text[:200].strip()
+    if isinstance(body, dict):
+        for key in ("message", "error_description", "error", "errorMessage"):
+            if isinstance(body.get(key), str) and body[key]:
+                return str(body[key])[:200]
+        if isinstance(body.get("errorMessages"), list) and body["errorMessages"]:
+            return "; ".join(str(m) for m in body["errorMessages"])[:200]
+    return ""
+
+
+async def _probe(
+    client: httpx.AsyncClient, headers: dict[str, str], cloud_id: str, product: str
+) -> tuple[bool | None, str]:
+    """True: the product answers on the site; False: it refuses or isn't
+    there (with Atlassian's reason); None: couldn't tell (kept)."""
+    try:
+        response = await client.get(
+            ATLASSIAN_API_BASE + _PROBES[product].format(id=cloud_id), headers=headers
+        )
+    except httpx.HTTPError:
+        return None, ""
+    if response.status_code == 200:
+        return True, ""
+    if response.status_code in (401, 403, 404):
+        said = _said(response)
+        return False, f"HTTP {response.status_code}" + (f" {said}" if said else "")
+    return None, ""
+
+
+def _wiki_base(account: ConnectedAccount) -> str:
+    # A personal API token without scopes works on the site's own address.
+    if account.config.get("via") == "site":
+        return f"{str(account.config.get('site_url') or '').rstrip('/')}/wiki"
+    return f"{ATLASSIAN_API_BASE}/ex/confluence/{account.config['cloud_id']}/wiki"
+
+
+# An Atlassian Cloud site: one label under atlassian.net, nothing else, so a
+# typed address can't send the person's token anywhere else.
+_SITE_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.atlassian\.net$")
+TOKEN_PAGE = "https://id.atlassian.com/manage-profile/security/api-tokens"
+
+
+def site_host(value: str) -> str:
+    """acme, acme.atlassian.net or https://acme.atlassian.net/wiki/... →
+    acme.atlassian.net; ValueError for anything that isn't a Cloud site."""
+    text = value.strip().lower()
+    if "://" in text:
+        parts = urlsplit(text)
+        if parts.scheme != "https" or parts.username or parts.password or parts.port:
+            raise ValueError("give the site as https://your-site.atlassian.net")
+        text = parts.hostname or ""
+    text = text.split("/", 1)[0]
+    if "." not in text:
+        text = f"{text}.atlassian.net"
+    if not _SITE_RE.match(text):
+        raise ValueError("the site must be an Atlassian Cloud address such as acme.atlassian.net")
+    return text
+
+
+def _lacking_note(lacking: dict[str, list[str]]) -> str:
+    scopes = [scope for missing in lacking.values() for scope in missing]
+    if not scopes:
+        return ""
+    return (
+        ". The Atlassian app didn't give these permissions: "
+        + ", ".join(scopes)
+        + ". A system admin adds them in developer.atlassian.com, under the app's "
+        "Permissions, then you connect again"
     )
 
 
@@ -288,7 +374,10 @@ class ConfluenceProvider(IntegrationProvider):
                 },
             )
         if response.status_code != 200:
-            raise OAuthExchangeError(f"Atlassian answered HTTP {response.status_code}")
+            said = _said(response)
+            raise OAuthExchangeError(
+                f"Atlassian answered HTTP {response.status_code}" + (f": {said}" if said else "")
+            )
         return response.json()
 
     async def exchange_code(
@@ -310,31 +399,163 @@ class ConfluenceProvider(IntegrationProvider):
 
         wanted = set(self.settings.atlassian_products)
         sites = []
-        for r in resources_resp.json():
-            products = [p for p in site_products(r.get("scopes", [])) if p in wanted]
-            if products and r.get("id"):
-                sites.append(
-                    {
-                        "cloud_id": r["id"],
-                        "site_url": r.get("url"),
-                        "site_name": r.get("name"),
-                        "products": products,
-                    }
-                )
+        refused: list[str] = []
+        seen: set[str] = set()
+        async with http.async_client() as client:
+            # Atlassian lists a site once per product it was granted for
+            # (a Jira container and a Confluence container with the same
+            # id, each with its own scopes): join them into one site.
+            merged: dict[str, dict] = {}
+            for r in resources_resp.json():
+                if not r.get("id"):
+                    continue
+                entry = merged.setdefault(str(r["id"]), {**r, "scopes": []})
+                entry["scopes"] = [*entry["scopes"], *(r.get("scopes") or [])]
+            for r in merged.values():
+                cloud_id = r["id"]
+                granted = [p for p in site_products(r["scopes"]) if p in wanted]
+                if cloud_id in seen or not granted:
+                    continue
+                seen.add(cloud_id)
+                # The scopes say what was granted, not what works: ask each
+                # product once, so the connection never points at a site
+                # where the person can't use it (no access, missing scope).
+                products = []
+                for product in granted:
+                    works, why = await _probe(client, headers, cloud_id, product)
+                    if works is False:
+                        refused.append(f"{PRODUCT_NAMES[product]} on {r.get('url')}: {why}")
+                    else:
+                        products.append(product)
+                if products:
+                    sites.append(
+                        {
+                            "cloud_id": cloud_id,
+                            "site_url": r.get("url"),
+                            "site_name": r.get("name"),
+                            "products": products,
+                        }
+                    )
+        given = set(tokens.scopes)
+        lacking = {
+            product: [scope for scope in PRODUCT_SCOPES[product] if scope not in given]
+            for product in self.settings.atlassian_products
+        }
         if not sites:
             names = ", ".join(PRODUCT_NAMES[p] for p in self.settings.atlassian_products)
-            raise OAuthExchangeError(f"this Atlassian account has no site with {names}")
+            if refused:
+                raise OAuthExchangeError(
+                    "Atlassian refused " + "; ".join(refused[:3]) + _lacking_note(lacking)
+                )
+            raise OAuthExchangeError(
+                f"this Atlassian account has no site with {names}" + _lacking_note(lacking)
+            )
         # The site with the most of the chosen products is the one used;
         # all of them are kept, for an org that allows only some sites.
         site = max(sites, key=lambda s: len(s["products"]))
+        # What was asked for but can't be used, and why: shown where the
+        # tool would be, so nobody wonders why Jira isn't there.
+        missing = {
+            product: {
+                "scopes": lacking.get(product, []),
+                "reason": next(
+                    (r for r in refused if r.startswith(PRODUCT_NAMES[product] + " on ")), ""
+                ),
+            }
+            for product in self.settings.atlassian_products
+            if product not in site["products"]
+        }
         me = me_resp.json()
         who = me.get("name") or me.get("email") or "Atlassian"
         account = ConnectedAccount(
             account_id=me.get("account_id", ""),
             account_name=f"{who} @ {site['site_name']}",
-            config={**site, "sites": sites},
+            config={**site, "sites": sites, "missing": missing},
         )
         return tokens, account
+
+    supports_token = True
+
+    async def connect_with_token(
+        self, site: str, email: str, api_token: str
+    ) -> tuple[OAuthTokens, ConnectedAccount]:
+        """A person's own Atlassian API token (id.atlassian.com), for when
+        no Atlassian app is set up or they'd rather not use it. A token
+        with scopes works through api.atlassian.com; one without scopes
+        works on the site's own address. Each chosen product is asked once,
+        and only the ones that answer are kept."""
+        host = site_host(site)
+        email = email.strip()
+        if "@" not in email or len(email) > 320:
+            raise ValueError("give the email address of the Atlassian account the token belongs to")
+        if not api_token.strip() or len(api_token) > 1000:
+            raise ValueError("paste the API token")
+        auth = "Basic " + base64.b64encode(f"{email}:{api_token.strip()}".encode()).decode()
+        headers = {"Authorization": auth, "Accept": "application/json"}
+        wanted = list(self.settings.atlassian_products)
+        async with http.async_client() as client:
+            try:
+                info = await client.get(f"https://{host}/_edge/tenant_info")
+            except httpx.HTTPError as exc:
+                raise OAuthExchangeError(f"couldn't reach {host}") from exc
+            cloud_id = (info.json() or {}).get("cloudId") if info.status_code == 200 else None
+            if not cloud_id:
+                raise OAuthExchangeError(f"{host} isn't an Atlassian Cloud site")
+            refused: list[str] = []
+            found: dict[str, list[str]] = {}
+            for via, base in (("gateway", ATLASSIAN_API_BASE), ("site", f"https://{host}")):
+                works = []
+                for product in wanted:
+                    path = _PROBES[product].format(id=cloud_id)
+                    if via == "site":
+                        path = path.split(f"/{cloud_id}", 1)[1]
+                    try:
+                        response = await client.get(f"{base}{path}", headers=headers)
+                    except httpx.HTTPError:
+                        continue
+                    if response.status_code == 200:
+                        works.append(product)
+                    elif via == "gateway":
+                        said = _said(response)
+                        refused.append(
+                            f"{PRODUCT_NAMES[product]}: HTTP {response.status_code}"
+                            + (f" {said}" if said else "")
+                        )
+                if works:
+                    found[via] = works
+                    break
+        if not found:
+            raise OAuthExchangeError(
+                "Atlassian refused the token ("
+                + "; ".join(refused[:3])
+                + "). Check the email, that the token hasn't expired, and that a token with "
+                "scopes has the ones listed on this page"
+            )
+        via, products = next(iter(found.items()))
+        site_url = f"https://{host}"
+        site_entry = {
+            "cloud_id": cloud_id,
+            "site_url": site_url,
+            "site_name": host.split(".", 1)[0],
+            "products": products,
+        }
+        missing = {
+            product: {"scopes": [], "reason": "the API token doesn't reach it"}
+            for product in wanted
+            if product not in products
+        }
+        account = ConnectedAccount(
+            account_id=email,
+            account_name=f"{email} @ {host.split('.', 1)[0]}",
+            config={
+                **site_entry,
+                "sites": [site_entry],
+                "missing": missing,
+                "via": via,
+                "method": "token",
+            },
+        )
+        return OAuthTokens(access_token=auth, refresh_token=None, expires_at=None), account
 
     async def refresh(self, refresh_token: str) -> OAuthTokens:
         body = await self._token_request(
@@ -343,7 +564,7 @@ class ConfluenceProvider(IntegrationProvider):
         return _tokens_from(body, previous_refresh=refresh_token)
 
     def _base(self, account: ConnectedAccount) -> str:
-        return f"{ATLASSIAN_API_BASE}/ex/confluence/{account.config['cloud_id']}/wiki"
+        return _wiki_base(account)
 
     def build_tools(self, access_token: str, account: ConnectedAccount) -> list[ToolSpec]:
         products = products_of(account)
@@ -375,6 +596,36 @@ class ConfluenceProvider(IntegrationProvider):
             )
         return tools
 
+    def unavailable_reason(self, tool_id: str, account: ConnectedAccount) -> str | None:
+        """Why a tool the system offers isn't on this connection."""
+        if self.tool_available(tool_id, account):
+            return None
+        missing = account.config.get("missing")
+        names = ("jira", "jsm") if tool_id == "jira" else (tool_id,)
+        if isinstance(missing, dict):
+            for product in names:
+                info = missing.get(product)
+                if not isinstance(info, dict):
+                    continue
+                scopes = [str(s) for s in info.get("scopes") or []]
+                if scopes:
+                    return (
+                        f"Atlassian didn't give {PRODUCT_NAMES[product]}'s permissions to this "
+                        f"connection ({', '.join(scopes)}). A system admin adds them to the "
+                        "Atlassian app, then you connect again."
+                    )
+                if info.get("reason") and account.config.get("method") == "token":
+                    return (
+                        f"the API token doesn't reach {PRODUCT_NAMES[product]}; connect with a "
+                        "token made for it, or one without scopes"
+                    )
+                if info.get("reason"):
+                    return f"Atlassian refused it: {info['reason']}"
+        return (
+            "your Atlassian connection was made before this tool was turned on; "
+            "connect again to add it"
+        )
+
     def tool_available(self, tool_id: str, account: ConnectedAccount) -> bool:
         products = products_of(account)
         if tool_id == "jira":
@@ -383,7 +634,10 @@ class ConfluenceProvider(IntegrationProvider):
 
     def _confluence_tools(self, access_token: str, account: ConnectedAccount) -> list[ToolSpec]:
         base = self._base(account)
-        headers = {"Authorization": f"Bearer {access_token}", "Accept": "application/json"}
+        headers = {
+            "Authorization": workspace.auth_header(access_token),
+            "Accept": "application/json",
+        }
 
         def call(method: str, path: str, **kwargs: object) -> dict:
             with http.sync_client() as client:
@@ -568,7 +822,10 @@ class ConfluenceProvider(IntegrationProvider):
         async with http.async_client() as client:
             response = await client.get(
                 f"{self._base(account)}/rest/api/search",
-                headers={"Authorization": f"Bearer {access_token}", "Accept": "application/json"},
+                headers={
+                    "Authorization": workspace.auth_header(access_token),
+                    "Accept": "application/json",
+                },
                 params={"cql": cql, "limit": 50, "expand": "content.version"},
             )
         response.raise_for_status()
@@ -871,7 +1128,7 @@ class ConfluenceProvider(IntegrationProvider):
         """The user's personal space when they have one, else their
         Confluence home page."""
         site = str(account.config.get("site_url") or "").rstrip("/")
-        if account.account_id:
+        if account.account_id and account.config.get("method") != "token":
             try:
                 users = await self._call(
                     access_token,

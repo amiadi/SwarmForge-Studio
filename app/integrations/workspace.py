@@ -54,16 +54,17 @@ class WorkspaceError(Exception):
         detail = _service_message(response)
         code = response.status_code
         if code == 401:
-            if "scope does not match" in detail.lower():
-                # Atlassian's answer when the connection wasn't granted the
-                # permission this call needs (e.g. made before it was
-                # asked for), not when it expired.
+            # The service's own words say why: an expired or revoked token
+            # ("Unauthorized"), or a permission the connection lacks ("scope
+            # does not match"), which needs the app's permissions first.
+            if "scope" in detail.lower():
                 return cls(
-                    409,
-                    f"{service} needs a permission this connection wasn't given; "
-                    "reconnect it to grant it",
+                    403,
+                    f"{service} says this connection lacks a permission this needs "
+                    f"({detail}); the system admin adds it to the app, then you reconnect",
                 )
-            return cls(409, f"{service} no longer accepts this connection; reconnect it")
+            said = f" ({detail})" if detail else ""
+            return cls(409, f"{service} no longer accepts this connection{said}; reconnect it")
         if code == 403:
             return cls(403, f"{service} refused: {detail or 'not allowed for this account'}")
         if code == 404:
@@ -242,6 +243,12 @@ def find_collection(spec: WorkspaceSpec, collection_id: str) -> CollectionSpec |
     return next((c for c in spec.collections if c.id == collection_id), None)
 
 
+def auth_header(token: str) -> str:
+    """The Authorization value for a stored token: an OAuth access token
+    is sent as Bearer; a personal API token is stored ready as Basic."""
+    return token if token.startswith("Basic ") else f"Bearer {token}"
+
+
 async def call(
     service: str,
     method: str,
@@ -252,7 +259,7 @@ async def call(
     **kwargs: Any,
 ) -> Any:
     """One request to a service as the user; JSON back, or WorkspaceError."""
-    sent = {"Authorization": f"Bearer {token}", "Accept": "application/json", **(headers or {})}
+    sent = {"Authorization": auth_header(token), "Accept": "application/json", **(headers or {})}
     try:
         async with http.async_client() as client:
             response = await client.request(method, url, headers=sent, **kwargs)

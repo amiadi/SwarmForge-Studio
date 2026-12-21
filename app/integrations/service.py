@@ -340,12 +340,19 @@ def account_of(connection: UserConnection) -> ConnectedAccount:
     )
 
 
-async def fresh_access_token(session: AsyncSession, connection: UserConnection) -> str:
+def can_refresh(connection: UserConnection) -> bool:
+    return bool(_decrypt_tokens(connection).get("refresh_token"))
+
+
+async def fresh_access_token(
+    session: AsyncSession, connection: UserConnection, *, force: bool = False
+) -> str:
     """The connection's access token, refreshed first if it's expired or
-    about to be (and the service gave us a refresh token)."""
+    about to be (and the service gave us a refresh token); `force`
+    refreshes it whatever its time says."""
     stored = _decrypt_tokens(connection)
     expires_at = _aware(connection.expires_at)
-    if expires_at is None or expires_at - REFRESH_MARGIN > _now():
+    if not force and (expires_at is None or expires_at - REFRESH_MARGIN > _now()):
         return str(stored["access_token"])
     if not stored.get("refresh_token"):
         raise ConnectionExpiredError(
