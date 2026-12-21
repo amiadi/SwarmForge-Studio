@@ -54,7 +54,17 @@ class WorkspaceError(Exception):
         detail = _service_message(response)
         code = response.status_code
         if code == 401:
-            return cls(409, f"{service} no longer accepts this connection; reconnect it")
+            # The service's own words say why: an expired or revoked token
+            # ("Unauthorized"), or a permission the connection lacks ("scope
+            # does not match"), which needs the app's permissions first.
+            if "scope" in detail.lower():
+                return cls(
+                    403,
+                    f"{service} says this connection lacks a permission this needs "
+                    f"({detail}); the system admin adds it to the app, then you reconnect",
+                )
+            said = f" ({detail})" if detail else ""
+            return cls(409, f"{service} no longer accepts this connection{said}; reconnect it")
         if code == 403:
             return cls(403, f"{service} refused: {detail or 'not allowed for this account'}")
         if code == 404:

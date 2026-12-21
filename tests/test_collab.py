@@ -542,3 +542,28 @@ def test_admin_gets_a_ready_made_slack_app():
     query = parse_qs(urlsplit(link).query)
     assert link.startswith("https://api.slack.com/apps?")
     assert json.loads(query["manifest_json"][0]) == manifest
+
+
+@pytest.mark.parametrize(
+    "body,status,words",
+    [
+        (
+            {"code": 401, "message": "Unauthorized"},
+            409,
+            "no longer accepts this connection (Unauthorized)",
+        ),
+        (
+            {"code": 401, "message": "Unauthorized; scope does not match"},
+            403,
+            "lacks a permission this needs (Unauthorized; scope does not match)",
+        ),
+        (None, 409, "no longer accepts this connection; reconnect it"),
+    ],
+)
+def test_a_refused_token_says_why(body, status, words):
+    from app.integrations.workspace import WorkspaceError
+
+    response = httpx.Response(401, json=body) if body else httpx.Response(401, text="")
+    error = WorkspaceError.from_response(response, "Confluence")
+    assert error.status == status
+    assert words in str(error)
