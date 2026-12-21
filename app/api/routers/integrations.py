@@ -29,7 +29,11 @@ from app.api.db import get_session
 from app.api.ratelimit import limit_api_requests, limit_webhook_requests
 from app.connectors import verify_slack_signature
 from app.integrations import service
-from app.integrations.base import OAuthExchangeError, ProviderNotConfiguredError
+from app.integrations.base import (
+    IntegrationProvider,
+    OAuthExchangeError,
+    ProviderNotConfiguredError,
+)
 from app.integrations.config import get_integration_settings, refresh_integration_apps
 from app.integrations.registry import UnknownProviderError, all_providers, get_provider
 from app.integrations.schemas import (
@@ -39,6 +43,7 @@ from app.integrations.schemas import (
     IntegrationUpdateRead,
     ProviderRead,
     SyncResult,
+    TokenConnect,
     UserConnectionRead,
 )
 from app.security.audit import audit_user_action
@@ -65,9 +70,9 @@ public_router = APIRouter(
 TOTAL_COUNT_HEADER = "X-Total-Count"
 
 
-def _provider_or_404(name: str) -> None:
+def _provider_or_404(name: str) -> IntegrationProvider:
     try:
-        get_provider(name)
+        return get_provider(name)
     except UnknownProviderError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -92,6 +97,7 @@ async def list_providers(
             supports_sync=p.supports_sync,
             tools=list(p.tool_names),
             connected=p.name in connected,
+            token_connect=p.supports_token,
         )
         for p in all_providers()
     ]
@@ -138,6 +144,51 @@ async def start_connect(
         resource_id=provider,
     )
     return ConnectStarted(provider=provider, authorize_url=authorize_url, expires_at=expires_at)
+
+
+@router.post("/v1/me/integrations/{provider}/token", response_model=UserConnectionRead)
+async def connect_with_token(
+    provider: str,
+    data: TokenConnect,
+    request: Request,
+    session: AsyncSession = Depends(get_session),
+    user: AuthContext = Depends(get_current_user),
+) -> UserConnectionRead:
+    """Connects the person's own account with an API token they made,
+    without the OAuth app (Atlassian). The token is stored encrypted like
+    any other and is never logged or audited."""
+    found = _provider_or_404(provider)
+    if not found.supports_token:
+        raise HTTPException(status_code=404, detail=f"{found.display_name} takes no API token")
+    if found.is_disabled():
+        raise HTTPException(
+            status_code=503,
+            detail=f"{found.display_name} is turned off on this server by a system admin",
+        )
+    await _org_allows(session, user, provider)
+    try:
+        tokens, account = await found.connect_with_token(data.site, data.email, data.api_token)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except OAuthExchangeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    connection = await service.save_connection(
+        session, user.user_id, user.org_id, provider, tokens, account
+    )
+    await audit_user_action(
+        request,
+        user,
+        "integration.connect",
+        resource_type="integration",
+        resource_id=connection.id,
+        details={
+            "provider": provider,
+            "method": "api_token",
+            "site": account.config.get("site_url"),
+            "products": account.config.get("products"),
+        },
+    )
+    return UserConnectionRead.model_validate(connection)
 
 
 def _finish(redirect_after: str | None, payload: dict, status_code: int) -> Response:

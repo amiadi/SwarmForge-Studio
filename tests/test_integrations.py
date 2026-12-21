@@ -184,7 +184,7 @@ def _atlassian_routes(fake_services) -> None:
     )
     fake_services.on(
         "GET",
-        "https://api.atlassian.com/ex/confluence/cloud-1/wiki/rest/api/space",
+        "https://api.atlassian.com/ex/confluence/cloud-1/wiki/api/v2/spaces",
         {"results": []},
     )
 
@@ -718,27 +718,34 @@ def test_confluence_tools_send_the_expected_requests(fake_services):
             "atl", ConnectedAccount("acc", "Dana @ acme", {"cloud_id": "cloud-1"})
         )
     }
-    base = "https://api.atlassian.com/ex/confluence/cloud-1/wiki/rest/api"
+    wiki = "https://api.atlassian.com/ex/confluence/cloud-1/wiki"
+    base = f"{wiki}/rest/api"
     fake_services.on("GET", f"{base}/search", {"results": []})
     tools["confluence_search"].handler({"query": 'launch "plan"'})
     cql = fake_services.sent("GET", f"{base}/search")[0].url.params["cql"]
     assert cql == 'text ~ "launch \\"plan\\""'
 
-    fake_services.on("POST", f"{base}/content", {"id": "7", "title": "Notes"})
+    v2 = f"{wiki}/api/v2"
+    fake_services.on("GET", f"{v2}/spaces", {"results": [{"id": "65", "key": "ENG"}]})
+    fake_services.on("POST", f"{v2}/pages", {"id": "7", "title": "Notes"})
     tools["confluence_create_page"].handler(
         {"space_key": "ENG", "title": "Notes", "body": "line one\n<b>two</b>"}
     )
-    created = json.loads(fake_services.sent("POST", f"{base}/content")[0].content)
-    assert created["space"] == {"key": "ENG"}
-    assert created["body"]["storage"]["value"] == "<p>line one</p><p>&lt;b&gt;two&lt;/b&gt;</p>"
+    assert fake_services.sent("GET", f"{v2}/spaces")[0].url.params["keys"] == "ENG"
+    created = json.loads(fake_services.sent("POST", f"{v2}/pages")[0].content)
+    assert created["spaceId"] == "65" and created["status"] == "current"
+    assert created["body"] == {
+        "representation": "storage",
+        "value": "<p>line one</p><p>&lt;b&gt;two&lt;/b&gt;</p>",
+    }
 
     fake_services.on(
-        "GET", f"{base}/content/7", {"id": "7", "title": "Notes", "version": {"number": 3}}
+        "GET", f"{v2}/pages/7", {"id": "7", "title": "Notes", "version": {"number": 3}}
     )
-    fake_services.on("PUT", f"{base}/content/7", {"id": "7", "version": {"number": 4}})
+    fake_services.on("PUT", f"{v2}/pages/7", {"id": "7", "version": {"number": 4}})
     out = json.loads(tools["confluence_update_page"].handler({"page_id": "7", "body": "<p>x</p>"}))
     assert out == {"id": "7", "version": 4}
-    put = json.loads(fake_services.sent("PUT", f"{base}/content/7")[0].content)
+    put = json.loads(fake_services.sent("PUT", f"{v2}/pages/7")[0].content)
     assert put["version"] == {"number": 4}
     assert put["title"] == "Notes"
 

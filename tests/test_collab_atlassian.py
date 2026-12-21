@@ -88,7 +88,7 @@ def test_the_sign_in_asks_for_every_chosen_product():
 async def test_connect_url_carries_jira_scopes_when_turned_on(api_client, jira_on):
     resp = await api_client.post("/v1/me/integrations/confluence/connect")
     scope = parse_qs(urlsplit(resp.json()["authorize_url"]).query)["scope"][0].split()
-    assert "read:jira-work" in scope and "write:confluence-content" in scope
+    assert "read:jira-work" in scope and "write:page:confluence" in scope
 
 
 async def test_the_site_with_most_products_is_used(api_client, fake_services, jira_on):
@@ -119,7 +119,7 @@ async def test_the_site_with_most_products_is_used(api_client, fake_services, ji
     )
     fake_services.on("GET", "https://api.atlassian.com/me", {"account_id": "a1", "name": "Dana"})
     for site in ("s1", "s2"):
-        fake_services.on("GET", f"{API}/ex/confluence/{site}/wiki/rest/api/space", {"results": []})
+        fake_services.on("GET", f"{API}/ex/confluence/{site}/wiki/api/v2/spaces", {"results": []})
     fake_services.on("GET", f"{API}/ex/jira/s2/rest/api/3/myself", {"accountId": "a1"})
     started = await _connect(api_client, "confluence")
     back = await api_client.get(
@@ -175,8 +175,8 @@ async def _callback(api_client):
 async def test_a_site_that_refuses_confluence_is_never_used(api_client, fake_services):
     _two_sites(fake_services)
     refused = httpx.Response(401, json={"code": 401, "message": "Unauthorized"})
-    fake_services.on("GET", f"{API}/ex/confluence/s1/wiki/rest/api/space", refused)
-    fake_services.on("GET", f"{API}/ex/confluence/s2/wiki/rest/api/space", {"results": []})
+    fake_services.on("GET", f"{API}/ex/confluence/s1/wiki/api/v2/spaces", refused)
+    fake_services.on("GET", f"{API}/ex/confluence/s2/wiki/api/v2/spaces", {"results": []})
     back = await _callback(api_client)
     confirmed = await api_client.post(
         "/v1/me/integrations/confirm", json={"confirm_token": back.json()["confirm_token"]}
@@ -189,8 +189,8 @@ async def test_a_site_that_refuses_confluence_is_never_used(api_client, fake_ser
 async def test_connecting_says_why_atlassian_refused(api_client, fake_services):
     _two_sites(fake_services)
     scope = httpx.Response(401, json={"code": 401, "message": "Unauthorized; scope does not match"})
-    fake_services.on("GET", f"{API}/ex/confluence/s1/wiki/rest/api/space", scope)
-    fake_services.on("GET", f"{API}/ex/confluence/s2/wiki/rest/api/space", scope)
+    fake_services.on("GET", f"{API}/ex/confluence/s1/wiki/api/v2/spaces", scope)
+    fake_services.on("GET", f"{API}/ex/confluence/s2/wiki/api/v2/spaces", scope)
     back = await _callback(api_client)
     assert back.status_code == 502
     error = back.json()["error"]
@@ -554,3 +554,184 @@ async def test_system_admin_picks_atlassian_products(api_client, make_token, mon
         "/v1/admin/integrations/confluence", json={"enabled": True, "products": []}
     )
     assert none.status_code == 422
+
+
+async def test_jira_left_out_by_atlassian_says_what_the_app_lacks(
+    api_client, fake_services, jira_on
+):
+    from app.integrations.confluence import CONFLUENCE_ONLY
+
+    granted = " ".join((*CONFLUENCE_ONLY, "read:me", "offline_access"))
+    fake_services.on(
+        "POST",
+        "https://auth.atlassian.com/oauth/token",
+        {"access_token": "a", "refresh_token": "r", "expires_in": 3600, "scope": granted},
+    )
+    fake_services.on(
+        "GET",
+        "https://api.atlassian.com/oauth/token/accessible-resources",
+        [
+            {
+                "id": "s2",
+                "name": "acme",
+                "url": "https://acme.atlassian.net",
+                "scopes": list(CONFLUENCE_ONLY),
+            }
+        ],
+    )
+    fake_services.on("GET", "https://api.atlassian.com/me", {"account_id": "a1", "name": "Dana"})
+    fake_services.on("GET", f"{API}/ex/confluence/s2/wiki/api/v2/spaces", {"results": []})
+    back = await _callback(api_client)
+    confirmed = await api_client.post(
+        "/v1/me/integrations/confirm", json={"confirm_token": back.json()["confirm_token"]}
+    )
+    config = confirmed.json()["config"]
+    assert config["products"] == ["confluence"]
+    assert config["missing"]["jira"]["scopes"] == [
+        "read:jira-work",
+        "write:jira-work",
+        "read:jira-user",
+    ]
+    tools = {t["id"]: t for t in (await api_client.get("/v1/me/collab")).json()["tools"]}
+    assert (
+        tools["confluence"]["connected"] is True
+        and tools["confluence"]["unavailable_reason"] is None
+    )
+    assert tools["jira"]["connected"] is False
+    reason = tools["jira"]["unavailable_reason"]
+    assert "Jira's permissions" in reason and "read:jira-work" in reason
+
+
+async def test_an_app_without_confluence_scopes_fails_with_the_list(api_client, fake_services):
+    fake_services.on(
+        "POST",
+        "https://auth.atlassian.com/oauth/token",
+        {
+            "access_token": "a",
+            "refresh_token": "r",
+            "expires_in": 3600,
+            "scope": "search:confluence read:me",
+        },
+    )
+    fake_services.on(
+        "GET",
+        "https://api.atlassian.com/oauth/token/accessible-resources",
+        [
+            {
+                "id": "s2",
+                "name": "acme",
+                "url": "https://acme.atlassian.net",
+                "scopes": ["search:confluence"],
+            }
+        ],
+    )
+    fake_services.on("GET", "https://api.atlassian.com/me", {"account_id": "a1", "name": "Dana"})
+    scope = httpx.Response(401, json={"code": 401, "message": "Unauthorized; scope does not match"})
+    fake_services.on("GET", f"{API}/ex/confluence/s2/wiki/api/v2/spaces", scope)
+    back = await _callback(api_client)
+    error = back.json()["error"]
+    assert "scope does not match" in error
+    assert "didn't give these permissions: read:space:confluence, read:page:confluence" in error
+
+
+# --- a personal API token -------------------------------------------------------------
+
+
+def test_only_an_atlassian_cloud_site_takes_a_token():
+    from app.integrations.confluence import site_host
+
+    assert site_host("acme") == "acme.atlassian.net"
+    assert site_host(" https://Acme.atlassian.net/wiki/spaces/X ") == "acme.atlassian.net"
+    for bad in (
+        "evil.example.com",
+        "acme.atlassian.net.evil.com",
+        "http://acme.atlassian.net",
+        "https://user@acme.atlassian.net",
+        "https://acme.atlassian.net:8443",
+        "a.b.atlassian.net",
+    ):
+        with pytest.raises(ValueError):
+            site_host(bad)
+
+
+def _token_site(fake_services, confluence=200, jira=401):
+    fake_services.on("GET", "https://acme.atlassian.net/_edge/tenant_info", {"cloudId": "c-9"})
+    fake_services.on(
+        "GET",
+        f"{API}/ex/confluence/c-9/wiki/api/v2/spaces",
+        httpx.Response(
+            confluence, json={"results": []} if confluence == 200 else {"message": "Unauthorized"}
+        ),
+    )
+    fake_services.on(
+        "GET",
+        f"{API}/ex/jira/c-9/rest/api/3/myself",
+        httpx.Response(
+            jira, json={"accountId": "x"} if jira == 200 else {"message": "Unauthorized"}
+        ),
+    )
+
+
+async def test_a_scoped_token_connects_the_products_it_reaches(
+    api_client, fake_services, sqlite_session_factory, jira_on
+):
+    _token_site(fake_services)
+    resp = await api_client.post(
+        "/v1/me/integrations/confluence/token",
+        json={"site": "acme", "email": "dana@acme.com", "api_token": "tok-123"},
+    )
+    assert resp.status_code == 200, resp.text
+    config = resp.json()["config"]
+    assert config["products"] == ["confluence"] and config["via"] == "gateway"
+    assert config["method"] == "token" and config["cloud_id"] == "c-9"
+    probe = fake_services.sent("GET", f"{API}/ex/confluence/c-9/wiki/api/v2/spaces")[0]
+    expected = "Basic " + base64.b64encode(b"dana@acme.com:tok-123").decode()
+    assert probe.headers["Authorization"] == expected
+    assert "tok-123" not in resp.text
+    # The workspace then calls Confluence with the same token.
+    fake_services.on("GET", f"{API}/ex/confluence/c-9/wiki/rest/api/search", {"results": []})
+    listed = await api_client.get("/v1/me/collab/confluence/items", params={"collection": "recent"})
+    assert listed.status_code == 200, listed.text
+    assert fake_services.requests[-1].headers["Authorization"] == expected
+    tools = {t["id"]: t for t in (await api_client.get("/v1/me/collab")).json()["tools"]}
+    assert tools["confluence"]["token_connect"] is True
+    assert "doesn't reach Jira" in tools["jira"]["unavailable_reason"]
+    events = (
+        await api_client.get("/v1/audit/events", params={"action": "integration.connect"})
+    ).json()
+    assert events and "tok-123" not in json.dumps(events)
+    assert events[0]["details"]["method"] == "api_token"
+
+
+async def test_a_token_without_scopes_uses_the_site_address(api_client, fake_services, jira_on):
+    _token_site(fake_services, confluence=401, jira=401)
+    fake_services.on("GET", "https://acme.atlassian.net/wiki/api/v2/spaces", {"results": []})
+    fake_services.on("GET", "https://acme.atlassian.net/rest/api/3/myself", {"accountId": "x"})
+    resp = await api_client.post(
+        "/v1/me/integrations/confluence/token",
+        json={"site": "acme.atlassian.net", "email": "dana@acme.com", "api_token": "tok"},
+    )
+    assert resp.status_code == 200, resp.text
+    config = resp.json()["config"]
+    assert config["via"] == "site" and config["products"] == ["confluence", "jira"]
+
+
+async def test_a_refused_token_says_why(api_client, fake_services):
+    _token_site(fake_services, confluence=401)
+    resp = await api_client.post(
+        "/v1/me/integrations/confluence/token",
+        json={"site": "acme", "email": "dana@acme.com", "api_token": "tok"},
+    )
+    assert resp.status_code == 400
+    assert resp.json()["detail"].startswith("Atlassian refused the token (Confluence: HTTP 401")
+    bad = await api_client.post(
+        "/v1/me/integrations/confluence/token",
+        json={"site": "evil.example.com", "email": "dana@acme.com", "api_token": "tok"},
+    )
+    assert bad.status_code == 400 and "atlassian.net" in bad.json()["detail"]
+    assert fake_services.sent("GET", "https://evil.example.com/_edge/tenant_info") == []
+    slack = await api_client.post(
+        "/v1/me/integrations/slack/token",
+        json={"site": "acme", "email": "dana@acme.com", "api_token": "tok"},
+    )
+    assert slack.status_code == 404

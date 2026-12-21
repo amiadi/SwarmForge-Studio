@@ -100,6 +100,31 @@ describe("the list of tools", () => {
   });
 });
 
+describe("a personal API token", () => {
+  it("connects Jira with the person's own token when no Atlassian app is set up", async () => {
+    const jira = { ...JIRA_NOT_SET_UP, token_connect: true };
+    let sent: unknown = null;
+    mockApi({
+      ...SIGNED_IN,
+      "/v1/me/collab": { tools: [CONFLUENCE, jira] },
+      "/v1/me/integrations/confluence/token": (_path: string, init?: RequestInit) => {
+        sent = JSON.parse(String(init?.body));
+        return { id: "c2", provider: "confluence" };
+      },
+    });
+    const user = userEvent.setup();
+    renderAt("/collab");
+    await user.click(await screen.findByRole("button", { name: "Connect with a personal token" }));
+    const form = screen.getByRole("form", { name: "Connect with a personal API token" });
+    expect(within(form).getByText("read:jira-work write:jira-work read:jira-user")).toBeInTheDocument();
+    await user.type(within(form).getByLabelText("Atlassian site"), "acme");
+    await user.type(within(form).getByLabelText("Your Atlassian account's email"), "dana@acme.com");
+    await user.type(within(form).getByLabelText("API token"), "tok-1");
+    await user.click(within(form).getByRole("button", { name: "Connect" }));
+    await waitFor(() => expect(sent).toEqual({ site: "acme", email: "dana@acme.com", api_token: "tok-1" }));
+  });
+});
+
 describe("a document tool", () => {
   it("lists, opens a page as text with its comments, and adds to it", async () => {
     const fetch = mockApi({

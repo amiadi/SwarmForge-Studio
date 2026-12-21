@@ -430,8 +430,8 @@ export const SYSTEM_STRINGS = {
     "Open Atlassian's developer console and choose **Create** then **OAuth 2.0 integration**.",
   ],
   intAtl2: [
-    "ב-**Permissions** מוסיפים את **User identity API** ואת ה-API של כל מוצר שמסומן למטה (**Confluence API**, **Jira API**, **Jira Service Management API**), ומפעילים את ההרשאות האלה:",
-    "In **Permissions**, add **User identity API** and the API of each product ticked below (**Confluence API**, **Jira API**, **Jira Service Management API**), and turn on these scopes:",
+    "ב-**Permissions** מוסיפים את **User identity API** ואת ה-API של כל מוצר שמסומן למטה (**Confluence API**, **Jira API**, **Jira Service Management API**), ומפעילים את כל ההרשאות שברשימה. ב-Confluence: ההרשאות שמסתיימות ב-:confluence נמצאות בלשונית **Granular scopes**, ו-search:confluence בלשונית **Classic scopes**. ב-Jira וב-Jira Service Management הן בלשונית **Classic scopes**. הרשאה שלא הופעלה לא תינתן, והכלי שלה לא יופיע.",
+    "In **Permissions**, add **User identity API** and the API of each product ticked below (**Confluence API**, **Jira API**, **Jira Service Management API**), and turn on every scope in this list. For Confluence, the scopes ending in :confluence are on the **Granular scopes** tab and search:confluence is on **Classic scopes**. Jira's and Jira Service Management's are on **Classic scopes**. A scope that isn't turned on won't be given, and its tool won't appear.",
   ],
   intAtl3: [
     "ב-**Authorization**, ליד **OAuth 2.0 (3LO)**, מגדירים את כתובת ה-callback הזו:",

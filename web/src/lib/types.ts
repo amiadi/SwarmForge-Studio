@@ -578,6 +578,10 @@ export interface CollabTool {
   org_blocked?: string | null;
   /** The connection's Atlassian site isn't one the organization allows. */
   site_blocked?: boolean;
+  /** Connected to the service, but this tool isn't on the connection: why. */
+  unavailable_reason?: string | null;
+  /** The person can connect with their own API token instead of the app. */
+  token_connect?: boolean;
   connected: boolean;
   connection_id: string | null;
   account_name: string | null;

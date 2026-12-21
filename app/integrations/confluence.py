@@ -13,11 +13,13 @@ app register Confluence webhooks, so `fetch_updates` asks Confluence
 that changed since the last pull.
 """
 
+import base64
 import html
 import json
 import re
 from datetime import datetime, timedelta, timezone
-from urllib.parse import urlencode
+from typing import Any
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import httpx
 
@@ -54,15 +56,20 @@ ATLASSIAN_AUTHORIZE_URL = "https://auth.atlassian.com/authorize"
 ATLASSIAN_TOKEN_URL = "https://auth.atlassian.com/oauth/token"
 ATLASSIAN_API_BASE = "https://api.atlassian.com"
 
-SCOPES = (
-    "read:confluence-content.all",
-    "read:confluence-space.summary",
+# Confluence's REST API v2 takes only granular scopes (Atlassian removed
+# or closed the v1 content and space endpoints to classic ones); v1 search
+# (CQL) is still served for the classic search:confluence. Checked on a
+# live site 2026-12-21: v1 /space 410 Gone, v1 /content 401 "scope does
+# not match" with classic scopes only, v1 /search 200.
+CONFLUENCE_ONLY = (
+    "read:space:confluence",
+    "read:page:confluence",
+    "write:page:confluence",
+    "read:comment:confluence",
+    "write:comment:confluence",
     "search:confluence",
-    "write:confluence-content",
-    "read:me",
-    "offline_access",
 )
-CONFLUENCE_ONLY = SCOPES[:4]
+SCOPES = (*CONFLUENCE_ONLY, "read:me", "offline_access")
 COMMON_SCOPES = ("read:me", "offline_access")
 PRODUCT_SCOPES: dict[str, tuple[str, ...]] = {
     "confluence": CONFLUENCE_ONLY,
@@ -144,7 +151,7 @@ def _tokens_from(body: dict, previous_refresh: str | None = None) -> OAuthTokens
 
 # One cheap read per product, to see that it works on a site for this person.
 _PROBES = {
-    "confluence": "/ex/confluence/{id}/wiki/rest/api/space?limit=1",
+    "confluence": "/ex/confluence/{id}/wiki/api/v2/spaces?limit=1",
     "jira": "/ex/jira/{id}/rest/api/3/myself",
     "jsm": "/ex/jira/{id}/rest/servicedeskapi/request?limit=1",
 }
@@ -183,6 +190,57 @@ async def _probe(
     return None, ""
 
 
+def _wiki_base(account: ConnectedAccount) -> str:
+    # A personal API token without scopes works on the site's own address.
+    if account.config.get("via") == "site":
+        return f"{str(account.config.get('site_url') or '').rstrip('/')}/wiki"
+    return f"{ATLASSIAN_API_BASE}/ex/confluence/{account.config['cloud_id']}/wiki"
+
+
+# An Atlassian Cloud site: one label under atlassian.net, nothing else, so a
+# typed address can't send the person's token anywhere else.
+_SITE_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.atlassian\.net$")
+TOKEN_PAGE = "https://id.atlassian.com/manage-profile/security/api-tokens"
+
+
+def site_host(value: str) -> str:
+    """acme, acme.atlassian.net or https://acme.atlassian.net/wiki/... →
+    acme.atlassian.net; ValueError for anything that isn't a Cloud site."""
+    text = value.strip().lower()
+    if "://" in text:
+        parts = urlsplit(text)
+        if parts.scheme != "https" or parts.username or parts.password or parts.port:
+            raise ValueError("give the site as https://your-site.atlassian.net")
+        text = parts.hostname or ""
+    text = text.split("/", 1)[0]
+    if "." not in text:
+        text = f"{text}.atlassian.net"
+    if not _SITE_RE.match(text):
+        raise ValueError("the site must be an Atlassian Cloud address such as acme.atlassian.net")
+    return text
+
+
+def _lacking_note(lacking: dict[str, list[str]]) -> str:
+    scopes = [scope for missing in lacking.values() for scope in missing]
+    if not scopes:
+        return ""
+    return (
+        ". The Atlassian app didn't give these permissions: "
+        + ", ".join(scopes)
+        + ". A system admin adds them in developer.atlassian.com, under the app's "
+        "Permissions, then you connect again"
+    )
+
+
+def _next_cursor(body: dict) -> str | None:
+    """The cursor in a v2 answer's next link, if there is one."""
+    link = (body.get("_links") or {}).get("next")
+    if not link:
+        return None
+    values = parse_qs(urlsplit(str(link)).query).get("cursor")
+    return values[0] if values else None
+
+
 def _storage_body(text: str) -> str:
     """Plain text becomes simple paragraphs; anything that already looks
     like Confluence storage format (XHTML) is passed through."""
@@ -199,10 +257,11 @@ def _cql_text(query: str) -> str:
     return "text ~ " + _cql_quote(query)
 
 
-_READ = "read:confluence-content.all"
+_READ = "read:page:confluence"
 _SEARCH = "search:confluence"
-_SPACES = "read:confluence-space.summary"
-_WRITE = "write:confluence-content"
+_SPACES = "read:space:confluence"
+_WRITE = "write:page:confluence"
+_COMMENT = "write:comment:confluence"
 _PAGE_SIZE = 25
 _TEXT = FieldSpec("text", ("טקסט", "Text"), kind="textarea", required=True)
 
@@ -254,7 +313,7 @@ WORKSPACE = WorkspaceSpec(
             ("תגובה", "Comment"),
             on="item",
             applies_to=("page",),
-            needs=(_WRITE,),
+            needs=(_COMMENT,),
             fields=(_TEXT,),
         ),
     ),
@@ -365,22 +424,126 @@ class ConfluenceProvider(IntegrationProvider):
                             "products": products,
                         }
                     )
+        given = set(tokens.scopes)
+        lacking = {
+            product: [scope for scope in PRODUCT_SCOPES[product] if scope not in given]
+            for product in self.settings.atlassian_products
+        }
         if not sites:
             names = ", ".join(PRODUCT_NAMES[p] for p in self.settings.atlassian_products)
             if refused:
-                raise OAuthExchangeError("Atlassian refused " + "; ".join(refused[:3]))
-            raise OAuthExchangeError(f"this Atlassian account has no site with {names}")
+                raise OAuthExchangeError(
+                    "Atlassian refused " + "; ".join(refused[:3]) + _lacking_note(lacking)
+                )
+            raise OAuthExchangeError(
+                f"this Atlassian account has no site with {names}" + _lacking_note(lacking)
+            )
         # The site with the most of the chosen products is the one used;
         # all of them are kept, for an org that allows only some sites.
         site = max(sites, key=lambda s: len(s["products"]))
+        # What was asked for but can't be used, and why: shown where the
+        # tool would be, so nobody wonders why Jira isn't there.
+        missing = {
+            product: {
+                "scopes": lacking.get(product, []),
+                "reason": next(
+                    (r for r in refused if r.startswith(PRODUCT_NAMES[product] + " on ")), ""
+                ),
+            }
+            for product in self.settings.atlassian_products
+            if product not in site["products"]
+        }
         me = me_resp.json()
         who = me.get("name") or me.get("email") or "Atlassian"
         account = ConnectedAccount(
             account_id=me.get("account_id", ""),
             account_name=f"{who} @ {site['site_name']}",
-            config={**site, "sites": sites},
+            config={**site, "sites": sites, "missing": missing},
         )
         return tokens, account
+
+    supports_token = True
+
+    async def connect_with_token(
+        self, site: str, email: str, api_token: str
+    ) -> tuple[OAuthTokens, ConnectedAccount]:
+        """A person's own Atlassian API token (id.atlassian.com), for when
+        no Atlassian app is set up or they'd rather not use it. A token
+        with scopes works through api.atlassian.com; one without scopes
+        works on the site's own address. Each chosen product is asked once,
+        and only the ones that answer are kept."""
+        host = site_host(site)
+        email = email.strip()
+        if "@" not in email or len(email) > 320:
+            raise ValueError("give the email address of the Atlassian account the token belongs to")
+        if not api_token.strip() or len(api_token) > 1000:
+            raise ValueError("paste the API token")
+        auth = "Basic " + base64.b64encode(f"{email}:{api_token.strip()}".encode()).decode()
+        headers = {"Authorization": auth, "Accept": "application/json"}
+        wanted = list(self.settings.atlassian_products)
+        async with http.async_client() as client:
+            try:
+                info = await client.get(f"https://{host}/_edge/tenant_info")
+            except httpx.HTTPError as exc:
+                raise OAuthExchangeError(f"couldn't reach {host}") from exc
+            cloud_id = (info.json() or {}).get("cloudId") if info.status_code == 200 else None
+            if not cloud_id:
+                raise OAuthExchangeError(f"{host} isn't an Atlassian Cloud site")
+            refused: list[str] = []
+            found: dict[str, list[str]] = {}
+            for via, base in (("gateway", ATLASSIAN_API_BASE), ("site", f"https://{host}")):
+                works = []
+                for product in wanted:
+                    path = _PROBES[product].format(id=cloud_id)
+                    if via == "site":
+                        path = path.split(f"/{cloud_id}", 1)[1]
+                    try:
+                        response = await client.get(f"{base}{path}", headers=headers)
+                    except httpx.HTTPError:
+                        continue
+                    if response.status_code == 200:
+                        works.append(product)
+                    elif via == "gateway":
+                        said = _said(response)
+                        refused.append(
+                            f"{PRODUCT_NAMES[product]}: HTTP {response.status_code}"
+                            + (f" {said}" if said else "")
+                        )
+                if works:
+                    found[via] = works
+                    break
+        if not found:
+            raise OAuthExchangeError(
+                "Atlassian refused the token ("
+                + "; ".join(refused[:3])
+                + "). Check the email, that the token hasn't expired, and that a token with "
+                "scopes has the ones listed on this page"
+            )
+        via, products = next(iter(found.items()))
+        site_url = f"https://{host}"
+        site_entry = {
+            "cloud_id": cloud_id,
+            "site_url": site_url,
+            "site_name": host.split(".", 1)[0],
+            "products": products,
+        }
+        missing = {
+            product: {"scopes": [], "reason": "the API token doesn't reach it"}
+            for product in wanted
+            if product not in products
+        }
+        account = ConnectedAccount(
+            account_id=email,
+            account_name=f"{email} @ {host.split('.', 1)[0]}",
+            config={
+                **site_entry,
+                "sites": [site_entry],
+                "missing": missing,
+                "via": via,
+                "method": "token",
+            },
+        )
+        return OAuthTokens(access_token=auth, refresh_token=None, expires_at=None), account
 
     async def refresh(self, refresh_token: str) -> OAuthTokens:
         body = await self._token_request(
@@ -389,7 +552,7 @@ class ConfluenceProvider(IntegrationProvider):
         return _tokens_from(body, previous_refresh=refresh_token)
 
     def _base(self, account: ConnectedAccount) -> str:
-        return f"{ATLASSIAN_API_BASE}/ex/confluence/{account.config['cloud_id']}/wiki"
+        return _wiki_base(account)
 
     def build_tools(self, access_token: str, account: ConnectedAccount) -> list[ToolSpec]:
         products = products_of(account)
@@ -421,6 +584,36 @@ class ConfluenceProvider(IntegrationProvider):
             )
         return tools
 
+    def unavailable_reason(self, tool_id: str, account: ConnectedAccount) -> str | None:
+        """Why a tool the system offers isn't on this connection."""
+        if self.tool_available(tool_id, account):
+            return None
+        missing = account.config.get("missing")
+        names = ("jira", "jsm") if tool_id == "jira" else (tool_id,)
+        if isinstance(missing, dict):
+            for product in names:
+                info = missing.get(product)
+                if not isinstance(info, dict):
+                    continue
+                scopes = [str(s) for s in info.get("scopes") or []]
+                if scopes:
+                    return (
+                        f"Atlassian didn't give {PRODUCT_NAMES[product]}'s permissions to this "
+                        f"connection ({', '.join(scopes)}). A system admin adds them to the "
+                        "Atlassian app, then you connect again."
+                    )
+                if info.get("reason") and account.config.get("method") == "token":
+                    return (
+                        f"the API token doesn't reach {PRODUCT_NAMES[product]}; connect with a "
+                        "token made for it, or one without scopes"
+                    )
+                if info.get("reason"):
+                    return f"Atlassian refused it: {info['reason']}"
+        return (
+            "your Atlassian connection was made before this tool was turned on; "
+            "connect again to add it"
+        )
+
     def tool_available(self, tool_id: str, account: ConnectedAccount) -> bool:
         products = products_of(account)
         if tool_id == "jira":
@@ -429,7 +622,10 @@ class ConfluenceProvider(IntegrationProvider):
 
     def _confluence_tools(self, access_token: str, account: ConnectedAccount) -> list[ToolSpec]:
         base = self._base(account)
-        headers = {"Authorization": f"Bearer {access_token}", "Accept": "application/json"}
+        headers = {
+            "Authorization": workspace.auth_header(access_token),
+            "Accept": "application/json",
+        }
 
         def call(method: str, path: str, **kwargs: object) -> dict:
             with http.sync_client() as client:
@@ -459,9 +655,7 @@ class ConfluenceProvider(IntegrationProvider):
 
         def get_page(args: dict) -> str:
             body = call(
-                "GET",
-                f"/rest/api/content/{args['page_id']}",
-                params={"expand": "body.storage,version,space"},
+                "GET", f"/api/v2/pages/{args['page_id']}", params={"body-format": "storage"}
             )
             storage = ((body.get("body") or {}).get("storage") or {}).get("value", "")
             return truncate(
@@ -469,48 +663,49 @@ class ConfluenceProvider(IntegrationProvider):
                     {
                         "id": body.get("id"),
                         "title": body.get("title"),
-                        "space": (body.get("space") or {}).get("key"),
+                        "space_id": body.get("spaceId"),
                         "version": (body.get("version") or {}).get("number"),
                         "text": html.unescape(_TAG_RE.sub(" ", storage)).strip(),
                     }
                 )
             )
 
+        def space_id(key: str) -> str:
+            found = call("GET", "/api/v2/spaces", params={"keys": key, "limit": 1})
+            results = found.get("results") or []
+            if not results:
+                raise ValueError(f"no Confluence space with the key {key!r}")
+            return str(results[0]["id"])
+
         def create_page(args: dict) -> str:
             payload: dict = {
-                "type": "page",
+                "spaceId": space_id(args["space_key"]),
+                "status": "current",
                 "title": args["title"],
-                "space": {"key": args["space_key"]},
-                "body": {
-                    "storage": {"value": _storage_body(args["body"]), "representation": "storage"}
-                },
+                "body": {"representation": "storage", "value": _storage_body(args["body"])},
             }
             if args.get("parent_id"):
-                payload["ancestors"] = [{"id": args["parent_id"]}]
-            body = call("POST", "/rest/api/content", json=payload)
+                payload["parentId"] = args["parent_id"]
+            body = call("POST", "/api/v2/pages", json=payload)
             return json.dumps({"id": body.get("id"), "title": body.get("title")})
 
         def update_page(args: dict) -> str:
-            current = call(
-                "GET", f"/rest/api/content/{args['page_id']}", params={"expand": "version"}
-            )
+            current = call("GET", f"/api/v2/pages/{args['page_id']}")
             payload = {
                 "id": args["page_id"],
-                "type": "page",
+                "status": "current",
                 "title": args.get("title") or current.get("title"),
                 "version": {"number": int((current.get("version") or {}).get("number", 0)) + 1},
-                "body": {
-                    "storage": {"value": _storage_body(args["body"]), "representation": "storage"}
-                },
+                "body": {"representation": "storage", "value": _storage_body(args["body"])},
             }
-            body = call("PUT", f"/rest/api/content/{args['page_id']}", json=payload)
+            body = call("PUT", f"/api/v2/pages/{args['page_id']}", json=payload)
             return json.dumps(
                 {"id": body.get("id"), "version": (body.get("version") or {}).get("number")}
             )
 
         def list_spaces(args: dict) -> str:
             body = call(
-                "GET", "/rest/api/space", params={"limit": min(int(args.get("limit", 25)), 100)}
+                "GET", "/api/v2/spaces", params={"limit": min(int(args.get("limit", 25)), 100)}
             )
             spaces = [{"key": s.get("key"), "name": s.get("name")} for s in body.get("results", [])]
             return truncate(json.dumps(spaces))
@@ -615,8 +810,11 @@ class ConfluenceProvider(IntegrationProvider):
         async with http.async_client() as client:
             response = await client.get(
                 f"{self._base(account)}/rest/api/search",
-                headers={"Authorization": f"Bearer {access_token}", "Accept": "application/json"},
-                params={"cql": cql, "limit": 50, "expand": "content.version"},
+                headers={
+                    "Authorization": workspace.auth_header(access_token),
+                    "Accept": "application/json",
+                },
+                params={"cql": cql, "limit": 50},
             )
         response.raise_for_status()
         updates = []
@@ -664,17 +862,12 @@ class ConfluenceProvider(IntegrationProvider):
         query: str | None,
         cursor: str | None,
     ) -> Listing:
-        start = int(cursor) if cursor and cursor.isdigit() else 0
         if collection == "spaces":
-            body = await self._call(
-                access_token,
-                account,
-                "GET",
-                "/rest/api/space",
-                params={"limit": _PAGE_SIZE, "start": start, "status": "current"},
-            )
+            params: dict[str, Any] = {"limit": _PAGE_SIZE, "status": "current", "sort": "name"}
+            if cursor:
+                params["cursor"] = cursor
+            body = await self._call(access_token, account, "GET", "/api/v2/spaces", params=params)
             web = self._web_base(account, body)
-            results = body.get("results") or []
             items = [
                 Item(
                     id=str(s.get("key")),
@@ -684,12 +877,12 @@ class ConfluenceProvider(IntegrationProvider):
                     url=f"{web}{(s.get('_links') or {}).get('webui', '')}",
                     opens="pages",
                 )
-                for s in results
+                for s in body.get("results") or []
                 if s.get("key")
             ]
-            more = bool((body.get("_links") or {}).get("next"))
-            return Listing(items, str(start + len(results)) if more else None)
+            return Listing(items, _next_cursor(body))
 
+        start = int(cursor) if cursor and cursor.isdigit() else 0
         clauses = ["type in (page, blogpost)"]
         if collection == "pages":
             if not parent:
@@ -739,46 +932,71 @@ class ConfluenceProvider(IntegrationProvider):
         )
         return Listing(items, str(start + len(results)) if more and results else None)
 
+    async def _content(
+        self, token: str, account: ConnectedAccount, item_id: str, body_format: str
+    ) -> tuple[str, dict]:
+        """A page, or a blog post (search lists both): which it is, and it."""
+        for kind, path in (("page", "pages"), ("blogpost", "blogposts")):
+            try:
+                found = await self._call(
+                    token,
+                    account,
+                    "GET",
+                    f"/api/v2/{path}/{item_id}",
+                    params={"body-format": body_format},
+                )
+            except WorkspaceError as exc:
+                if exc.status == 404:
+                    continue
+                raise
+            return kind, found
+        raise WorkspaceError(404, "Confluence has no such page, or it isn't visible to you")
+
     async def get_item(
         self, access_token: str, account: ConnectedAccount, kind: str, item_id: str
     ) -> ItemDetail:
         if kind != "page" or not item_id.isdigit():
             raise WorkspaceError(404, "no such page")
-        body = await self._call(
-            access_token,
-            account,
-            "GET",
-            f"/rest/api/content/{item_id}",
-            params={"expand": "body.view,version,space,history.lastUpdated,history.createdBy"},
-        )
+        found_kind, body = await self._content(access_token, account, item_id, "view")
         web = self._web_base(account, body)
         version = body.get("version") or {}
-        history = body.get("history") or {}
-        updated = history.get("lastUpdated") or {}
+        space_name = ""
+        if body.get("spaceId"):
+            try:
+                space = await self._call(
+                    access_token, account, "GET", f"/api/v2/spaces/{body['spaceId']}"
+                )
+                space_name = str(space.get("name") or "")
+            except WorkspaceError:
+                space_name = ""
         facts = [
-            ("space", str((body.get("space") or {}).get("name") or "")),
+            ("space", space_name),
             ("version", str(version.get("number") or "")),
-            ("created_by", str((history.get("createdBy") or {}).get("displayName") or "")),
-            ("updated_by", str((updated.get("by") or {}).get("displayName") or "")),
-            ("updated_at", str(updated.get("when") or version.get("when") or "")),
+            ("updated_at", str(version.get("createdAt") or body.get("createdAt") or "")),
         ]
-        comments_body = await self._call(
-            access_token,
-            account,
-            "GET",
-            f"/rest/api/content/{item_id}/child/comment",
-            params={"expand": "body.view,history", "limit": 50, "depth": "all"},
-        )
+        path = "pages" if found_kind == "page" else "blogposts"
+        # Comments are a part the connection may not have (older sign-ins,
+        # or an app without the comment scopes): the page still shows.
+        try:
+            listed = await self._call(
+                access_token,
+                account,
+                "GET",
+                f"/api/v2/{path}/{item_id}/footer-comments",
+                params={"body-format": "view", "limit": 50},
+            )
+        except WorkspaceError as exc:
+            if exc.status not in (403, 404):
+                raise
+            listed = {}
         comments = [
             Comment(
                 id=str(c.get("id")),
-                author=str(
-                    ((c.get("history") or {}).get("createdBy") or {}).get("displayName") or ""
-                ),
-                at=(c.get("history") or {}).get("createdDate"),
+                author="",
+                at=(c.get("version") or {}).get("createdAt"),
                 body=html_to_markdown(((c.get("body") or {}).get("view") or {}).get("value")),
             )
-            for c in comments_body.get("results") or []
+            for c in listed.get("results") or []
         ]
         return ItemDetail(
             id=str(body.get("id") or item_id),
@@ -789,6 +1007,17 @@ class ConfluenceProvider(IntegrationProvider):
             facts=[(k, v) for k, v in facts if v],
             comments=comments,
         )
+
+    async def _space_id(self, token: str, account: ConnectedAccount, key: str) -> str:
+        found = await self._call(
+            token, account, "GET", "/api/v2/spaces", params={"keys": key, "limit": 1}
+        )
+        results = found.get("results") or []
+        if not results:
+            raise WorkspaceError(
+                404, f"Confluence has no space {key!r}, or it isn't visible to you"
+            )
+        return str(results[0]["id"])
 
     async def run_action(
         self,
@@ -807,17 +1036,12 @@ class ConfluenceProvider(IntegrationProvider):
                 access_token,
                 account,
                 "POST",
-                "/rest/api/content",
+                "/api/v2/pages",
                 json={
-                    "type": "page",
+                    "spaceId": await self._space_id(access_token, account, space),
+                    "status": "current",
                     "title": title,
-                    "space": {"key": space},
-                    "body": {
-                        "storage": {
-                            "value": text_to_html_paragraphs(text),
-                            "representation": "storage",
-                        }
-                    },
+                    "body": {"representation": "storage", "value": text_to_html_paragraphs(text)},
                 },
             )
             return ActionResult(
@@ -830,29 +1054,22 @@ class ConfluenceProvider(IntegrationProvider):
             raise WorkspaceError(400, "pick a page first")
         (text,) = require(values, "text")
         if action == "append":
-            current = await self._call(
-                access_token,
-                account,
-                "GET",
-                f"/rest/api/content/{target}",
-                params={"expand": "body.storage,version"},
-            )
+            kind, current = await self._content(access_token, account, target, "storage")
             storage = ((current.get("body") or {}).get("storage") or {}).get("value", "")
+            path = "pages" if kind == "page" else "blogposts"
             await self._call(
                 access_token,
                 account,
                 "PUT",
-                f"/rest/api/content/{target}",
+                f"/api/v2/{path}/{target}",
                 json={
                     "id": target,
-                    "type": current.get("type") or "page",
+                    "status": "current",
                     "title": current.get("title"),
                     "version": {"number": int((current.get("version") or {}).get("number", 0)) + 1},
                     "body": {
-                        "storage": {
-                            "value": storage + text_to_html_paragraphs(text),
-                            "representation": "storage",
-                        }
+                        "representation": "storage",
+                        "value": storage + text_to_html_paragraphs(text),
                     },
                 },
             )
@@ -862,21 +1079,15 @@ class ConfluenceProvider(IntegrationProvider):
                 item_kind="page",
             )
         if action == "comment":
-            current = await self._call(access_token, account, "GET", f"/rest/api/content/{target}")
+            kind, _ = await self._content(access_token, account, target, "storage")
             await self._call(
                 access_token,
                 account,
                 "POST",
-                "/rest/api/content",
+                "/api/v2/footer-comments",
                 json={
-                    "type": "comment",
-                    "container": {"id": target, "type": current.get("type") or "page"},
-                    "body": {
-                        "storage": {
-                            "value": text_to_html_paragraphs(text),
-                            "representation": "storage",
-                        }
-                    },
+                    ("pageId" if kind == "page" else "blogPostId"): target,
+                    "body": {"representation": "storage", "value": text_to_html_paragraphs(text)},
                 },
             )
             return ActionResult(
@@ -895,14 +1106,19 @@ class ConfluenceProvider(IntegrationProvider):
         """The user's personal space when they have one, else their
         Confluence home page."""
         site = str(account.config.get("site_url") or "").rstrip("/")
-        if account.account_id:
+        if account.account_id and account.config.get("method") != "token":
             try:
-                space = await self._call(
-                    access_token, account, "GET", f"/rest/api/space/~{account.account_id}"
+                found = await self._call(
+                    access_token,
+                    account,
+                    "GET",
+                    "/api/v2/spaces",
+                    params={"keys": f"~{account.account_id}", "limit": 1},
                 )
             except WorkspaceError:
-                space = None
-            webui = ((space or {}).get("_links") or {}).get("webui")
+                found = {}
+            results = found.get("results") or []
+            webui = ((results[0] if results else {}).get("_links") or {}).get("webui")
             if webui:
-                return f"{self._web_base(account, space)}{webui}"
+                return f"{self._web_base(account, found)}{webui}"
         return f"{site}/wiki/home" if site else None

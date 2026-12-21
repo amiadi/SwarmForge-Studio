@@ -182,11 +182,18 @@ def _tool_read(
         "provider": tool.provider,
         "vendor": tool.vendor,
         "configured": provider.is_available(),
+        "token_connect": provider.supports_token and not provider.is_disabled(),
         "org_blocked": org_blocks(tool, org),
         "site_blocked": bool(
             connected and connection and account_for(tool, connection, org) is None
         ),
         "connected": connected,
+        # Connected to the service, but this tool isn't on the connection.
+        "unavailable_reason": (
+            provider.unavailable_reason(tool.id, service.account_of(connection))
+            if connection is not None and not connected
+            else None
+        ),
         "connection_id": connection.id if connected and connection else None,
         "account_name": connection.account_name if connected and connection else None,
         "live": "push" if provider.supports_events else "poll" if provider.supports_sync else None,

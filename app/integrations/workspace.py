@@ -243,6 +243,12 @@ def find_collection(spec: WorkspaceSpec, collection_id: str) -> CollectionSpec |
     return next((c for c in spec.collections if c.id == collection_id), None)
 
 
+def auth_header(token: str) -> str:
+    """The Authorization value for a stored token: an OAuth access token
+    is sent as Bearer; a personal API token is stored ready as Basic."""
+    return token if token.startswith("Basic ") else f"Bearer {token}"
+
+
 async def call(
     service: str,
     method: str,
@@ -253,7 +259,7 @@ async def call(
     **kwargs: Any,
 ) -> Any:
     """One request to a service as the user; JSON back, or WorkspaceError."""
-    sent = {"Authorization": f"Bearer {token}", "Accept": "application/json", **(headers or {})}
+    sent = {"Authorization": auth_header(token), "Accept": "application/json", **(headers or {})}
     try:
         async with http.async_client() as client:
             response = await client.request(method, url, headers=sent, **kwargs)

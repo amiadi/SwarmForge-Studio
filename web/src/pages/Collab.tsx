@@ -161,10 +161,91 @@ function LiveBadge({ tool }: { tool: CollabTool }) {
   return <span className="badge mut">{t(tool.live === "push" ? "collabLivePush" : "collabLivePoll")}</span>;
 }
 
+/** Scopes to tick when making an Atlassian API token for each tool. */
+const TOKEN_SCOPES: Record<string, string> = {
+  confluence:
+    "read:space:confluence read:page:confluence write:page:confluence read:comment:confluence write:comment:confluence search:confluence",
+  jira: "read:jira-work write:jira-work read:jira-user",
+};
+
+/** Connect with the person's own Atlassian API token: for when no
+ * Atlassian app is set up, or they'd rather not use it. */
+function TokenConnect({ tool, onDone }: { tool: CollabTool; onDone: () => void }) {
+  const { t } = useI18n();
+  const queryClient = useQueryClient();
+  const [site, setSite] = useState("");
+  const [email, setEmail] = useState("");
+  const [token, setToken] = useState("");
+  const save = useMutation({
+    mutationFn: () =>
+      api(`/v1/me/integrations/${tool.provider}/token`, {
+        body: { site: site.trim(), email: email.trim(), api_token: token },
+      }),
+    onSuccess: () => {
+      setToken("");
+      void queryClient.invalidateQueries({ queryKey: ["collab"] });
+      void queryClient.invalidateQueries({ queryKey: ["integrations"] });
+      onDone();
+    },
+  });
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    save.mutate();
+  };
+  const id = `ctok-${tool.id}`;
+  return (
+    <form className="ctoken" onSubmit={submit} aria-label={t("collabTokenTitle")}>
+      <p className="muted small">{t("collabTokenHint")}</p>
+      <ol className="small">
+        <li>
+          <a className="lk" href="https://id.atlassian.com/manage-profile/security/api-tokens" target="_blank" rel="noreferrer">
+            {t("collabTokenStep1")} ↗
+          </a>
+        </li>
+        <li>
+          {t("collabTokenStep2", { name: tool.name })}
+          {TOKEN_SCOPES[tool.id] ? <CopyValue value={TOKEN_SCOPES[tool.id]} /> : null}
+        </li>
+        <li>{t("collabTokenStep3")}</li>
+      </ol>
+      <div className="f2">
+        <div className="field">
+          <label className="l" htmlFor={`${id}-site`}>
+            {t("collabTokenSite")}
+          </label>
+          <input id={`${id}-site`} className="in ltr" dir="ltr" required placeholder="acme.atlassian.net" value={site} onChange={(e) => setSite(e.target.value)} />
+        </div>
+        <div className="field">
+          <label className="l" htmlFor={`${id}-email`}>
+            {t("collabTokenEmail")}
+          </label>
+          <input id={`${id}-email`} className="in ltr" dir="ltr" type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+        </div>
+      </div>
+      <div className="field">
+        <label className="l" htmlFor={`${id}-token`}>
+          {t("collabTokenToken")}
+        </label>
+        <input id={`${id}-token`} className="in ltr" dir="ltr" type="password" required autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} />
+      </div>
+      <Problem error={save.error} />
+      <div className="row">
+        <button className="btn pri" type="submit" disabled={save.isPending}>
+          {t("collabTokenConnect")}
+        </button>
+        <button className="btn" type="button" onClick={onDone}>
+          {t("cancel")}
+        </button>
+      </div>
+    </form>
+  );
+}
+
 function ToolCard({ tool }: { tool: CollabTool }) {
   const { t, relative } = useI18n();
   const session = useSession();
   const connect = useConnect(tool);
+  const [tokenForm, setTokenForm] = useState(false);
   return (
     <article className="ccard">
       <header>
@@ -177,6 +258,13 @@ function ToolCard({ tool }: { tool: CollabTool }) {
       </header>
       {tool.org_blocked ? <p className="note">{t("collabOrgOff")}</p> : null}
       {tool.site_blocked ? <p className="note">{t("collabSiteOff")}</p> : null}
+      {!tool.connected && tool.unavailable_reason ? (
+        <p className="note" role="status">
+          <span>{t("collabNotOnConnection")}</span>{" "}
+          <span dir="auto">{tool.unavailable_reason}</span>
+        </p>
+      ) : null}
+      {tool.connected && tool.not_granted.length > 0 ? <p className="note">{t("collabNotGranted")}</p> : null}
       <p className="muted small">
         {tool.connected
           ? t("collabConnectedAs", { name: tool.account_name ?? "" })
@@ -194,6 +282,7 @@ function ToolCard({ tool }: { tool: CollabTool }) {
         <LiveBadge tool={tool} />
       </div>
       <Problem error={connect.error} />
+      {tokenForm && !tool.org_blocked ? <TokenConnect tool={tool} onDone={() => setTokenForm(false)} /> : null}
       <footer className="row">
         {tool.org_blocked ? null : tool.connected ? (
           <>
@@ -203,9 +292,22 @@ function ToolCard({ tool }: { tool: CollabTool }) {
             <PersonalArea tool={tool} />
           </>
         ) : tool.configured ? (
-          <button className="btn pri" disabled={connect.isPending} onClick={() => connect.mutate()}>
-            {t("collabConnect")}
-          </button>
+          <>
+            <button className="btn pri" disabled={connect.isPending} onClick={() => connect.mutate()}>
+              {tool.unavailable_reason ? t("collabReconnect") : t("collabConnect")}
+            </button>
+            {tool.token_connect && !tokenForm ? (
+              <button className="btn" onClick={() => setTokenForm(true)}>
+                {t("collabTokenOpen")}
+              </button>
+            ) : null}
+          </>
+        ) : tool.token_connect ? (
+          !tokenForm && (
+            <button className="btn pri" onClick={() => setTokenForm(true)}>
+              {t("collabTokenOpen")}
+            </button>
+          )
         ) : session.me?.system_admin ? (
           <Link className="btn" to="/system/integrations">
             {t("collabNotSetUpAdmin")}

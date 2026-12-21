@@ -161,6 +161,18 @@ class IntegrationProvider(ABC):
             )
         ]
 
+    # A person may connect with their own API token instead of OAuth.
+    supports_token = False
+
+    async def connect_with_token(
+        self, site: str, email: str, api_token: str
+    ) -> tuple[OAuthTokens, ConnectedAccount]:
+        raise NotImplementedError(f"{self.display_name} can't be connected with a token")
+
+    def unavailable_reason(self, tool_id: str, account: ConnectedAccount) -> str | None:
+        """Why a collaboration tool isn't on this connection, when it isn't."""
+        return None
+
     def tool_available(self, tool_id: str, account: ConnectedAccount) -> bool:
         """Whether this connection reaches `tool_id` (an Atlassian account
         may have Confluence and no Jira)."""

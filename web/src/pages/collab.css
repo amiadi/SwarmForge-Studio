@@ -118,3 +118,18 @@
 .corg { margin-top: 26px; }
 .corg fieldset { border: 0; padding: 0; margin: 0 0 12px; }
 .cms details { margin-top: 10px; }
+
+/* Connecting with a personal API token, inside a tool's card. */
+.ctoken {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.ctoken ol {
+  margin: 0;
+  padding-inline-start: 18px;
+  display: grid;
+  gap: 6px;
+}
