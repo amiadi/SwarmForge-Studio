@@ -62,8 +62,28 @@ function SetupDialog({ app, onClose }: { app: IntegrationApp; onClose: () => voi
   });
   return (
     <Overlay title={t("intSetupTitle", { name: app.display_name })} sub={t("intSetupSub")} onClose={onClose}>
+      {app.create_app_url && (
+        <section className="quick" aria-labelledby="quick-title">
+          <h3 id="quick-title">{t("intQuickTitle")}</h3>
+          <p>
+            <Strong text={t("intQuickSlack", { events: app.public_address && app.events_url ? t("intQuickSlackEvents") : "" })} />
+          </p>
+          <a className="btn pri" href={app.create_app_url} target="_blank" rel="noreferrer">
+            <Icon name="external" />
+            {t("intQuickSlackOpen")}
+          </a>
+          {app.public_address === false && <p className="hint">{t("intQuickPrivate")}</p>}
+          {app.manifest && (
+            <details>
+              <summary>{t("intManifest")}</summary>
+              <CopyValue value={JSON.stringify(app.manifest, null, 2)} />
+            </details>
+          )}
+        </section>
+      )}
       {guide && (
-        <>
+        <details open={!app.create_app_url}>
+          <summary>{t("intStepByStep")}</summary>
           <ol className="stepsx">
             {guide.steps.map((key) => (
               <li key={key}>
@@ -81,7 +101,7 @@ function SetupDialog({ app, onClose }: { app: IntegrationApp; onClose: () => voi
               </li>
             ))}
           </ol>
-        </>
+        </details>
       )}
       <form
         className="mailform"

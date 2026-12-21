@@ -343,6 +343,22 @@ export const SYSTEM_STRINGS = {
     "יוצרים פעם אחת אפליקציה של המערכת בשירות, ומעתיקים לכאן את הפרטים שלה.",
     "Create the system's app in the service once, and copy its details here.",
   ],
+  intQuickTitle: ["הדרך המהירה: יצירה בלחיצה אחת", "The quick way: create it in one click"],
+  intQuickSlack: [
+    "Slack ייפתח עם האפליקציה כבר מוגדרת: כתובת החזרה, ההרשאות של כל אדם, חידוש טוקנים{events}. בוחרים סביבת עבודה, לוחצים **Create**, ואז ב-**Basic Information** מעתיקים לכאן את **Client ID**, **Client Secret** ו-**Signing Secret**.",
+    "Slack opens with the app already set up: the redirect address, each person's permissions, token rotation{events}. Pick a workspace, press **Create**, then copy the **Client ID**, **Client Secret** and **Signing Secret** from **Basic Information** into the form below.",
+  ],
+  intQuickSlackEvents: [
+    " ועדכונים מיידיים. אחרי היצירה Slack יבקש לאשר פעם אחת את כתובת האירועים, ב-**Event Subscriptions**",
+    " and instant updates. After creating it, Slack asks once to verify the events address, in **Event Subscriptions**",
+  ],
+  intQuickSlackOpen: ["יצירת אפליקציית Slack", "Create the Slack app"],
+  intQuickPrivate: [
+    "הכתובת של המערכת פנימית, ולכן Slack לא יכול לשלוח אליה עדכונים מיידיים. אנשים עדיין מתחברים ועובדים עם Slack מאזור כלי הקולבורציה. כדי לקבל עדכונים מיידיים, צריך כתובת https שפתוחה מהאינטרנט.",
+    "The system's address is internal, so Slack can't send instant updates to it. People still connect and work with Slack from the collaboration area. For instant updates, the system needs an https address reachable from the internet.",
+  ],
+  intManifest: ["ההגדרה המלאה (manifest), להדבקה ידנית", "The full setup (manifest), to paste by hand"],
+  intStepByStep: ["או צעד אחר צעד", "Or step by step"],
   intSlack1: [
     "פותחים את דף האפליקציות של Slack, בוחרים **Create New App** ואז **From scratch**, נותנים שם (למשל SwarmForge) ובוחרים סביבת עבודה.",
     "Open Slack's apps page, choose **Create New App** then **From scratch**, give it a name (for example SwarmForge) and pick a workspace.",

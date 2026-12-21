@@ -532,3 +532,105 @@ export interface Readiness {
   level: string | null;
   missing: ReadinessMissing[];
 }
+
+// The "Collaboration tools" area (app/api/routers/collab.py).
+/** A label in both languages: [Hebrew, English]. */
+export type Pair = [string, string];
+
+export interface CollabField {
+  name: string;
+  label: Pair;
+  kind: "text" | "textarea" | "select";
+  required: boolean;
+  options: [string, Pair][];
+  options_from: string | null;
+  from_parent: boolean;
+}
+
+export interface CollabAction {
+  id: string;
+  label: Pair;
+  on: "collection" | "item";
+  fields: CollabField[];
+  applies_to: string[];
+  confirm: Pair | null;
+}
+
+export interface CollabCollection {
+  id: string;
+  label: Pair;
+  icon: string;
+  searchable: boolean;
+  hidden: boolean;
+  needs_query: boolean;
+}
+
+export type CollabLayout = "docs" | "chat" | "issues" | "mail" | "code";
+
+export interface CollabTool {
+  id: string;
+  name: string;
+  provider: string;
+  vendor: string;
+  configured: boolean;
+  connected: boolean;
+  connection_id: string | null;
+  account_name: string | null;
+  live: "push" | "poll" | null;
+  last_synced_at: string | null;
+  layout: CollabLayout;
+  home_label: Pair;
+  collections: CollabCollection[];
+  actions: CollabAction[];
+  not_granted: string[];
+}
+
+export interface CollabItem {
+  id: string;
+  title: string;
+  kind: string;
+  subtitle: string | null;
+  url: string | null;
+  updated_at: string | null;
+  opens: string | null;
+  status: string | null;
+  status_tone: string | null;
+  author: string | null;
+  unread: boolean;
+}
+
+export interface CollabComment {
+  id: string | null;
+  author: string;
+  body: string;
+  at: string | null;
+}
+
+export interface CollabDetail {
+  id: string;
+  kind: string;
+  title: string;
+  body: string;
+  url: string | null;
+  facts: { key: string; value: string }[];
+  comments: CollabComment[];
+  status: string | null;
+  status_tone: string | null;
+}
+
+export interface CollabUpdate {
+  id: string;
+  provider: string;
+  event_type: string;
+  summary: string;
+  occurred_at: string | null;
+  received_at: string;
+  open: { tool: string; kind: string; id: string } | null;
+}
+
+export interface CollabResult {
+  message: Pair;
+  item_id: string | null;
+  item_kind: string | null;
+  url: string | null;
+}

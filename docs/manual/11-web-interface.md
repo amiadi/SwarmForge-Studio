@@ -370,6 +370,42 @@ For the three kinds that start a swarm, the form also picks the model
 key the runs use (the space's default when left empty). Tokens and
 secrets are stored encrypted and never shown again.
 
+## Collaboration tools
+
+**Collaboration tools** is a group of its own in the side menu. **All
+tools** shows every collaboration tool the system offers, in three
+groups: the ones the user connected, the ones they can connect (with
+**Connect** right on the card), and the ones a system admin hasn't set
+up yet. Each connected tool also gets its own entry in the menu.
+
+A tool's own screen is drawn to suit it: a reader for documents
+(Confluence), a conversation for chat (Slack). It has three panes: the
+tool's lists on the side (Confluence: **Recently updated** and
+**Spaces**, where a space opens its pages; Slack: **Channels**, **Direct
+messages** and **Search messages**), the items of the chosen list with a
+search box, and the item itself. A Confluence page shows its text, its
+details and its comments; a Slack channel or thread shows its messages
+with a box to write in at the bottom.
+
+What the user can do there follows the permissions they gave when they
+connected: **New page**, **Add to the end** and **Comment** in
+Confluence; **Send a message** and **Reply in thread** in Slack. If the
+connection wasn't given a permission, its buttons aren't shown and the
+screen says that connecting again lets the user grant it. Everything
+runs as the user, only when they press a button, and each change is
+written to the audit log (`collab.action`: the tool, the action and
+what it was on, never the text).
+
+**Updates** shows what changed for the user in the tool, live: Slack
+sends its updates the moment they happen (when Slack can reach the
+system's address), and for Confluence the screen asks every minute
+while it's open. **Open my personal area** opens the user's own place
+in the tool: their personal Confluence space (or Confluence's home when
+they have none) and their Slack workspace.
+
+Tested against simulated answers only, not yet against the real
+Confluence and Slack.
+
 ## Mail
 
 **Mail** holds the mailbox the space's agents send and read mail with

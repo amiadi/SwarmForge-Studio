@@ -10,6 +10,7 @@ import { I18nProvider, useI18n } from "./lib/i18n";
 import { SessionProvider, useSession } from "./lib/session";
 import { Account } from "./pages/Account";
 import { Audit } from "./pages/Audit";
+import { CollabHome, CollabToolPage } from "./pages/Collab";
 import { Connections } from "./pages/Connections";
 import { Home } from "./pages/Home";
 import { Members } from "./pages/Members";
@@ -241,6 +242,8 @@ export function AppRoutes() {
         <Route path="keys" element={<ModelKeys />} />
         <Route path="connections" element={<Connections />} />
         <Route path="mail" element={<Mail />} />
+        <Route path="collab" element={<CollabHome />} />
+        <Route path="collab/:toolId" element={<CollabToolPage />} />
         <Route path="account" element={<Account />} />
         <Route path="teams" element={<Teams />} />
         <Route path="teams/:id" element={<TeamView />} />

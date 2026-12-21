@@ -244,3 +244,9 @@ input.switch:disabled { opacity: 0.5; }
 }
 .system fieldset.points { border: 0; margin: 0 0 12px; }
 .system .mailpaths { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); margin-bottom: 16px; }
+/* Integrations: the one-click way to create a service's app, above the steps. */
+.quick { border: 1px solid var(--acc); border-radius: var(--r); background: var(--soft); padding: 12px 14px; margin-bottom: 14px; display: grid; gap: 8px; justify-items: start; }
+.quick h3 { font-size: 15px; }
+.quick p { margin: 0; }
+.quick details, .system details { width: 100%; }
+.system details > summary, .quick details > summary { cursor: pointer; font-weight: 600; font-size: 14px; margin: 4px 0 8px; }

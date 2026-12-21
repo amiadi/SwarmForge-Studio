@@ -4,8 +4,11 @@ import type { IconName } from "./icons";
 export interface NavItem {
   to: string;
   label: Key;
+  /** Shown instead of `label`: a name that isn't one of the interface's
+   * own words (a connected tool, "Confluence"). */
+  text?: string;
   icon: IconName;
-  group: "work" | "connections" | "org" | "system";
+  group: "work" | "connections" | "collab" | "org" | "system";
   /** Not built yet (a later PR of stage 3): listed, not clickable. */
   soon?: boolean;
   /** A page outside this interface (served by the API). */
@@ -23,6 +26,9 @@ export const NAV: NavItem[] = [
   { to: "/keys", label: "navKeys", icon: "key", group: "connections" },
   { to: "/connections", label: "navConnections", icon: "plug", group: "connections", mobile: true },
   { to: "/mail", label: "navMail", icon: "mail", group: "connections" },
+  // The collaboration tools: this entry, then one per connected tool
+  // (collabNav, added by the side menu once it knows them).
+  { to: "/collab", label: "navCollab", icon: "grid", group: "collab" },
   { to: "/teams", label: "navTeams", icon: "users", group: "org", orgOnly: true },
   { to: "/members", label: "navMembers", icon: "users", group: "org", adminOnly: true, orgOnly: true },
   { to: "/sign-in", label: "navSignIn", icon: "lock", group: "org", adminOnly: true, orgOnly: true },
@@ -43,6 +49,7 @@ export const NAV: NavItem[] = [
 export const GROUPS: { id: NavItem["group"]; label: Key }[] = [
   { id: "work", label: "grpWork" },
   { id: "connections", label: "grpConnections" },
+  { id: "collab", label: "grpCollab" },
   { id: "org", label: "grpOrg" },
   { id: "system", label: "grpSystem" },
 ];
@@ -62,4 +69,18 @@ export function visibleNav(opts: {
       (!item.orgOnly || !opts.isPersonal) &&
       (!item.systemOnly || (opts.systemAdmin && Boolean(opts.adminMode))),
   );
+}
+
+/** One menu entry per connected collaboration tool, after "All tools". */
+export function collabNav(tools: { id: string; name: string; connected: boolean; layout: string }[]): NavItem[] {
+  const icon: Record<string, IconName> = { docs: "book", chat: "chat", issues: "ticket", mail: "inbox", code: "code" };
+  return tools
+    .filter((tool) => tool.connected)
+    .map((tool) => ({
+      to: `/collab/${tool.id}`,
+      label: "navCollab",
+      text: tool.name,
+      icon: icon[tool.layout] ?? "grid",
+      group: "collab",
+    }));
 }

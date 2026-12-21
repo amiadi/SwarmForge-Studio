@@ -253,6 +253,9 @@ export interface IntegrationApp {
   events_url: string | null;
   tools: string[];
   scopes: string[];
+  create_app_url?: string | null;
+  manifest?: Record<string, unknown> | null;
+  public_address?: boolean;
   connected_users: number;
   updated_by: string | null;
   updated_at: string | null;

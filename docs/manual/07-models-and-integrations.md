@@ -97,6 +97,19 @@ The environment variables still work, and what's set on the page wins:
 | `SWARMFORGE_SLACK_CLIENT_ID`, `SWARMFORGE_SLACK_CLIENT_SECRET`, `SWARMFORGE_SLACK_SIGNING_SECRET` | the Slack app |
 | `SWARMFORGE_ATLASSIAN_CLIENT_ID`, `SWARMFORGE_ATLASSIAN_CLIENT_SECRET` | the Atlassian app |
 
+For Slack the guide on that page has a quicker way: **Create the Slack
+app** opens Slack's "create an app" with everything already filled in
+(the redirect address, each person's permissions, token rotation, and,
+when the system's address is reachable from the internet, the user
+events and their address), from a Slack app manifest. The admin picks a
+workspace, presses **Create**, and copies the three values back. When
+the system's address is internal (a private name such as
+`.internal`, or a private IP), the manifest leaves out the events,
+since Slack can't deliver them there.
+
+Each person then works with the tools they connected in the web
+interface's **Collaboration tools** area (chapter 11).
+
 If **Connect** on **My accounts** says the system's address isn't set
 right, the address is wrong: before this change the installer didn't set
 it. Re-run `./install.sh`, or set it on the Integrations page.

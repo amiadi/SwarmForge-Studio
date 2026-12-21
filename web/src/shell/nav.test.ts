@@ -11,6 +11,7 @@ describe("visibleNav", () => {
       "/keys",
       "/connections",
       "/mail",
+      "/collab",
       "/teams",
     ]);
   });

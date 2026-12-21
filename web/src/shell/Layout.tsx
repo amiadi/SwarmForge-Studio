@@ -9,7 +9,10 @@ import { useSession } from "../lib/session";
 import type { Space } from "../lib/types";
 import { isSystemPath, loadAdminMode, saveAdminMode } from "../system/adminMode";
 import { Icon } from "./icons";
-import { GROUPS, visibleNav } from "./nav";
+import { useQuery } from "@tanstack/react-query";
+import { api } from "../lib/api";
+import type { CollabTool } from "../lib/types";
+import { GROUPS, collabNav, visibleNav } from "./nav";
 import { PageBoundary } from "./PageBoundary";
 import { Palette } from "./Palette";
 import { applyTheme, applyTransparency, loadNavMode, loadTheme, loadTransparency, saveNavMode } from "./theme";
@@ -214,12 +217,21 @@ export function Layout() {
     saveNavMode(next);
     setNavMode(next);
   };
-  const items = visibleNav({
+  // The tools the person connected get their own entries; if the list
+  // can't be read, the menu simply goes without them.
+  const collab = useQuery({
+    queryKey: ["collab"],
+    queryFn: () => api<{ tools: CollabTool[] }>("/v1/me/collab"),
+    retry: false,
+    staleTime: 60_000,
+  });
+  const base = visibleNav({
     isAdmin: session.isAdmin,
     isPersonal: session.isPersonal,
     systemAdmin,
     adminMode: inAdminMode,
   });
+  const items = inAdminMode ? base : [...base, ...collabNav(collab.data?.tools ?? [])];
 
   useEffect(() => setDrawer(false), [location.pathname]);
   useEffect(() => {
@@ -268,9 +280,9 @@ export function Layout() {
               </div>
               {groupItems.map((item) =>
                 item.external ? (
-                  <a key={item.to} href={item.to} title={t(item.label)}>
+                  <a key={item.to} href={item.to} title={item.text ?? t(item.label)}>
                     <Icon name={item.icon} />
-                    <span className="lbl-t">{t(item.label)}</span>
+                    <span className="lbl-t">{item.text ?? t(item.label)}</span>
                   </a>
                 ) : item.soon ? (
                   <a key={item.to} className="off" aria-disabled="true" title={t(item.label)}>
@@ -279,9 +291,9 @@ export function Layout() {
                     <span className="soon">{t("soon")}</span>
                   </a>
                 ) : (
-                  <NavLink key={item.to} to={item.to} end={item.to === "/"} title={t(item.label)}>
+                  <NavLink key={item.to} to={item.to} end={item.to === "/" || item.to === "/collab"} title={item.text ?? t(item.label)}>
                     <Icon name={item.icon} />
-                    <span className="lbl-t">{t(item.label)}</span>
+                    <span className="lbl-t">{item.text ?? t(item.label)}</span>
                   </NavLink>
                 ),
               )}
@@ -327,7 +339,7 @@ export function Layout() {
           .map((item) => (
             <NavLink key={item.to} to={item.to} end={item.to === "/"}>
               <Icon name={item.icon} />
-              {t(item.label)}
+              {item.text ?? t(item.label)}
             </NavLink>
           ))}
         <button onClick={() => setPalette(true)}>
