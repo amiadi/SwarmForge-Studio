@@ -171,7 +171,8 @@ def _next_cursor(body: dict) -> str | None:
     link = (body.get("_links") or {}).get("next")
     if not link:
         return None
-    return (parse_qs(urlsplit(str(link)).query).get("cursor") or [None])[0]
+    found = parse_qs(urlsplit(str(link)).query).get("cursor")
+    return found[0] if found else None
 
 
 def _storage(value: str) -> dict:
