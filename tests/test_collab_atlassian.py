@@ -728,7 +728,10 @@ async def test_a_refused_token_says_why(api_client, fake_services):
         "/v1/me/integrations/confluence/token",
         json={"site": "evil.example.com", "email": "dana@acme.com", "api_token": "tok"},
     )
-    assert bad.status_code == 400 and "atlassian.net" in bad.json()["detail"]
+    assert bad.status_code == 400
+    assert bad.json()["detail"] == (
+        "the site must be an Atlassian Cloud address such as acme.atlassian.net"
+    )
     assert fake_services.sent("GET", "https://evil.example.com/_edge/tenant_info") == []
     slack = await api_client.post(
         "/v1/me/integrations/slack/token",
