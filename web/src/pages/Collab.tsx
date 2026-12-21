@@ -164,7 +164,7 @@ function LiveBadge({ tool }: { tool: CollabTool }) {
 /** Scopes to tick when making an Atlassian API token for each tool. */
 const TOKEN_SCOPES: Record<string, string> = {
   confluence:
-    "read:space:confluence read:page:confluence write:page:confluence read:comment:confluence write:comment:confluence search:confluence",
+    "read:space:confluence read:page:confluence write:page:confluence read:comment:confluence write:comment:confluence read:user:confluence search:confluence",
   jira: "read:jira-work write:jira-work read:jira-user",
 };
 

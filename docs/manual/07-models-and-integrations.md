@@ -112,7 +112,18 @@ the system admin ticks on the Integrations page: Confluence, Jira and
 Jira Service Management. Atlassian keeps one consent per app and person,
 and a new consent replaces the old one, so the one sign-in asks for
 every ticked product's permissions; the Atlassian app needs those
-products' APIs added under Permissions. Its callback address stays
+products' APIs added under Permissions. Confluence's pages, spaces and
+comments go through Atlassian's v2 API, which takes only granular
+scopes (`read:page:confluence`, `read:space:confluence`,
+`read:comment:confluence`, `write:page:confluence`,
+`write:comment:confluence`, `read:user:confluence`, on the Confluence
+API's **Granular scopes** tab), and search through CQL with the classic
+`search:confluence` (**Classic scopes** tab); the Integrations page
+lists them all to copy. A connection made before these were asked for
+(SwarmForge before this change asked for `read:confluence-content.all`
+and the like, which Atlassian's removed v1 endpoints used) keeps search
+but can't open pages or list spaces: its owner connects again once, after
+the admin has turned the new scopes on in the Atlassian app. Its callback address stays
 `/v1/integrations/confluence/callback`, the one registered before Jira
 was added. Confluence alone is ticked until an admin adds more
 (`SWARMFORGE_ATLASSIAN_PRODUCTS='["confluence","jira","jsm"]'` also
@@ -125,17 +136,13 @@ The Atlassian app's permissions, all of which must be turned on:
 
 | Product | Tab in the developer console | Scopes |
 | --- | --- | --- |
-| Confluence | Granular scopes | `read:space:confluence`, `read:page:confluence`, `write:page:confluence`, `read:comment:confluence`, `write:comment:confluence` |
+| Confluence | Granular scopes | `read:space:confluence`, `read:page:confluence`, `write:page:confluence`, `read:comment:confluence`, `write:comment:confluence`, `read:user:confluence` |
 | Confluence | Classic scopes | `search:confluence` |
 | Jira | Classic scopes | `read:jira-work`, `write:jira-work`, `read:jira-user` |
 | Jira Service Management | Classic scopes | `read:servicedesk-request`, `write:servicedesk-request` |
 | User identity API | | `read:me` (and `offline_access`, which every sign-in asks for) |
 
-Confluence goes through its REST API v2, which takes only the granular
-scopes. Atlassian removed or closed the old v1 content and space
-endpoints, and on a live site they answered 410 Gone or "scope does
-not match" with classic scopes only. CQL search is still v1 with
-`search:confluence`. Atlassian leaves out any scope the app doesn't
+Atlassian leaves out any scope the app doesn't
 have, without an error. So connecting asks each product once on each
 site and keeps only what works. A product that doesn't work shows on
 its tool's card with the scopes the app is missing. If no product

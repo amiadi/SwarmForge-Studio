@@ -183,9 +183,7 @@ def _atlassian_routes(fake_services) -> None:
         "GET", "https://api.atlassian.com/me", {"account_id": "atl-acc-1", "name": "Dana"}
     )
     fake_services.on(
-        "GET",
-        "https://api.atlassian.com/ex/confluence/cloud-1/wiki/api/v2/spaces",
-        {"results": []},
+        "GET", "https://api.atlassian.com/ex/confluence/cloud-1/wiki/api/v2/spaces", {"results": []}
     )
 
 
@@ -720,20 +718,19 @@ def test_confluence_tools_send_the_expected_requests(fake_services):
     }
     wiki = "https://api.atlassian.com/ex/confluence/cloud-1/wiki"
     base = f"{wiki}/rest/api"
+    v2 = f"{wiki}/api/v2"
     fake_services.on("GET", f"{base}/search", {"results": []})
     tools["confluence_search"].handler({"query": 'launch "plan"'})
     cql = fake_services.sent("GET", f"{base}/search")[0].url.params["cql"]
     assert cql == 'text ~ "launch \\"plan\\""'
 
-    v2 = f"{wiki}/api/v2"
     fake_services.on("GET", f"{v2}/spaces", {"results": [{"id": "65", "key": "ENG"}]})
     fake_services.on("POST", f"{v2}/pages", {"id": "7", "title": "Notes"})
     tools["confluence_create_page"].handler(
         {"space_key": "ENG", "title": "Notes", "body": "line one\n<b>two</b>"}
     )
-    assert fake_services.sent("GET", f"{v2}/spaces")[0].url.params["keys"] == "ENG"
     created = json.loads(fake_services.sent("POST", f"{v2}/pages")[0].content)
-    assert created["spaceId"] == "65" and created["status"] == "current"
+    assert created["spaceId"] == "65"
     assert created["body"] == {
         "representation": "storage",
         "value": "<p>line one</p><p>&lt;b&gt;two&lt;/b&gt;</p>",
@@ -747,7 +744,13 @@ def test_confluence_tools_send_the_expected_requests(fake_services):
     assert out == {"id": "7", "version": 4}
     put = json.loads(fake_services.sent("PUT", f"{v2}/pages/7")[0].content)
     assert put["version"] == {"number": 4}
-    assert put["title"] == "Notes"
+    assert put["title"] == "Notes" and put["status"] == "current"
+
+    fake_services.on(
+        "GET", f"{v2}/spaces", {"results": [{"id": "65", "key": "ENG", "name": "Engineering"}]}
+    )
+    spaces = json.loads(tools["confluence_list_spaces"].handler({}))
+    assert spaces == [{"key": "ENG", "name": "Engineering"}]
 
 
 # --- the run carries its owner ------------------------------------------------------

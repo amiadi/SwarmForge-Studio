@@ -631,7 +631,7 @@ async def test_an_app_without_confluence_scopes_fails_with_the_list(api_client, 
     back = await _callback(api_client)
     error = back.json()["error"]
     assert "scope does not match" in error
-    assert "didn't give these permissions: read:space:confluence, read:page:confluence" in error
+    assert "didn't give these permissions: read:page:confluence, read:space:confluence" in error
 
 
 # --- a personal API token -------------------------------------------------------------
