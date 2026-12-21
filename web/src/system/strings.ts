@@ -306,7 +306,8 @@ export const SYSTEM_STRINGS = {
   pubAddrReset: ["חזרה לכתובת מההתקנה", "Back to the installation's address"],
   pubAddrCallbacks: ["כתובות להדבקה בהגדרות של השירותים", "Addresses to paste into the services' settings"],
   pubAddrCallback_slack: ["Slack: Redirect URL", "Slack: Redirect URL"],
-  pubAddrCallback_confluence: ["Confluence: Callback URL", "Confluence: Callback URL"],
+  pubAddrCallback_confluence: ["Atlassian (Confluence, Jira): Callback URL", "Atlassian (Confluence, Jira): Callback URL"],
+  pubAddrCallback_bitbucket: ["Bitbucket: Callback URL", "Bitbucket: Callback URL"],
   pubAddrEvents: ["Slack: Request URL לעדכונים", "Slack: Request URL for updates"],
   pubAddrChanged: ["אחרי שינוי הכתובת צריך לעדכן אותן גם בהגדרות של Slack ושל Confluence.", "After changing the address, update them in Slack's and Confluence's settings too."],
   intStateOn: ["זמין", "Available"],
@@ -319,7 +320,26 @@ export const SYSTEM_STRINGS = {
     "כל אדם מחבר את חשבון ה-Slack שלו ב\"חיבורים\" > \"החשבונות שלי\": קריאה וכתיבה בערוצים ובהודעות שלו, חיפוש ועדכונים לתיבה שלו. בוט Slack שמפעיל נחילים בשם הארגון מוגדר בנפרד, אצל מנהל הארגון ב\"חיבורי הארגון\".",
     "Each person connects their own Slack account under Connections > My accounts: their channels and messages, search, and updates to their inbox. A Slack bot that starts swarms for an organization is set up separately, by that organization's admin under the organization's connections.",
   ],
-  intAbout_confluence: ["חיפוש, קריאה וכתיבה של דפי Confluence של כל אדם.", "Search, read and write each person's Confluence pages."],
+  intAbout_confluence: [
+    "חיבור Atlassian אחד לכל אדם, ל-Confluence, ל-Jira ול-Jira Service Management, לפי המוצרים שמסמנים כאן. Atlassian שומרת אישור אחד לכל אדם, ולכן כל המוצרים נכנסים לאותו אישור.",
+    "One Atlassian connection per person, for Confluence, Jira and Jira Service Management, as ticked here. Atlassian keeps one consent per person, so every product goes into that one consent.",
+  ],
+  intAbout_bitbucket: [
+    "כל אדם מחבר את חשבון ה-Bitbucket שלו: ה-PR שלו, המאגרים, קריאה, תגובות ואישור.",
+    "Each person connects their own Bitbucket account: their pull requests and repositories, reading, comments and approvals.",
+  ],
+  intProducts: ["מוצרי Atlassian בחיבור", "Atlassian products in the connection"],
+  intProductsHint: [
+    "לכל מוצר שמסמנים צריך להוסיף את ההרשאות שלו באפליקציה ב-Atlassian (שלב 2). אחרי הוספת מוצר, מי שכבר מחובר צריך לחבר מחדש פעם אחת כדי לאשר אותו.",
+    "Each ticked product needs its permissions added to the app in Atlassian (step 2). After adding a product, people already connected reconnect once to approve it.",
+  ],
+  intBb1: [
+    "ב-Bitbucket נכנסים ל-workspace של הארגון, **Workspace settings** ואז **OAuth consumers**, ולוחצים **Add consumer**. נותנים שם (למשל SwarmForge).",
+    "In Bitbucket, open your workspace's **Workspace settings**, then **OAuth consumers**, and press **Add consumer**. Give it a name (for example SwarmForge).",
+  ],
+  intBb2: ["ב-**Callback URL** מדביקים את הכתובת הזו, ומסמנים **This is a private consumer**:", "Paste this as the **Callback URL**, and tick **This is a private consumer**:"],
+  intBb3: ["תחת **Permissions** מסמנים את ההרשאות האלה ושומרים:", "Under **Permissions**, tick these and save:"],
+  intBb4: ["פותחים את ה-consumer שנוצר ומעתיקים את **Key** ואת **Secret** לטופס שלמטה (Key הוא ה-Client ID).", "Open the new consumer and copy its **Key** and **Secret** into the form below (the Key is the Client ID)."],
   intClientId: ["Client ID", "Client ID"],
   intClientSecret: ["Client Secret", "Client secret"],
   intSigningSecret: ["Signing Secret", "Signing secret"],
@@ -388,8 +408,8 @@ export const SYSTEM_STRINGS = {
     "Open Atlassian's developer console and choose **Create** then **OAuth 2.0 integration**.",
   ],
   intAtl2: [
-    "ב-**Permissions** מוסיפים את **Confluence API** ואת **User identity API**, ומפעילים את ההרשאות האלה:",
-    "In **Permissions**, add **Confluence API** and **User identity API**, and turn on these scopes:",
+    "ב-**Permissions** מוסיפים את **User identity API** ואת ה-API של כל מוצר שמסומן למטה (**Confluence API**, **Jira API**, **Jira Service Management API**), ומפעילים את ההרשאות האלה:",
+    "In **Permissions**, add **User identity API** and the API of each product ticked below (**Confluence API**, **Jira API**, **Jira Service Management API**), and turn on these scopes:",
   ],
   intAtl3: [
     "ב-**Authorization**, ליד **OAuth 2.0 (3LO)**, מגדירים את כתובת ה-callback הזו:",

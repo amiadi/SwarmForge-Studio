@@ -253,6 +253,8 @@ export interface IntegrationApp {
   events_url: string | null;
   tools: string[];
   scopes: string[];
+  products?: string[] | null;
+  product_choices?: { id: string; name: string }[] | null;
   create_app_url?: string | null;
   manifest?: Record<string, unknown> | null;
   public_address?: boolean;

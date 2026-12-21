@@ -115,3 +115,5 @@
   .cback { display: inline-block; }
   .creader { padding: 14px 16px 18px; }
 }
+.corg { margin-top: 26px; }
+.corg fieldset { border: 0; padding: 0; margin: 0 0 12px; }

@@ -178,3 +178,53 @@ describe("a chat tool", () => {
     expect(await screen.findByText("The message was sent.")).toBeInTheDocument();
   });
 });
+
+describe("an issue tool", () => {
+  it("changes an issue's status from its own transitions, and takes it with one press", async () => {
+    const JIRA: CollabTool = {
+      ...CONFLUENCE,
+      id: "jira",
+      name: "Jira",
+      layout: "issues",
+      collections: [{ id: "mine", label: ["משויכות אליי", "Assigned to me"], icon: "user", searchable: true, hidden: false, needs_query: false }],
+      actions: [
+        {
+          id: "transition",
+          label: ["שינוי סטטוס", "Change status"],
+          on: "item",
+          applies_to: ["issue"],
+          confirm: null,
+          fields: [{ name: "transition", label: ["סטטוס חדש", "New status"], kind: "select", required: true, options: [], options_from: "transitions", from_parent: false, options_for_target: true }],
+        },
+        { id: "assign_to_me", label: ["לקחת אליי", "Assign to me"], on: "item", applies_to: ["issue"], confirm: null, fields: [] },
+      ],
+    };
+    const fetch = mockApi({
+      ...SIGNED_IN,
+      "/v1/me/collab": { tools: [JIRA] },
+      "/v1/me/collab/stream": sseClosed,
+      "/v1/me/collab/updates": [],
+      "/v1/me/collab/jira/items": (path: string) =>
+        path.includes("collection=transitions")
+          ? { items: [{ id: "31", title: "Done", kind: "transition", subtitle: null, url: null, updated_at: null, opens: null, status: null, status_tone: null, author: null, unread: false }], next_cursor: null }
+          : { items: [], next_cursor: null },
+      "/v1/me/collab/jira/item": {
+        id: "SF-7", kind: "issue", title: "SF-7 · Fix login", body: "", url: null, facts: [], comments: [], status: "To Do", status_tone: "info",
+      },
+      "/v1/me/collab/jira/actions/transition": { message: ["", "The status was changed."], item_id: "SF-7", item_kind: "issue", url: null },
+      "/v1/me/collab/jira/actions/assign_to_me": { message: ["", "The issue is assigned to you."], item_id: "SF-7", item_kind: "issue", url: null },
+    });
+    const user = userEvent.setup();
+    renderAt("/collab/jira?c=mine&k=issue&i=SF-7");
+    expect(await screen.findByText("To Do")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Change status" }));
+    const select = await screen.findByLabelText("New status");
+    await waitFor(() => expect(within(select).getByRole("option", { name: "Done" })).toBeInTheDocument());
+    expect(fetch.mock.calls.some(([url]) => String(url).includes("collection=transitions&parent=SF-7"))).toBe(true);
+    await user.selectOptions(select, "31");
+    await user.click(within(screen.getByRole("heading", { name: "Change status" }).parentElement!).getByRole("button", { name: "Change status" }));
+    expect(await screen.findByText("The status was changed.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Assign to me" }));
+    expect(await screen.findByText("The issue is assigned to you.")).toBeInTheDocument();
+  });
+});

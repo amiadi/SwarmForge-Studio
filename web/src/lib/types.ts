@@ -545,6 +545,7 @@ export interface CollabField {
   options: [string, Pair][];
   options_from: string | null;
   from_parent: boolean;
+  options_for_target?: boolean;
 }
 
 export interface CollabAction {
@@ -573,6 +574,10 @@ export interface CollabTool {
   provider: string;
   vendor: string;
   configured: boolean;
+  /** Why the organization keeps the person from this tool, if it does. */
+  org_blocked?: string | null;
+  /** The connection's Atlassian site isn't one the organization allows. */
+  site_blocked?: boolean;
   connected: boolean;
   connection_id: string | null;
   account_name: string | null;
@@ -633,4 +638,12 @@ export interface CollabResult {
   item_id: string | null;
   item_kind: string | null;
   url: string | null;
+}
+
+export interface OrgCollabSettings {
+  disabled_tools: string[];
+  atlassian_sites: string[];
+  tools: { id: string; name: string; vendor: string }[];
+  updated_by: string | null;
+  updated_at: string | null;
 }

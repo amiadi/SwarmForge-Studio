@@ -403,8 +403,26 @@ while it's open. **Open my personal area** opens the user's own place
 in the tool: their personal Confluence space (or Confluence's home when
 they have none) and their Slack workspace.
 
+**Jira** (with Jira Service Management) is a list of issues with their
+statuses: **Assigned to me**, **Reported by me**, **Recently viewed**,
+**Projects** (a project opens its issues), **Search (JQL)**, which takes
+plain words or a JQL query, and **My service requests**. An issue shows
+its description, details and comments; **New issue**, **Comment**,
+**Change status** (from the issue's own next statuses) and **Assign to
+me** act on it. **Bitbucket** lists the user's open pull requests and
+their repositories (a repository opens its open pull requests); a pull
+request shows its description, branches and comments, with **Comment**
+and **Approve**.
+
+An organization's admin sees **Your organization's collaboration tools**
+at the bottom of **All tools**: which tools members may connect and use
+in the organization's space, and the organization's own Atlassian sites
+(one address per line). With sites set, a member's Atlassian connection
+is used on one of them; one that reaches none of them is told so. What
+agents may use stays in the tool policy.
+
 Tested against simulated answers only, not yet against the real
-Confluence and Slack.
+Confluence, Jira, Bitbucket and Slack.
 
 ## Mail
 

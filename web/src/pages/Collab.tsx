@@ -24,6 +24,7 @@ import type {
   CollabResult,
   CollabTool,
   CollabUpdate,
+  OrgCollabSettings,
   Pair,
 } from "../lib/types";
 import { Icon } from "../shell/icons";
@@ -173,6 +174,8 @@ function ToolCard({ tool }: { tool: CollabTool }) {
         </div>
         {tool.connected ? <span className="badge ok">{t("collabConnectedTools")}</span> : null}
       </header>
+      {tool.org_blocked ? <p className="note">{t("collabOrgOff")}</p> : null}
+      {tool.site_blocked ? <p className="note">{t("collabSiteOff")}</p> : null}
       <p className="muted small">
         {tool.connected
           ? t("collabConnectedAs", { name: tool.account_name ?? "" })
@@ -191,7 +194,7 @@ function ToolCard({ tool }: { tool: CollabTool }) {
       </div>
       <Problem error={connect.error} />
       <footer className="row">
-        {tool.connected ? (
+        {tool.org_blocked ? null : tool.connected ? (
           <>
             <Link className="btn pri" to={`/collab/${tool.id}`}>
               {t("collabOpen")}
@@ -219,8 +222,79 @@ function CollectionChip({ collection }: { collection: CollabCollection }) {
   return <span className="chip">{pick(lang, collection.label)}</span>;
 }
 
+/** For an org admin: which tools members may use here, and the org's own
+ * Atlassian sites (app/api/routers/org_collab.py). */
+function OrgSettings() {
+  const { t, relative } = useI18n();
+  const client = useQueryClient();
+  const settings = useQuery({ queryKey: ["org-collab"], queryFn: () => api<OrgCollabSettings>("/v1/org/collab-settings") });
+  const [off, setOff] = useState<string[] | null>(null);
+  const [sites, setSites] = useState<string | null>(null);
+  const save = useMutation({
+    mutationFn: (body: { disabled_tools: string[]; atlassian_sites: string[] }) =>
+      api<OrgCollabSettings>("/v1/org/collab-settings", { method: "PUT", body }),
+    onSuccess: (data) => {
+      client.setQueryData(["org-collab"], data);
+      void client.invalidateQueries({ queryKey: ["collab"] });
+      setOff(null);
+      setSites(null);
+    },
+  });
+  if (settings.isLoading) return null;
+  if (!settings.data) return <Problem error={settings.error} />;
+  const data = settings.data;
+  const disabled = off ?? data.disabled_tools;
+  const siteText = sites ?? data.atlassian_sites.join("\n");
+  return (
+    <section className="panel corg" aria-labelledby="corg-title">
+      <h2 id="corg-title">{t("collabOrgTitle")}</h2>
+      <p className="muted small">{t("collabOrgSub")}</p>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          save.mutate({ disabled_tools: disabled, atlassian_sites: siteText.split(/\s+/).filter(Boolean) });
+        }}
+      >
+        <fieldset className="field">
+          <legend className="l">{t("collabOrgAllowed")}</legend>
+          <div className="chips">
+            {data.tools.map((tool) => (
+              <label key={tool.id} className="chip">
+                <input
+                  type="checkbox"
+                  checked={!disabled.includes(tool.id)}
+                  onChange={(e) =>
+                    setOff(e.target.checked ? disabled.filter((x) => x !== tool.id) : [...disabled, tool.id])
+                  }
+                />
+                {tool.name}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        <div className="field">
+          <label className="l" htmlFor="corg-sites">
+            {t("collabOrgSites")}
+          </label>
+          <textarea id="corg-sites" className="in ltr" dir="ltr" rows={2} value={siteText} onChange={(e) => setSites(e.target.value)} />
+          <p className="hint">{t("collabOrgSitesHint")}</p>
+        </div>
+        <Problem error={save.error} />
+        <div className="row">
+          <button className="btn pri" disabled={save.isPending}>
+            {t("collabOrgSave")}
+          </button>
+          {save.isSuccess && <span role="status">{t("collabOrgSaved")}</span>}
+          {data.updated_at && <small className="muted">{relative(data.updated_at)}</small>}
+        </div>
+      </form>
+    </section>
+  );
+}
+
 export function CollabHome() {
   const { t } = useI18n();
+  const session = useSession();
   const tools = useTools();
   const all = tools.data?.tools ?? [];
   const connected = all.filter((tool) => tool.connected);
@@ -255,6 +329,7 @@ export function CollabHome() {
           </section>
         ) : null,
       )}
+      {session.isAdmin && !session.isPersonal && <OrgSettings />}
     </div>
   );
 }
@@ -508,9 +583,10 @@ function ItemList({
   );
 }
 
-function OptionsFrom({ tool, collection, value, onChange, required, label }: {
+function OptionsFrom({ tool, collection, parent, value, onChange, required, label }: {
   tool: CollabTool;
   collection: string;
+  parent?: string | null;
   value: string;
   onChange: (value: string) => void;
   required: boolean;
@@ -518,8 +594,12 @@ function OptionsFrom({ tool, collection, value, onChange, required, label }: {
 }) {
   const { t } = useI18n();
   const options = useQuery({
-    queryKey: ["collab-options", tool.id, collection],
-    queryFn: () => api<{ items: CollabItem[] }>(`/v1/me/collab/${tool.id}/items?collection=${encodeURIComponent(collection)}`),
+    queryKey: ["collab-options", tool.id, collection, parent ?? null],
+    queryFn: () => {
+      const query = new URLSearchParams({ collection });
+      if (parent) query.set("parent", parent);
+      return api<{ items: CollabItem[] }>(`/v1/me/collab/${tool.id}/items?${query}`);
+    },
   });
   return (
     <select className="in" value={value} required={required} aria-label={label} onChange={(e) => onChange(e.target.value)}>
@@ -616,7 +696,15 @@ function ActionForm({
             {field.kind === "textarea" ? (
               <textarea id={`cf-${field.name}`} className="in" rows={8} required={field.required} value={value} onChange={(e) => set(field.name, e.target.value)} />
             ) : field.kind === "select" && field.options_from ? (
-              <OptionsFrom tool={tool} collection={field.options_from} value={value} onChange={(v) => set(field.name, v)} required={field.required} label={label} />
+              <OptionsFrom
+                tool={tool}
+                collection={field.options_from}
+                parent={field.options_for_target ? target : null}
+                value={value}
+                onChange={(v) => set(field.name, v)}
+                required={field.required}
+                label={label}
+              />
             ) : field.kind === "select" ? (
               <select id={`cf-${field.name}`} className="in" required={field.required} value={value} onChange={(e) => set(field.name, e.target.value)}>
                 <option value="">{t("collabChoose")}</option>
@@ -644,6 +732,27 @@ function ActionForm({
         )}
       </div>
     </form>
+  );
+}
+
+/** An action with nothing to fill in (assign to me, approve): one press. */
+function QuickAction({ tool, action, target, onDone }: { tool: CollabTool; action: CollabAction; target: string; onDone: (result: CollabResult) => void }) {
+  const { t, lang } = useI18n();
+  const run = useMutation({
+    mutationFn: () => api<CollabResult>(`/v1/me/collab/${tool.id}/actions/${action.id}`, { body: { target, values: {} } }),
+    onSuccess: onDone,
+  });
+  return (
+    <>
+      <button
+        className="btn sm"
+        disabled={run.isPending}
+        onClick={() => (!action.confirm || window.confirm(pick(lang, action.confirm))) && run.mutate()}
+      >
+        {run.isPending ? t("collabSending") : pick(lang, action.label)}
+      </button>
+      {run.error ? <span className="cerr" role="alert">{detailOf(run.error, t("error"))}</span> : null}
+    </>
   );
 }
 
@@ -750,11 +859,15 @@ function Reader({
               {item.status && <span className={`badge ${toneClass(item.status_tone)}`}>{item.status}</span>}
             </div>
             <div className="row">
-              {others.map((action) => (
-                <button key={action.id} className={`btn sm${open === action.id ? " pri" : ""}`} aria-pressed={open === action.id} onClick={() => setOpen(open === action.id ? null : action.id)}>
-                  {pick(lang, action.label)}
-                </button>
-              ))}
+              {others.map((action) =>
+                action.fields.length === 0 ? (
+                  <QuickAction key={action.id} tool={tool} action={action} target={item.id} onDone={done} />
+                ) : (
+                  <button key={action.id} className={`btn sm${open === action.id ? " pri" : ""}`} aria-pressed={open === action.id} onClick={() => setOpen(open === action.id ? null : action.id)}>
+                    {pick(lang, action.label)}
+                  </button>
+                ),
+              )}
               {item.url && (
                 <a className="btn sm" href={item.url} target="_blank" rel="noopener noreferrer">
                   <Icon name="external" />

@@ -231,6 +231,9 @@ input.switch:disabled { opacity: 0.5; }
 .app-logo { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; font-weight: 800; font-size: 17px; color: #fff; flex: none; }
 .app-logo.slack { background: #4a154b; }
 .app-logo.confluence { background: #1868db; }
+.app-logo.bitbucket { background: #2b5bd7; }
+.dlg fieldset { border: 0; padding: 0; margin: 0 0 12px; }
+.dlg fieldset legend { font-weight: 600; font-size: 13px; margin-bottom: 6px; }
 .app-card .tools { display: flex; flex-wrap: wrap; gap: 4px; }
 .app-card .tools code { background: var(--soft); border-radius: 6px; padding: 1px 6px; font-size: 12px; }
 .app-card .foot { display: flex; gap: 8px; align-items: center; margin-top: auto; flex-wrap: wrap; }

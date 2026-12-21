@@ -107,6 +107,26 @@ the system's address is internal (a private name such as
 `.internal`, or a private IP), the manifest leaves out the events,
 since Slack can't deliver them there.
 
+**Atlassian** is one connection per person for every Atlassian product
+the system admin ticks on the Integrations page: Confluence, Jira and
+Jira Service Management. Atlassian keeps one consent per app and person,
+and a new consent replaces the old one, so the one sign-in asks for
+every ticked product's permissions; the Atlassian app needs those
+products' APIs added under Permissions. Its callback address stays
+`/v1/integrations/confluence/callback`, the one registered before Jira
+was added. Confluence alone is ticked until an admin adds more
+(`SWARMFORGE_ATLASSIAN_PRODUCTS='["confluence","jira","jsm"]'` also
+works); after adding one, people who already connected connect again
+once. Jira's agent tools are `jira_search`, `jira_get_issue`,
+`jira_create_issue`, `jira_add_comment` and `jira_transition_issue`
+(`connected:jira` in a swarm gives them all).
+
+**Bitbucket** has its own app: an OAuth consumer in a Bitbucket
+workspace's settings, with the callback
+`/v1/integrations/bitbucket/callback` and the permissions account,
+repository and pull requests (`SWARMFORGE_BITBUCKET_CLIENT_ID` and
+`_SECRET`, or the Integrations page).
+
 Each person then works with the tools they connected in the web
 interface's **Collaboration tools** area (chapter 11).
 
