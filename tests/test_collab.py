@@ -25,10 +25,13 @@ from tests.test_integrations import FakeServices, _integration_env  # noqa: F401
 
 WIKI = "https://api.atlassian.com/ex/confluence/cloud-1/wiki"
 CONFLUENCE_SCOPES = (
-    "read:confluence-content.all",
-    "read:confluence-space.summary",
     "search:confluence",
-    "write:confluence-content",
+    "read:page:confluence",
+    "read:space:confluence",
+    "read:comment:confluence",
+    "write:page:confluence",
+    "write:comment:confluence",
+    "read:user:confluence",
     "read:me",
     "offline_access",
 )
@@ -135,7 +138,7 @@ async def test_tools_list_shows_connected_and_not_connected(api_client, sqlite_s
 
 async def test_a_read_only_connection_gets_no_write_actions(api_client, sqlite_session_factory):
     await _confluence(
-        sqlite_session_factory, scopes=("read:confluence-content.all", "search:confluence")
+        sqlite_session_factory, scopes=("read:page:confluence", "search:confluence")
     )
     tool = next(
         t
@@ -213,17 +216,31 @@ async def test_confluence_spaces_open_their_pages(
     await _confluence(sqlite_session_factory)
     fake_services.on(
         "GET",
-        f"{WIKI}/rest/api/space",
+        f"{WIKI}/api/v2/spaces",
         {
             "results": [
-                {"key": "ENG", "name": "Engineering", "_links": {"webui": "/spaces/ENG"}},
+                {
+                    "id": "65",
+                    "key": "ENG",
+                    "name": "Engineering",
+                    "_links": {"webui": "/spaces/ENG"},
+                },
             ],
-            "_links": {"base": "https://acme.atlassian.net/wiki"},
+            "_links": {
+                "base": "https://acme.atlassian.net/wiki",
+                "next": "/wiki/api/v2/spaces?cursor=abc%3D&limit=25",
+            },
         },
     )
-    items = (
+    listing = (
         await api_client.get("/v1/me/collab/confluence/items", params={"collection": "spaces"})
-    ).json()["items"]
+    ).json()
+    assert listing["next_cursor"] == "abc="
+    await api_client.get(
+        "/v1/me/collab/confluence/items", params={"collection": "spaces", "cursor": "abc="}
+    )
+    assert fake_services.requests[-1].url.params["cursor"] == "abc="
+    items = listing["items"]
     assert items == [
         {
             "id": "ENG",
@@ -247,27 +264,38 @@ async def test_confluence_page_reads_as_markdown_with_comments(
     await _confluence(sqlite_session_factory)
     fake_services.on(
         "GET",
-        f"{WIKI}/rest/api/content/11",
+        f"{WIKI}/api/v2/pages/11",
         {
             "id": "11",
             "title": "Plan",
-            "space": {"name": "Engineering"},
-            "version": {"number": 3},
+            "spaceId": "65",
+            "authorId": "u-dana",
+            "version": {"number": 3, "authorId": "u-dana", "createdAt": "2026-12-20T10:00:00Z"},
             "body": {"view": {"value": "<p>Step <em>one</em></p>"}},
-            "history": {"createdBy": {"displayName": "Dana"}},
             "_links": {"base": "https://acme.atlassian.net/wiki", "webui": "/x/11"},
         },
     )
+    fake_services.on("GET", f"{WIKI}/api/v2/spaces/65", {"id": "65", "name": "Engineering"})
     fake_services.on(
         "GET",
-        f"{WIKI}/rest/api/content/11/child/comment",
+        f"{WIKI}/api/v2/pages/11/footer-comments",
         {
             "results": [
                 {
                     "id": "c1",
-                    "body": {"view": {"value": "<p>Nice</p>"}},
-                    "history": {"createdBy": {"displayName": "Lee"}, "createdDate": "2026-12-20"},
+                    "body": {"storage": {"value": "<p>Nice</p>"}},
+                    "version": {"authorId": "u-lee", "createdAt": "2026-12-20"},
                 }
+            ]
+        },
+    )
+    fake_services.on(
+        "POST",
+        f"{WIKI}/api/v2/users-bulk",
+        {
+            "results": [
+                {"accountId": "u-dana", "displayName": "Dana"},
+                {"accountId": "u-lee", "displayName": "Lee"},
             ]
         },
     )
@@ -279,7 +307,41 @@ async def test_confluence_page_reads_as_markdown_with_comments(
     assert page["body"] == "Step *one*"
     assert page["url"] == "https://acme.atlassian.net/wiki/x/11"
     assert {"key": "space", "value": "Engineering"} in page["facts"]
+    assert {"key": "created_by", "value": "Dana"} in page["facts"]
     assert page["comments"][0]["author"] == "Lee" and page["comments"][0]["body"] == "Nice"
+    assert fake_services.sent("GET", f"{WIKI}/api/v2/pages/11")[0].url.params["body-format"] == (
+        "view"
+    )
+    asked = json.loads(fake_services.sent("POST", f"{WIKI}/api/v2/users-bulk")[0].content)
+    assert sorted(asked["accountIds"]) == ["u-dana", "u-lee"]
+
+
+async def test_a_confluence_page_still_shows_without_comment_or_name_permissions(
+    api_client, sqlite_session_factory, fake_services
+):
+    # A connection made before comments and names were asked for: the
+    # page shows, without comments or names, instead of failing.
+    await _confluence(sqlite_session_factory)
+    refused = httpx.Response(
+        401, json={"code": 401, "message": "Unauthorized; scope does not match"}
+    )
+    fake_services.on(
+        "GET",
+        f"{WIKI}/api/v2/pages/11",
+        {
+            "id": "11",
+            "title": "Plan",
+            "authorId": "u-dana",
+            "body": {"view": {"value": "<p>x</p>"}},
+        },
+    )
+    fake_services.on("GET", f"{WIKI}/api/v2/pages/11/footer-comments", refused)
+    fake_services.on("POST", f"{WIKI}/api/v2/users-bulk", refused)
+    resp = await api_client.get(
+        "/v1/me/collab/confluence/item", params={"kind": "page", "id": "11"}
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["comments"] == []
 
 
 async def test_confluence_create_append_and_comment(
@@ -287,22 +349,26 @@ async def test_confluence_create_append_and_comment(
 ):
     await _confluence(sqlite_session_factory)
     fake_services.on(
+        "GET", f"{WIKI}/api/v2/spaces", {"results": [{"id": "65", "key": "ENG"}]}
+    )
+    fake_services.on(
         "POST",
-        f"{WIKI}/rest/api/content",
+        f"{WIKI}/api/v2/pages",
         lambda r: {"id": "22", "_links": {"webui": "/x/22"}},
     )
     fake_services.on(
         "GET",
-        f"{WIKI}/rest/api/content/22",
+        f"{WIKI}/api/v2/pages/22",
         {
             "id": "22",
-            "type": "page",
+            "status": "current",
             "title": "New",
             "version": {"number": 1},
             "body": {"storage": {"value": "<p>old</p>"}},
         },
     )
-    fake_services.on("PUT", f"{WIKI}/rest/api/content/22", {"id": "22"})
+    fake_services.on("PUT", f"{WIKI}/api/v2/pages/22", {"id": "22"})
+    fake_services.on("POST", f"{WIKI}/api/v2/footer-comments", {"id": "c9"})
 
     created = await api_client.post(
         "/v1/me/collab/confluence/actions/create_page",
@@ -310,24 +376,26 @@ async def test_confluence_create_append_and_comment(
     )
     assert created.status_code == 200, created.text
     assert created.json()["item_id"] == "22"
-    sent = json.loads(fake_services.sent("POST", f"{WIKI}/rest/api/content")[0].content)
-    assert sent["space"] == {"key": "ENG"}
-    assert sent["body"]["storage"]["value"] == "<p>hello &lt;you&gt;</p>"
+    assert fake_services.sent("GET", f"{WIKI}/api/v2/spaces")[0].url.params["keys"] == "ENG"
+    sent = json.loads(fake_services.sent("POST", f"{WIKI}/api/v2/pages")[0].content)
+    assert sent["spaceId"] == "65" and sent["status"] == "current"
+    assert sent["body"] == {"representation": "storage", "value": "<p>hello &lt;you&gt;</p>"}
 
     appended = await api_client.post(
         "/v1/me/collab/confluence/actions/append", json={"target": "22", "values": {"text": "more"}}
     )
     assert appended.status_code == 200, appended.text
-    put = json.loads(fake_services.sent("PUT", f"{WIKI}/rest/api/content/22")[0].content)
+    put = json.loads(fake_services.sent("PUT", f"{WIKI}/api/v2/pages/22")[0].content)
     assert put["version"]["number"] == 2
-    assert put["body"]["storage"]["value"] == "<p>old</p><p>more</p>"
+    assert put["id"] == "22" and put["status"] == "current" and put["title"] == "New"
+    assert put["body"] == {"representation": "storage", "value": "<p>old</p><p>more</p>"}
 
     commented = await api_client.post(
         "/v1/me/collab/confluence/actions/comment", json={"target": "22", "values": {"text": "ok"}}
     )
     assert commented.status_code == 200, commented.text
-    comment = json.loads(fake_services.sent("POST", f"{WIKI}/rest/api/content")[1].content)
-    assert comment["type"] == "comment" and comment["container"] == {"id": "22", "type": "page"}
+    comment = json.loads(fake_services.sent("POST", f"{WIKI}/api/v2/footer-comments")[0].content)
+    assert comment == {"pageId": "22", "body": {"representation": "storage", "value": "<p>ok</p>"}}
 
     missing = await api_client.post(
         "/v1/me/collab/confluence/actions/comment", json={"target": "22", "values": {}}
@@ -339,8 +407,7 @@ async def test_writes_are_in_the_audit_log_without_their_text(
     api_client, sqlite_session_factory, fake_services
 ):
     await _confluence(sqlite_session_factory)
-    fake_services.on("GET", f"{WIKI}/rest/api/content/22", {"id": "22", "type": "page"})
-    fake_services.on("POST", f"{WIKI}/rest/api/content", {"id": "c9"})
+    fake_services.on("POST", f"{WIKI}/api/v2/footer-comments", {"id": "c9"})
     await api_client.post(
         "/v1/me/collab/confluence/actions/comment",
         json={"target": "22", "values": {"text": "secret words"}},
@@ -367,6 +434,15 @@ async def test_service_errors_become_clear_answers(
     )
     resp = await api_client.get("/v1/me/collab/confluence/items", params={"collection": "recent"})
     assert resp.status_code == 403 and "no access" in resp.json()["detail"]
+    # Atlassian's answer to a call the connection has no scope for.
+    fake_services.on(
+        "GET",
+        f"{WIKI}/rest/api/search",
+        httpx.Response(401, json={"code": 401, "message": "Unauthorized; scope does not match"}),
+    )
+    resp = await api_client.get("/v1/me/collab/confluence/items", params={"collection": "recent"})
+    assert resp.status_code == 409
+    assert "permission" in resp.json()["detail"] and "reconnect" in resp.json()["detail"]
 
 
 async def test_confluence_home_is_the_personal_space_or_home(
@@ -376,8 +452,13 @@ async def test_confluence_home_is_the_personal_space_or_home(
     resp = await api_client.get("/v1/me/collab/confluence/home")
     assert resp.json() == {"url": "https://acme.atlassian.net/wiki/home"}
     fake_services.on(
+        "POST",
+        f"{WIKI}/api/v2/users-bulk",
+        {"results": [{"accountId": "acc-1", "personalSpaceId": "98"}]},
+    )
+    fake_services.on(
         "GET",
-        f"{WIKI}/rest/api/space/~acc-1",
+        f"{WIKI}/api/v2/spaces/98",
         {"_links": {"base": "https://acme.atlassian.net/wiki", "webui": "/spaces/~acc-1"}},
     )
     resp = await api_client.get("/v1/me/collab/confluence/home")
