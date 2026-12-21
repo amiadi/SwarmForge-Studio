@@ -296,6 +296,24 @@ async def overview(user: AuthContext = Depends(_system_admin)) -> AdminOverview:
             return ServiceStatus(name="mail", status="not_configured")
         return ServiceStatus(name="mail", status="ok", detail=current["host"])
 
+    # Without the system's real address, nobody can connect Slack or
+    # Confluence: the services would send people back to localhost.
+    from app.integrations.config import (
+        DEFAULT_PUBLIC_BASE_URL,
+        get_integration_settings,
+        refresh_integration_apps,
+    )
+
+    await refresh_integration_apps()
+    if get_integration_settings().public_base_url == DEFAULT_PUBLIC_BASE_URL:
+        attention.append(
+            AttentionItem(
+                code="no_public_address",
+                message="the system's address isn't set, so people can't connect Slack or "
+                "Confluence: set it under integrations",
+            )
+        )
+
     services = await asyncio.gather(
         _check("postgres", postgres),
         _check("temporal", temporal),

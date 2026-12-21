@@ -642,3 +642,21 @@ def test_a_rerun_that_adds_a_name_restarts_the_dns_server(tmp_path):
     rerun.restart_dns()
     rerun.restart_dns()
     assert _dns_restarts(rerun) == 1
+
+
+def test_the_api_knows_its_own_address_for_connecting_services(tmp_path):
+    # Without it the API thought it was http://localhost:8000, so "My
+    # accounts" refused to come back to the real address and Slack would
+    # have been sent back to localhost.
+    env = render.compose_env(answers(), SECRETS, STATE, tmp_path, IMAGES)
+    assert env["SWARMFORGE_PUBLIC_BASE_URL"] == "https://api.swarmforge.internal"
+    on_8443 = answers(ports={"http": 8080, "https": 8443})
+    env = render.compose_env(on_8443, SECRETS, STATE, tmp_path, IMAGES)
+    assert env["SWARMFORGE_PUBLIC_BASE_URL"] == "https://api.swarmforge.internal:8443"
+
+
+def test_the_chart_gives_the_api_its_own_address():
+    chart = Path(__file__).parent.parent / "deploy/helm/swarmforge"
+    template = (chart / "templates/app.yaml").read_text()
+    assert "SWARMFORGE_PUBLIC_BASE_URL" in template
+    assert '"host" .Values.hosts.api' in template

@@ -28,6 +28,7 @@ function fixFor(item: AttentionItem): { to?: string; href?: string } | null {
   if (item.code === "alert_firing" || item.code === "alerts_no_recipient") return { to: "/system/monitoring" };
   if (item.code === "no_mail") return { to: "/system/mail" };
   if (item.code === "no_workers") return { to: "/system/workflows" };
+  if (item.code === "no_public_address") return { to: "/system/integrations" };
   return null;
 }
 
