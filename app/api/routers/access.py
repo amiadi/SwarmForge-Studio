@@ -146,9 +146,10 @@ async def update_access(
     fields = data.model_fields_set
     if "owner_team_id" in fields and data.owner_team_id is not None:
         await _team_in_org(session, user, data.owner_team_id)
-        if not user.has_role_at_least("admin") and (
-            await store.membership(session, data.owner_team_id, user.user_id)
-        ) is None:
+        if (
+            not user.has_role_at_least("admin")
+            and (await store.membership(session, data.owner_team_id, user.user_id)) is None
+        ):
             raise HTTPException(
                 status_code=403,
                 detail="only an org admin can give a swarm to a team they're not in",
@@ -481,4 +482,3 @@ async def swarm_directory(
         )
         for swarm in rows
     ]
-

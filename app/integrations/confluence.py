@@ -19,16 +19,32 @@ import re
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
 
-from app.integrations import http
+from app.integrations import http, jira, workspace
 from app.integrations.base import (
     READ_PERMISSIONS,
     WRITE_PERMISSIONS,
+    CollabTool,
     ConnectedAccount,
     IncomingUpdate,
     IntegrationProvider,
     OAuthExchangeError,
     OAuthTokens,
     truncate,
+)
+from app.integrations.jira import JIRA_SCOPES, JSM_SCOPES
+from app.integrations.markup import html_to_markdown, text_to_html_paragraphs
+from app.integrations.workspace import (
+    ActionResult,
+    ActionSpec,
+    CollectionSpec,
+    Comment,
+    FieldSpec,
+    Item,
+    ItemDetail,
+    Listing,
+    WorkspaceError,
+    WorkspaceSpec,
+    require,
 )
 from app.tools import ToolSpec
 
@@ -44,6 +60,65 @@ SCOPES = (
     "read:me",
     "offline_access",
 )
+CONFLUENCE_ONLY = SCOPES[:4]
+COMMON_SCOPES = ("read:me", "offline_access")
+PRODUCT_SCOPES: dict[str, tuple[str, ...]] = {
+    "confluence": CONFLUENCE_ONLY,
+    "jira": JIRA_SCOPES,
+    "jsm": JSM_SCOPES,
+}
+PRODUCT_NAMES = {"confluence": "Confluence", "jira": "Jira", "jsm": "Jira Service Management"}
+
+
+def scopes_for(products: list[str] | tuple[str, ...]) -> tuple[str, ...]:
+    """Every permission the one Atlassian sign-in asks for: each chosen
+    product's, then the person's identity and a refresh token."""
+    out: list[str] = []
+    for product in products:
+        out.extend(PRODUCT_SCOPES.get(product, ()))
+    return (*out, *COMMON_SCOPES)
+
+
+def site_products(scopes: list[str]) -> list[str]:
+    """Which products an Atlassian site was granted, from its scopes."""
+    found = []
+    if any("confluence" in s for s in scopes):
+        found.append("confluence")
+    if any("jira" in s for s in scopes):
+        found.append("jira")
+    if any("servicedesk" in s for s in scopes):
+        found.append("jsm")
+    return found
+
+
+def products_of(account: ConnectedAccount) -> list[str]:
+    """The products the connection's site has; a connection made before
+    Jira was added has only Confluence."""
+    products = account.config.get("products")
+    return list(products) if isinstance(products, list) else ["confluence"]
+
+
+def for_site(account: ConnectedAccount, allowed: list[str] | None) -> ConnectedAccount | None:
+    """The connection as it should be used when an org allows only some
+    Atlassian sites (`allowed`: site addresses): its own site if allowed,
+    else another allowed site the same sign-in reaches, else None."""
+    if not allowed:
+        return account
+    wanted = {a.rstrip("/").lower() for a in allowed}
+    if str(account.config.get("site_url") or "").rstrip("/").lower() in wanted:
+        return account
+    for site in account.config.get("sites") or []:
+        if str(site.get("site_url") or "").rstrip("/").lower() in wanted:
+            config = {
+                **account.config,
+                "cloud_id": site["cloud_id"],
+                "site_url": site.get("site_url"),
+                "site_name": site.get("site_name"),
+                "products": site.get("products") or [],
+            }
+            return ConnectedAccount(account.account_id, account.account_name, config)
+    return None
+
 
 _TAG_RE = re.compile(r"<[^>]+>")
 
@@ -73,21 +148,96 @@ def _storage_body(text: str) -> str:
     return "".join(f"<p>{html.escape(line)}</p>" for line in text.splitlines() if line.strip())
 
 
+def _cql_quote(value: str) -> str:
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
 def _cql_text(query: str) -> str:
-    return 'text ~ "' + query.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    return "text ~ " + _cql_quote(query)
+
+
+_READ = "read:confluence-content.all"
+_SEARCH = "search:confluence"
+_SPACES = "read:confluence-space.summary"
+_WRITE = "write:confluence-content"
+_PAGE_SIZE = 25
+_TEXT = FieldSpec("text", ("טקסט", "Text"), kind="textarea", required=True)
+
+WORKSPACE = WorkspaceSpec(
+    layout="docs",
+    collections=(
+        CollectionSpec(
+            "recent",
+            ("עודכנו לאחרונה", "Recently updated"),
+            icon="clock",
+            searchable=True,
+            needs=(_SEARCH,),
+        ),
+        CollectionSpec("spaces", ("מרחבים", "Spaces"), icon="building", needs=(_SPACES,)),
+        CollectionSpec(
+            "pages", ("דפים", "Pages"), icon="list", searchable=True, needs=(_SEARCH,), hidden=True
+        ),
+    ),
+    actions=(
+        ActionSpec(
+            "create_page",
+            ("דף חדש", "New page"),
+            on="collection",
+            applies_to=("recent", "spaces", "pages"),
+            needs=(_WRITE,),
+            fields=(
+                FieldSpec(
+                    "space",
+                    ("מרחב", "Space"),
+                    kind="select",
+                    required=True,
+                    options_from="spaces",
+                    from_parent=True,
+                ),
+                FieldSpec("title", ("כותרת", "Title"), required=True),
+                FieldSpec("body", ("תוכן", "Content"), kind="textarea", required=True),
+            ),
+        ),
+        ActionSpec(
+            "append",
+            ("הוספה בסוף הדף", "Add to the end"),
+            on="item",
+            applies_to=("page",),
+            needs=(_READ, _WRITE),
+            fields=(_TEXT,),
+        ),
+        ActionSpec(
+            "comment",
+            ("תגובה", "Comment"),
+            on="item",
+            applies_to=("page",),
+            needs=(_WRITE,),
+            fields=(_TEXT,),
+        ),
+    ),
+)
 
 
 class ConfluenceProvider(IntegrationProvider):
+    """The person's Atlassian connection. Its name stays "confluence"
+    (the connections and the redirect address registered before Jira was
+    added use it); it serves every Atlassian product a system admin
+    turned on (`atlassian_products`): Confluence, Jira, Jira Service
+    Management."""
+
     name = "confluence"
-    display_name = "Confluence"
+    display_name = "Atlassian"
+    vendor = "Atlassian"
     tool_names = (
         "confluence_search",
         "confluence_get_page",
         "confluence_create_page",
         "confluence_update_page",
         "confluence_list_spaces",
+        *jira.TOOL_NAMES,
     )
     supports_sync = True
+    workspace = WORKSPACE
 
     def is_configured(self) -> bool:
         return bool(self.settings.atlassian_client_id and self.settings.atlassian_client_secret)
@@ -98,7 +248,7 @@ class ConfluenceProvider(IntegrationProvider):
             {
                 "audience": "api.atlassian.com",
                 "client_id": self.settings.atlassian_client_id,
-                "scope": " ".join(SCOPES),
+                "scope": " ".join(scopes_for(self.settings.atlassian_products)),
                 "redirect_uri": redirect_uri,
                 "state": state,
                 "response_type": "code",
@@ -139,26 +289,31 @@ class ConfluenceProvider(IntegrationProvider):
         if resources_resp.status_code != 200 or me_resp.status_code != 200:
             raise OAuthExchangeError("couldn't read the Atlassian account after sign-in")
 
-        sites = [
-            r
-            for r in resources_resp.json()
-            if any("confluence" in scope for scope in r.get("scopes", []))
-        ]
+        wanted = set(self.settings.atlassian_products)
+        sites = []
+        for r in resources_resp.json():
+            products = [p for p in site_products(r.get("scopes", [])) if p in wanted]
+            if products and r.get("id"):
+                sites.append(
+                    {
+                        "cloud_id": r["id"],
+                        "site_url": r.get("url"),
+                        "site_name": r.get("name"),
+                        "products": products,
+                    }
+                )
         if not sites:
-            raise OAuthExchangeError("this Atlassian account has no Confluence site")
-        # One site per connection for now; the rest are kept so a later
-        # version can let the user pick.
-        site = sites[0]
+            names = ", ".join(PRODUCT_NAMES[p] for p in self.settings.atlassian_products)
+            raise OAuthExchangeError(f"this Atlassian account has no site with {names}")
+        # The site with the most of the chosen products is the one used;
+        # all of them are kept, for an org that allows only some sites.
+        site = max(sites, key=lambda s: len(s["products"]))
         me = me_resp.json()
+        who = me.get("name") or me.get("email") or "Atlassian"
         account = ConnectedAccount(
             account_id=me.get("account_id", ""),
-            account_name=f"{me.get('name') or me.get('email') or 'Atlassian'} @ {site.get('name')}",
-            config={
-                "cloud_id": site["id"],
-                "site_url": site.get("url"),
-                "site_name": site.get("name"),
-                "other_sites": [{"cloud_id": s["id"], "site_url": s.get("url")} for s in sites[1:]],
-            },
+            account_name=f"{who} @ {site['site_name']}",
+            config={**site, "sites": sites},
         )
         return tokens, account
 
@@ -172,6 +327,42 @@ class ConfluenceProvider(IntegrationProvider):
         return f"{ATLASSIAN_API_BASE}/ex/confluence/{account.config['cloud_id']}/wiki"
 
     def build_tools(self, access_token: str, account: ConnectedAccount) -> list[ToolSpec]:
+        products = products_of(account)
+        tools = self._confluence_tools(access_token, account) if "confluence" in products else []
+        if "jira" in products:
+            tools += jira.build_tools(access_token, account)
+        return tools
+
+    def collab_tools(self) -> list[CollabTool]:
+        products = self.settings.atlassian_products
+        tools = []
+        if "confluence" in products:
+            tools.append(
+                CollabTool(
+                    "confluence", "Confluence", self.name, "Atlassian", WORKSPACE, self, self
+                )
+            )
+        if "jira" in products or "jsm" in products:
+            tools.append(
+                CollabTool(
+                    "jira",
+                    "Jira",
+                    self.name,
+                    "Atlassian",
+                    jira.WORKSPACE,
+                    self,
+                    jira.JiraWorkspace(),
+                )
+            )
+        return tools
+
+    def tool_available(self, tool_id: str, account: ConnectedAccount) -> bool:
+        products = products_of(account)
+        if tool_id == "jira":
+            return "jira" in products or "jsm" in products
+        return tool_id in products
+
+    def _confluence_tools(self, access_token: str, account: ConnectedAccount) -> list[ToolSpec]:
         base = self._base(account)
         headers = {"Authorization": f"Bearer {access_token}", "Accept": "application/json"}
 
@@ -339,6 +530,17 @@ class ConfluenceProvider(IntegrationProvider):
     async def fetch_updates(
         self, access_token: str, account: ConnectedAccount, since: datetime | None
     ) -> list[IncomingUpdate]:
+        products = products_of(account)
+        updates: list[IncomingUpdate] = []
+        if "confluence" in products:
+            updates += await self._confluence_updates(access_token, account, since)
+        if "jira" in products:
+            updates += await jira.fetch_updates(access_token, account, since)
+        return updates
+
+    async def _confluence_updates(
+        self, access_token: str, account: ConnectedAccount, since: datetime | None
+    ) -> list[IncomingUpdate]:
         since = since or datetime.now(timezone.utc) - timedelta(days=1)
         cql = (
             "(watcher = currentUser() OR mention = currentUser() OR "
@@ -374,3 +576,268 @@ class ConfluenceProvider(IntegrationProvider):
                 )
             )
         return updates
+
+    # --- the "Collaboration tools" area ------------------------------------
+
+    def _web_base(self, account: ConnectedAccount, body: dict | None = None) -> str:
+        base = ((body or {}).get("_links") or {}).get("base")
+        if base:
+            return str(base).rstrip("/")
+        return f"{str(account.config.get('site_url') or '').rstrip('/')}/wiki"
+
+    async def _call(self, token: str, account: ConnectedAccount, method: str, path: str, **kw):  # type: ignore[no-untyped-def]
+        return await workspace.call(
+            "Confluence", method, f"{self._base(account)}{path}", token, **kw
+        )
+
+    async def list_items(
+        self,
+        access_token: str,
+        account: ConnectedAccount,
+        collection: str,
+        parent: str | None,
+        query: str | None,
+        cursor: str | None,
+    ) -> Listing:
+        start = int(cursor) if cursor and cursor.isdigit() else 0
+        if collection == "spaces":
+            body = await self._call(
+                access_token,
+                account,
+                "GET",
+                "/rest/api/space",
+                params={"limit": _PAGE_SIZE, "start": start, "status": "current"},
+            )
+            web = self._web_base(account, body)
+            results = body.get("results") or []
+            items = [
+                Item(
+                    id=str(s.get("key")),
+                    title=str(s.get("name") or s.get("key")),
+                    kind="space",
+                    subtitle=("Personal" if s.get("type") == "personal" else str(s.get("key"))),
+                    url=f"{web}{(s.get('_links') or {}).get('webui', '')}",
+                    opens="pages",
+                )
+                for s in results
+                if s.get("key")
+            ]
+            more = bool((body.get("_links") or {}).get("next"))
+            return Listing(items, str(start + len(results)) if more else None)
+
+        clauses = ["type in (page, blogpost)"]
+        if collection == "pages":
+            if not parent:
+                raise WorkspaceError(400, "pick a space first")
+            clauses.append(f"space = {_cql_quote(parent)}")
+        elif collection != "recent":
+            raise WorkspaceError(404, f"no collection {collection!r}")
+        if query:
+            clauses.append(_cql_text(query))
+        elif collection == "recent":
+            clauses.append(
+                "(contributor = currentUser() OR watcher = currentUser() "
+                "OR mention = currentUser())"
+            )
+        cql = " AND ".join(clauses) + " ORDER BY lastmodified DESC"
+        body = await self._call(
+            access_token,
+            account,
+            "GET",
+            "/rest/api/search",
+            params={"cql": cql, "limit": _PAGE_SIZE, "start": start},
+        )
+        web = self._web_base(account, body)
+        results = body.get("results") or []
+        items = []
+        for r in results:
+            content = r.get("content") or {}
+            if not content.get("id"):
+                continue
+            excerpt = html.unescape(_TAG_RE.sub("", r.get("excerpt") or "")).strip()
+            space = (r.get("resultGlobalContainer") or {}).get("title")
+            items.append(
+                Item(
+                    id=str(content["id"]),
+                    title=str(r.get("title") or content.get("title") or ""),
+                    kind="page",
+                    subtitle=" · ".join(p for p in (space, excerpt[:140]) if p) or None,
+                    url=f"{web}{r.get('url', '')}" if r.get("url") else None,
+                    updated_at=r.get("lastModified"),
+                )
+            )
+        total = body.get("totalSize")
+        more = (
+            start + len(results) < total
+            if isinstance(total, int)
+            else bool((body.get("_links") or {}).get("next"))
+        )
+        return Listing(items, str(start + len(results)) if more and results else None)
+
+    async def get_item(
+        self, access_token: str, account: ConnectedAccount, kind: str, item_id: str
+    ) -> ItemDetail:
+        if kind != "page" or not item_id.isdigit():
+            raise WorkspaceError(404, "no such page")
+        body = await self._call(
+            access_token,
+            account,
+            "GET",
+            f"/rest/api/content/{item_id}",
+            params={"expand": "body.view,version,space,history.lastUpdated,history.createdBy"},
+        )
+        web = self._web_base(account, body)
+        version = body.get("version") or {}
+        history = body.get("history") or {}
+        updated = history.get("lastUpdated") or {}
+        facts = [
+            ("space", str((body.get("space") or {}).get("name") or "")),
+            ("version", str(version.get("number") or "")),
+            ("created_by", str((history.get("createdBy") or {}).get("displayName") or "")),
+            ("updated_by", str((updated.get("by") or {}).get("displayName") or "")),
+            ("updated_at", str(updated.get("when") or version.get("when") or "")),
+        ]
+        comments_body = await self._call(
+            access_token,
+            account,
+            "GET",
+            f"/rest/api/content/{item_id}/child/comment",
+            params={"expand": "body.view,history", "limit": 50, "depth": "all"},
+        )
+        comments = [
+            Comment(
+                id=str(c.get("id")),
+                author=str(
+                    ((c.get("history") or {}).get("createdBy") or {}).get("displayName") or ""
+                ),
+                at=(c.get("history") or {}).get("createdDate"),
+                body=html_to_markdown(((c.get("body") or {}).get("view") or {}).get("value")),
+            )
+            for c in comments_body.get("results") or []
+        ]
+        return ItemDetail(
+            id=str(body.get("id") or item_id),
+            kind="page",
+            title=str(body.get("title") or ""),
+            body=html_to_markdown(((body.get("body") or {}).get("view") or {}).get("value")),
+            url=f"{web}{(body.get('_links') or {}).get('webui', '')}",
+            facts=[(k, v) for k, v in facts if v],
+            comments=comments,
+        )
+
+    async def run_action(
+        self,
+        access_token: str,
+        account: ConnectedAccount,
+        action: str,
+        target: str | None,
+        values: dict,
+    ) -> ActionResult:
+        if action == "create_page":
+            space = str(values.get("space") or target or "").strip()
+            if not space:
+                raise WorkspaceError(400, "'space' is required")
+            title, text = require(values, "title", "body")
+            body = await self._call(
+                access_token,
+                account,
+                "POST",
+                "/rest/api/content",
+                json={
+                    "type": "page",
+                    "title": title,
+                    "space": {"key": space},
+                    "body": {
+                        "storage": {
+                            "value": text_to_html_paragraphs(text),
+                            "representation": "storage",
+                        }
+                    },
+                },
+            )
+            return ActionResult(
+                ("הדף נוצר.", "The page was created."),
+                item_id=str(body.get("id")),
+                item_kind="page",
+                url=f"{self._web_base(account, body)}{(body.get('_links') or {}).get('webui', '')}",
+            )
+        if not target or not target.isdigit():
+            raise WorkspaceError(400, "pick a page first")
+        (text,) = require(values, "text")
+        if action == "append":
+            current = await self._call(
+                access_token,
+                account,
+                "GET",
+                f"/rest/api/content/{target}",
+                params={"expand": "body.storage,version"},
+            )
+            storage = ((current.get("body") or {}).get("storage") or {}).get("value", "")
+            await self._call(
+                access_token,
+                account,
+                "PUT",
+                f"/rest/api/content/{target}",
+                json={
+                    "id": target,
+                    "type": current.get("type") or "page",
+                    "title": current.get("title"),
+                    "version": {"number": int((current.get("version") or {}).get("number", 0)) + 1},
+                    "body": {
+                        "storage": {
+                            "value": storage + text_to_html_paragraphs(text),
+                            "representation": "storage",
+                        }
+                    },
+                },
+            )
+            return ActionResult(
+                ("הטקסט נוסף בסוף הדף.", "The text was added to the end of the page."),
+                item_id=target,
+                item_kind="page",
+            )
+        if action == "comment":
+            current = await self._call(access_token, account, "GET", f"/rest/api/content/{target}")
+            await self._call(
+                access_token,
+                account,
+                "POST",
+                "/rest/api/content",
+                json={
+                    "type": "comment",
+                    "container": {"id": target, "type": current.get("type") or "page"},
+                    "body": {
+                        "storage": {
+                            "value": text_to_html_paragraphs(text),
+                            "representation": "storage",
+                        }
+                    },
+                },
+            )
+            return ActionResult(
+                ("התגובה נוספה.", "The comment was added."), item_id=target, item_kind="page"
+            )
+        raise WorkspaceError(404, f"no action {action!r}")
+
+    def update_target(self, event_type: str, payload: dict) -> tuple[str, str, str] | None:
+        if payload.get("product") == "jira":
+            key = payload.get("key")
+            return ("jira", "issue", str(key)) if key else None
+        page = payload.get("id")
+        return ("confluence", "page", str(page)) if page else None
+
+    async def home_url(self, access_token: str, account: ConnectedAccount) -> str | None:
+        """The user's personal space when they have one, else their
+        Confluence home page."""
+        site = str(account.config.get("site_url") or "").rstrip("/")
+        if account.account_id:
+            try:
+                space = await self._call(
+                    access_token, account, "GET", f"/rest/api/space/~{account.account_id}"
+                )
+            except WorkspaceError:
+                space = None
+            webui = ((space or {}).get("_links") or {}).get("webui")
+            if webui:
+                return f"{self._web_base(account, space)}{webui}"
+        return f"{site}/wiki/home" if site else None

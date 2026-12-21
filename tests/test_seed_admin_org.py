@@ -113,9 +113,7 @@ def test_grant_role_uses_connect_protocol_and_body_shape(mock_request):
     method, url = mock_request.call_args.args
     kwargs = mock_request.call_args.kwargs
     assert method == "POST"
-    assert url.endswith(
-        "/zitadel.authorization.v2.AuthorizationService/CreateAuthorization"
-    )
+    assert url.endswith("/zitadel.authorization.v2.AuthorizationService/CreateAuthorization")
     assert kwargs["headers"]["Connect-Protocol-Version"] == "1"
     assert kwargs["json"] == {
         "userId": "user-456",

@@ -28,8 +28,16 @@ async def _swarm(factory, name="s", **fields):
         return swarm.id
 
 
-async def _run(factory, swarm_id, *, status=RunStatus.failed, days_ago=1, started_by="user-test",
-               error="the model said no\nmore detail", org_id=DEFAULT_TEST_ORG):
+async def _run(
+    factory,
+    swarm_id,
+    *,
+    status=RunStatus.failed,
+    days_ago=1,
+    started_by="user-test",
+    error="the model said no\nmore detail",
+    org_id=DEFAULT_TEST_ORG,
+):
     async with factory() as session:
         when = NOW - timedelta(days=days_ago)
         run = Run(

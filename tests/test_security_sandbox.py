@@ -59,9 +59,7 @@ def test_in_process_error_is_redacted():
 
 
 def test_output_is_capped():
-    result = execute_tool(
-        _tool(lambda args: "y" * 500), {}, ExecutionLimits(max_output_chars=100)
-    )
+    result = execute_tool(_tool(lambda args: "y" * 500), {}, ExecutionLimits(max_output_chars=100))
     assert result.startswith("y" * 100)
     assert result.endswith("[output truncated]")
     assert len(result) < 150

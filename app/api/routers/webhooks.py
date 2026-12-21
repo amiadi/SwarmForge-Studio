@@ -57,6 +57,7 @@ async def _audit_webhook(
         details={"kind": connection.kind.value, **(details or {})},
     )
 
+
 router = APIRouter(
     prefix="/v1/webhooks", tags=["webhooks"], dependencies=[Depends(limit_webhook_requests)]
 )

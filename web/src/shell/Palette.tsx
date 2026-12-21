@@ -44,7 +44,7 @@ export function Palette({
     const pages: Entry[] = items
       .filter((i) => !i.soon)
       .map((i) => ({
-        label: t(i.label),
+        label: i.text ?? t(i.label),
         hint: t(GROUPS.find((g) => g.id === i.group)?.label ?? "grpWork"),
         go: () => (i.external ? window.location.assign(i.to) : navigate(i.to)),
       }));

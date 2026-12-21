@@ -42,9 +42,7 @@ def _read(swarm: SwarmDefinition, level: str | None) -> SwarmDefinitionRead:
     return SwarmDefinitionRead.model_validate(swarm).model_copy(update={"my_access": level})
 
 
-async def _check_owner_team(
-    session: AsyncSession, user: AuthContext, team_id: str | None
-) -> None:
+async def _check_owner_team(session: AsyncSession, user: AuthContext, team_id: str | None) -> None:
     """A swarm's owner team must be one of the org's teams, and one the
     caller is in, unless they're an org admin."""
     if team_id is None:
@@ -55,9 +53,10 @@ async def _check_owner_team(
         await team_store.get_team(session, user.org_id, team_id)
     except team_store.TeamNotFound as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    if not user.has_role_at_least("admin") and (
-        await team_store.membership(session, team_id, user.user_id)
-    ) is None:
+    if (
+        not user.has_role_at_least("admin")
+        and (await team_store.membership(session, team_id, user.user_id)) is None
+    ):
         raise HTTPException(
             status_code=403, detail="only an org admin can give a swarm to a team they're not in"
         )

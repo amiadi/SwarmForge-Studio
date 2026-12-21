@@ -56,7 +56,7 @@ class SecretsNotConfiguredError(Exception):
 
 _NOT_CONFIGURED_MESSAGE = (
     "no secrets key is configured; generate one with "
-    "`python -c \"from cryptography.fernet import Fernet; "
+    '`python -c "from cryptography.fernet import Fernet; '
     'print(Fernet.generate_key().decode())"` and set SWARMFORGE_SECRETS_KEYS '
     "(or SWARMFORGE_SECRETS_KEY) before storing or reading stored credentials"
 )

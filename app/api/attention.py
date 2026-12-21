@@ -110,14 +110,18 @@ async def items(
     now = now or datetime.now(timezone.utc)
     who = await access.caller(session, user)
     levels = await access.levels(session, user.org_id, who)
-    swarms = {
-        s.id: s
-        for s in (
-            await session.scalars(
-                select(SwarmDefinition).where(SwarmDefinition.id.in_(list(levels)))
-            )
-        ).all()
-    } if levels else {}
+    swarms = (
+        {
+            s.id: s
+            for s in (
+                await session.scalars(
+                    select(SwarmDefinition).where(SwarmDefinition.id.in_(list(levels)))
+                )
+            ).all()
+        }
+        if levels
+        else {}
+    )
 
     def level(swarm_id: str) -> str | None:
         found = levels.get(swarm_id)
@@ -250,9 +254,7 @@ async def dismiss(session: AsyncSession, user: AuthContext, key: str) -> None:
         )
     )
     session.add(
-        AttentionDismissal(
-            org_id=user.org_id, user_id=user.user_id, item_key=key, dismissed_at=now
-        )
+        AttentionDismissal(org_id=user.org_id, user_id=user.user_id, item_key=key, dismissed_at=now)
     )
     try:
         await session.commit()

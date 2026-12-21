@@ -26,9 +26,17 @@ const GUIDES: Record<string, { console: string; steps: Key[] }> = {
     console: "https://developer.atlassian.com/console/myapps/",
     steps: ["intAtl1", "intAtl2", "intAtl3", "intAtl4", "intAtl5"],
   },
+  bitbucket: {
+    console: "https://bitbucket.org/account/workspaces/",
+    steps: ["intBb1", "intBb2", "intBb3", "intBb4"],
+  },
+  microsoft365: {
+    console: "https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade",
+    steps: ["intMs1", "intMs2", "intMs3", "intMs4", "intMsConsent"],
+  },
 };
 
-const LOGO: Record<string, string> = { slack: "S", confluence: "C" };
+const LOGO: Record<string, string> = { slack: "S", confluence: "A", bitbucket: "B", microsoft365: "M" };
 
 function stateOf(app: IntegrationApp): { cls: string; label: Key } {
   if (!app.enabled) return { cls: "mut", label: "intStateOff" };
@@ -44,6 +52,7 @@ function SetupDialog({ app, onClose }: { app: IntegrationApp; onClose: () => voi
   const [secret, setSecret] = useState("");
   const [signing, setSigning] = useState("");
   const [enabled, setEnabled] = useState(app.enabled);
+  const [products, setProducts] = useState<string[]>(app.products ?? []);
   const save = useMutation({
     mutationFn: () =>
       api<IntegrationApp>(`/v1/admin/integrations/${app.provider}`, {
@@ -53,6 +62,7 @@ function SetupDialog({ app, onClose }: { app: IntegrationApp; onClose: () => voi
           client_id: clientId.trim() || null,
           ...(secret.trim() ? { client_secret: secret.trim() } : {}),
           ...(app.uses_signing_secret && signing.trim() ? { signing_secret: signing.trim() } : {}),
+          ...(app.product_choices ? { products } : {}),
         },
       }),
     onSuccess: () => {
@@ -62,26 +72,56 @@ function SetupDialog({ app, onClose }: { app: IntegrationApp; onClose: () => voi
   });
   return (
     <Overlay title={t("intSetupTitle", { name: app.display_name })} sub={t("intSetupSub")} onClose={onClose}>
+      {app.create_app_url && (
+        <section className="quick" aria-labelledby="quick-title">
+          <h3 id="quick-title">{t("intQuickTitle")}</h3>
+          <p>
+            <Strong text={t("intQuickSlack", { events: app.public_address && app.events_url ? t("intQuickSlackEvents") : "" })} />
+          </p>
+          <a className="btn pri" href={app.create_app_url} target="_blank" rel="noreferrer">
+            <Icon name="external" />
+            {t("intQuickSlackOpen")}
+          </a>
+          {app.public_address === false && <p className="hint">{t("intQuickPrivate")}</p>}
+          {app.manifest && (
+            <details>
+              <summary>{t("intManifest")}</summary>
+              <CopyValue value={JSON.stringify(app.manifest, null, 2)} />
+            </details>
+          )}
+        </section>
+      )}
       {guide && (
-        <>
+        <details open={!app.create_app_url}>
+          <summary>{t("intStepByStep")}</summary>
           <ol className="stepsx">
             {guide.steps.map((key) => (
               <li key={key}>
                 <Strong text={t(key)} />
-                {key === "intSlack1" || key === "intAtl1" ? (
+                {key === "intMs1" && app.setup_script ? <CopyValue value={app.setup_script} block /> : null}
+                {key === "intMs2" && (
+                  <>
+                    <CopyValue value={app.redirect_uri} />
+                    {(app.extra_redirect_uris ?? []).map((uri) => (
+                      <CopyValue key={uri} value={uri} />
+                    ))}
+                  </>
+                )}
+                {key === "intMs3" && <CopyValue value={app.scopes.join(" ")} />}
+                {key === "intSlack1" || key === "intAtl1" || key === "intBb1" || key === "intMs2" ? (
                   <div>
                     <a className="lk" href={guide.console} target="_blank" rel="noreferrer">
                       {guide.console} ↗
                     </a>
                   </div>
                 ) : null}
-                {(key === "intSlack2" || key === "intAtl3") && <CopyValue value={app.redirect_uri} />}
-                {key === "intSlack3" || key === "intAtl2" ? <CopyValue value={app.scopes.join(app.provider === "slack" ? "," : " ")} /> : null}
+                {(key === "intSlack2" || key === "intAtl3" || key === "intBb2") && <CopyValue value={app.redirect_uri} />}
+                {key === "intSlack3" || key === "intAtl2" || key === "intBb3" ? <CopyValue value={app.scopes.join(app.provider === "slack" ? "," : " ")} /> : null}
                 {key === "intSlack4" && app.events_url && <CopyValue value={app.events_url} />}
               </li>
             ))}
           </ol>
-        </>
+        </details>
       )}
       <form
         className="mailform"
@@ -90,6 +130,24 @@ function SetupDialog({ app, onClose }: { app: IntegrationApp; onClose: () => voi
           save.mutate();
         }}
       >
+        {app.product_choices && (
+          <fieldset className="field">
+            <legend>{t("intProducts")}</legend>
+            <div className="chips">
+              {app.product_choices.map((choice) => (
+                <label key={choice.id} className="chip">
+                  <input
+                    type="checkbox"
+                    checked={products.includes(choice.id)}
+                    onChange={(e) => setProducts(e.target.checked ? [...products, choice.id] : products.filter((p) => p !== choice.id))}
+                  />
+                  {choice.name}
+                </label>
+              ))}
+            </div>
+            <p className="hint">{t("intProductsHint")}</p>
+          </fieldset>
+        )}
         <div className="field">
           <label htmlFor="int-id">{t("intClientId")}</label>
           <input id="int-id" className="in ltr" dir="ltr" autoComplete="off" value={clientId} onChange={(e) => setClientId(e.target.value)} />
@@ -245,7 +303,12 @@ function AddressPanel() {
   const baseValue = base ?? (data.source === "admin" ? data.public_base_url : "");
   const returnsValue = returns ?? data.return_origins.join("\n");
   const mismatch = data.source !== "default" && originOf(data.public_base_url) !== here;
-  const labels: Record<string, Key> = { slack: "pubAddrCallback_slack", confluence: "pubAddrCallback_confluence" };
+  const labels: Record<string, Key> = {
+    slack: "pubAddrCallback_slack",
+    confluence: "pubAddrCallback_confluence",
+    bitbucket: "pubAddrCallback_bitbucket",
+    microsoft365: "pubAddrCallback_microsoft365",
+  };
   return (
     <section className="panel" aria-labelledby="addr-title">
       <div className="ph">

@@ -90,6 +90,20 @@ describe("system integrations", () => {
     await waitFor(() => expect(sent[1]).toEqual({ path: "/v1/admin/integrations/confluence", body: { enabled: false, client_id: null } }));
   });
 
+  it("offers Slack's app ready-made in one click, and says when instant updates can't reach an internal address", async () => {
+    const link = "https://api.slack.com/apps?new_app=1&manifest_json=%7B%7D";
+    mockApi({
+      ...ROOT,
+      "/v1/admin/integrations": [{ ...SLACK, create_app_url: link, manifest: { display_information: { name: "SwarmForge" } }, public_address: false }],
+    });
+    renderAt("/system/integrations");
+    const slack = (await screen.findByRole("heading", { name: "Slack" })).closest("article")!;
+    await userEvent.click(within(slack).getByRole("button", { name: "Set up" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("link", { name: "Create the Slack app" })).toHaveAttribute("href", link);
+    expect(within(dialog).getByText(/Slack can't send instant updates to it/)).toBeInTheDocument();
+  });
+
   it("warns when the system's address isn't set, and sets it to this page's address", async () => {
     const sent: unknown[] = [];
     const notSet = {

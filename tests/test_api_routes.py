@@ -133,9 +133,7 @@ async def test_get_run_syncs_succeeded_status_from_temporal(mock_client_cls, api
     run_id = run_resp.json()["id"]
 
     handle = AsyncMock()
-    handle.describe = AsyncMock(
-        return_value=MagicMock(status=WorkflowExecutionStatus.COMPLETED)
-    )
+    handle.describe = AsyncMock(return_value=MagicMock(status=WorkflowExecutionStatus.COMPLETED))
     handle.result = AsyncMock(
         return_value=SwarmWorkflowResult(steps=[], result="done!", error=None)
     )
@@ -200,9 +198,7 @@ async def test_no_bearer_token_is_401(api_client):
 
 
 async def test_malformed_bearer_token_is_401(api_client):
-    resp = await api_client.get(
-        "/v1/swarms", headers={"Authorization": "Bearer not-a-real-jwt"}
-    )
+    resp = await api_client.get("/v1/swarms", headers={"Authorization": "Bearer not-a-real-jwt"})
     assert resp.status_code == 401
 
 

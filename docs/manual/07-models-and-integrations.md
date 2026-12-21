@@ -97,6 +97,61 @@ The environment variables still work, and what's set on the page wins:
 | `SWARMFORGE_SLACK_CLIENT_ID`, `SWARMFORGE_SLACK_CLIENT_SECRET`, `SWARMFORGE_SLACK_SIGNING_SECRET` | the Slack app |
 | `SWARMFORGE_ATLASSIAN_CLIENT_ID`, `SWARMFORGE_ATLASSIAN_CLIENT_SECRET` | the Atlassian app |
 
+For Slack the guide on that page has a quicker way: **Create the Slack
+app** opens Slack's "create an app" with everything already filled in
+(the redirect address, each person's permissions, token rotation, and,
+when the system's address is reachable from the internet, the user
+events and their address), from a Slack app manifest. The admin picks a
+workspace, presses **Create**, and copies the three values back. When
+the system's address is internal (a private name such as
+`.internal`, or a private IP), the manifest leaves out the events,
+since Slack can't deliver them there.
+
+**Atlassian** is one connection per person for every Atlassian product
+the system admin ticks on the Integrations page: Confluence, Jira and
+Jira Service Management. Atlassian keeps one consent per app and person,
+and a new consent replaces the old one, so the one sign-in asks for
+every ticked product's permissions; the Atlassian app needs those
+products' APIs added under Permissions. Its callback address stays
+`/v1/integrations/confluence/callback`, the one registered before Jira
+was added. Confluence alone is ticked until an admin adds more
+(`SWARMFORGE_ATLASSIAN_PRODUCTS='["confluence","jira","jsm"]'` also
+works); after adding one, people who already connected connect again
+once. Jira's agent tools are `jira_search`, `jira_get_issue`,
+`jira_create_issue`, `jira_add_comment` and `jira_transition_issue`
+(`connected:jira` in a swarm gives them all).
+
+**Bitbucket** has its own app: an OAuth consumer in a Bitbucket
+workspace's settings, with the callback
+`/v1/integrations/bitbucket/callback` and the permissions account,
+repository and pull requests (`SWARMFORGE_BITBUCKET_CLIENT_ID` and
+`_SECRET`, or the Integrations page).
+
+**Microsoft 365** (Outlook mail and calendar, OneDrive, and Teams chats
+for work accounts) uses one Entra app for the system, registered for
+**work and personal accounts**, with two web redirect addresses:
+`/v1/integrations/microsoft365/callback` and `/app/collab` (where an
+organization's admin comes back after approving). The Integrations page
+gives a script for Azure Cloud Shell that makes it: it registers the
+app, adds the Graph permissions by name, and prints the client id and a
+secret (secrets last at most 24 months). Environment:
+`SWARMFORGE_MICROSOFT_CLIENT_ID` and `_SECRET`.
+
+Who signs in where: in a personal space, any Microsoft account
+(`common`); in an organization's space, work accounts only
+(`organizations`), or only the organization's own tenant once its admin
+sets it. Since late 2025 Microsoft's default consent policy doesn't let
+people approve mail, calendar and chat permissions themselves, so the
+organization's Microsoft admin approves them once, from **Approve in
+Microsoft** on the organization's collaboration settings. An
+organization can also use its own Entra app (a script for that is on the
+same page; it also grants the approval). Teams chats exist only for work
+accounts. Updates (new mail) are pulled while the screen is open, since
+Microsoft can only push to an address reachable from the internet.
+
+Each person then works with the tools they connected in the web
+interface's **Collaboration tools** area (chapter 11).
+
 If **Connect** on **My accounts** says the system's address isn't set
 right, the address is wrong: before this change the installer didn't set
 it. Re-run `./install.sh`, or set it on the Integrations page.

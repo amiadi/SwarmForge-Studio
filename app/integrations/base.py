@@ -17,9 +17,10 @@ provider is pure HTTP against its own service.
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from app.integrations.config import IntegrationSettings
+from app.integrations.workspace import ActionResult, ItemDetail, Listing, WorkspaceSpec
 from app.tools import ToolSpec
 
 # Phase 5: what a connected-service tool declares it does (see
@@ -70,6 +71,24 @@ class IncomingUpdate:
     occurred_at: datetime | None = None
 
 
+@dataclass(frozen=True)
+class CollabTool:
+    """One screen of the "Collaboration tools" area. Usually a provider
+    is one tool (Slack); one connection can also serve several (one
+    Atlassian sign-in gives Confluence and Jira). `connection` is the
+    provider whose connection it uses; `adapter` answers the tool's
+    list/read/act/home calls with that connection's token (the provider
+    itself, or a helper such as app/integrations/jira.py's)."""
+
+    id: str
+    display_name: str
+    provider: str
+    vendor: str
+    spec: WorkspaceSpec
+    connection: "IntegrationProvider"
+    adapter: Any
+
+
 class IntegrationProvider(ABC):
     name: ClassVar[str]
     display_name: ClassVar[str]
@@ -78,6 +97,14 @@ class IntegrationProvider(ABC):
     tool_names: ClassVar[tuple[str, ...]]
     supports_events: ClassVar[bool] = False
     supports_sync: ClassVar[bool] = False
+    # The service's screen in the "Collaboration tools" area
+    # (app/integrations/workspace.py); None: it has none yet.
+    workspace: ClassVar[WorkspaceSpec | None] = None
+    # Who makes the service, for grouping on the admin and collab pages.
+    vendor: ClassVar[str] = ""
+    # The org a person works in changes how they sign in (Microsoft: the
+    # org's tenant, or its own app): see `configured_for`.
+    needs_org_settings: ClassVar[bool] = False
 
     def __init__(self, settings: IntegrationSettings) -> None:
         self.settings = settings
@@ -107,6 +134,72 @@ class IntegrationProvider(ABC):
         self, access_token: str, account: ConnectedAccount, since: datetime | None
     ) -> list[IncomingUpdate]:
         raise NotImplementedError(f"{self.display_name} has no pull-based updates")
+
+    # --- the "Collaboration tools" area (only with a `workspace`) ----------
+
+    def configured_for(
+        self, org_id: str | None, org: dict, account: ConnectedAccount | None = None
+    ) -> "IntegrationProvider":
+        """This provider as a person of `org_id` uses it (`org`: that org's
+        collaboration settings; `account`: their saved connection, for a
+        refresh). Most providers are the same for everyone."""
+        return self
+
+    def collab_tools(self) -> list[CollabTool]:
+        """The screens this provider's connection gives the user."""
+        if self.workspace is None:
+            return []
+        return [
+            CollabTool(
+                self.name,
+                self.display_name,
+                self.name,
+                self.vendor or self.display_name,
+                self.workspace,
+                self,
+                self,
+            )
+        ]
+
+    def tool_available(self, tool_id: str, account: ConnectedAccount) -> bool:
+        """Whether this connection reaches `tool_id` (an Atlassian account
+        may have Confluence and no Jira)."""
+        return True
+
+    async def list_items(
+        self,
+        access_token: str,
+        account: ConnectedAccount,
+        collection: str,
+        parent: str | None,
+        query: str | None,
+        cursor: str | None,
+    ) -> Listing:
+        raise NotImplementedError(f"{self.display_name} has no collaboration area")
+
+    async def get_item(
+        self, access_token: str, account: ConnectedAccount, kind: str, item_id: str
+    ) -> ItemDetail:
+        raise NotImplementedError(f"{self.display_name} has no collaboration area")
+
+    async def run_action(
+        self,
+        access_token: str,
+        account: ConnectedAccount,
+        action: str,
+        target: str | None,
+        values: dict,
+    ) -> ActionResult:
+        raise NotImplementedError(f"{self.display_name} has no collaboration area")
+
+    def update_target(self, event_type: str, payload: dict) -> tuple[str, str, str] | None:
+        """Where an update in the inbox leads in the collab area:
+        `(tool, item kind, item id)`, or None."""
+        return None
+
+    async def home_url(self, access_token: str, account: ConnectedAccount) -> str | None:
+        """The user's own place in the service ("Open my personal area")."""
+        return None
 
     def is_disabled(self) -> bool:
         """Turned off for everyone by a system admin."""

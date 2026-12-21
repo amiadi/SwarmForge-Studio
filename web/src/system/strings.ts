@@ -306,7 +306,9 @@ export const SYSTEM_STRINGS = {
   pubAddrReset: ["חזרה לכתובת מההתקנה", "Back to the installation's address"],
   pubAddrCallbacks: ["כתובות להדבקה בהגדרות של השירותים", "Addresses to paste into the services' settings"],
   pubAddrCallback_slack: ["Slack: Redirect URL", "Slack: Redirect URL"],
-  pubAddrCallback_confluence: ["Confluence: Callback URL", "Confluence: Callback URL"],
+  pubAddrCallback_confluence: ["Atlassian (Confluence, Jira): Callback URL", "Atlassian (Confluence, Jira): Callback URL"],
+  pubAddrCallback_bitbucket: ["Bitbucket: Callback URL", "Bitbucket: Callback URL"],
+  pubAddrCallback_microsoft365: ["Microsoft 365: Redirect URI", "Microsoft 365: Redirect URI"],
   pubAddrEvents: ["Slack: Request URL לעדכונים", "Slack: Request URL for updates"],
   pubAddrChanged: ["אחרי שינוי הכתובת צריך לעדכן אותן גם בהגדרות של Slack ושל Confluence.", "After changing the address, update them in Slack's and Confluence's settings too."],
   intStateOn: ["זמין", "Available"],
@@ -319,7 +321,47 @@ export const SYSTEM_STRINGS = {
     "כל אדם מחבר את חשבון ה-Slack שלו ב\"חיבורים\" > \"החשבונות שלי\": קריאה וכתיבה בערוצים ובהודעות שלו, חיפוש ועדכונים לתיבה שלו. בוט Slack שמפעיל נחילים בשם הארגון מוגדר בנפרד, אצל מנהל הארגון ב\"חיבורי הארגון\".",
     "Each person connects their own Slack account under Connections > My accounts: their channels and messages, search, and updates to their inbox. A Slack bot that starts swarms for an organization is set up separately, by that organization's admin under the organization's connections.",
   ],
-  intAbout_confluence: ["חיפוש, קריאה וכתיבה של דפי Confluence של כל אדם.", "Search, read and write each person's Confluence pages."],
+  intAbout_confluence: [
+    "חיבור Atlassian אחד לכל אדם, ל-Confluence, ל-Jira ול-Jira Service Management, לפי המוצרים שמסמנים כאן. Atlassian שומרת אישור אחד לכל אדם, ולכן כל המוצרים נכנסים לאותו אישור.",
+    "One Atlassian connection per person, for Confluence, Jira and Jira Service Management, as ticked here. Atlassian keeps one consent per person, so every product goes into that one consent.",
+  ],
+  intAbout_bitbucket: [
+    "כל אדם מחבר את חשבון ה-Bitbucket שלו: ה-PR שלו, המאגרים, קריאה, תגובות ואישור.",
+    "Each person connects their own Bitbucket account: their pull requests and repositories, reading, comments and approvals.",
+  ],
+  intAbout_microsoft365: [
+    "Outlook (דואר ויומן), OneDrive ו-Teams של כל אדם: חשבון אישי למשתמש פרטי, וחשבון עבודה בארגון דרך ה-tenant של הארגון.",
+    "Each person's Outlook (mail and calendar), OneDrive and Teams: a personal account in a personal space, and a work account in an organization, through its tenant.",
+  ],
+  intMs1: [
+    "הדרך המהירה: פותחים את Azure Cloud Shell (Bash) כמנהל, מדביקים את הסקריפט ומריצים. הוא יוצר את האפליקציה לחשבונות עבודה ואישיים, מוסיף את כתובות החזרה וההרשאות, ומדפיס Client ID וסוד.",
+    "The quick way: open Azure Cloud Shell (Bash) as an admin, paste the script and run it. It makes the app for work and personal accounts, adds the redirect addresses and permissions, and prints the Client ID and a secret.",
+  ],
+  intMs2: [
+    "או ידנית ב-**Microsoft Entra** > **App registrations** > **New registration**: בוחרים **Accounts in any organizational directory and personal Microsoft accounts**, ומוסיפים ב-**Web** את כתובות החזרה:",
+    "Or by hand in **Microsoft Entra** > **App registrations** > **New registration**: choose **Accounts in any organizational directory and personal Microsoft accounts**, and add these **Web** redirect addresses:",
+  ],
+  intMs3: ["ב-**API permissions** מוסיפים מ-**Microsoft Graph** את ההרשאות האלה (Delegated):", "In **API permissions**, add these **Microsoft Graph** permissions (Delegated):"],
+  intMs4: [
+    "ב-**Certificates & secrets** יוצרים סוד, ומעתיקים אותו ואת **Application (client) ID** לטופס שלמטה. סוד תקף עד 24 חודשים, וצריך לחדש אותו לפני שיפוג.",
+    "In **Certificates & secrets**, create a secret, and copy it and the **Application (client) ID** into the form below. A secret lasts up to 24 months; renew it before it expires.",
+  ],
+  intMsConsent: [
+    "בארגונים, מנהל Microsoft של כל ארגון מאשר פעם אחת את ההרשאות לכולם, מהכפתור שבעמוד כלי הקולבורציה של הארגון.",
+    "In organizations, each organization's Microsoft admin approves the permissions once for everyone, from the button on that organization's collaboration tools page.",
+  ],
+  intProducts: ["מוצרי Atlassian בחיבור", "Atlassian products in the connection"],
+  intProductsHint: [
+    "לכל מוצר שמסמנים צריך להוסיף את ההרשאות שלו באפליקציה ב-Atlassian (שלב 2). אחרי הוספת מוצר, מי שכבר מחובר צריך לחבר מחדש פעם אחת כדי לאשר אותו.",
+    "Each ticked product needs its permissions added to the app in Atlassian (step 2). After adding a product, people already connected reconnect once to approve it.",
+  ],
+  intBb1: [
+    "ב-Bitbucket נכנסים ל-workspace של הארגון, **Workspace settings** ואז **OAuth consumers**, ולוחצים **Add consumer**. נותנים שם (למשל SwarmForge).",
+    "In Bitbucket, open your workspace's **Workspace settings**, then **OAuth consumers**, and press **Add consumer**. Give it a name (for example SwarmForge).",
+  ],
+  intBb2: ["ב-**Callback URL** מדביקים את הכתובת הזו, ומסמנים **This is a private consumer**:", "Paste this as the **Callback URL**, and tick **This is a private consumer**:"],
+  intBb3: ["תחת **Permissions** מסמנים את ההרשאות האלה ושומרים:", "Under **Permissions**, tick these and save:"],
+  intBb4: ["פותחים את ה-consumer שנוצר ומעתיקים את **Key** ואת **Secret** לטופס שלמטה (Key הוא ה-Client ID).", "Open the new consumer and copy its **Key** and **Secret** into the form below (the Key is the Client ID)."],
   intClientId: ["Client ID", "Client ID"],
   intClientSecret: ["Client Secret", "Client secret"],
   intSigningSecret: ["Signing Secret", "Signing secret"],
@@ -343,6 +385,22 @@ export const SYSTEM_STRINGS = {
     "יוצרים פעם אחת אפליקציה של המערכת בשירות, ומעתיקים לכאן את הפרטים שלה.",
     "Create the system's app in the service once, and copy its details here.",
   ],
+  intQuickTitle: ["הדרך המהירה: יצירה בלחיצה אחת", "The quick way: create it in one click"],
+  intQuickSlack: [
+    "Slack ייפתח עם האפליקציה כבר מוגדרת: כתובת החזרה, ההרשאות של כל אדם, חידוש טוקנים{events}. בוחרים סביבת עבודה, לוחצים **Create**, ואז ב-**Basic Information** מעתיקים לכאן את **Client ID**, **Client Secret** ו-**Signing Secret**.",
+    "Slack opens with the app already set up: the redirect address, each person's permissions, token rotation{events}. Pick a workspace, press **Create**, then copy the **Client ID**, **Client Secret** and **Signing Secret** from **Basic Information** into the form below.",
+  ],
+  intQuickSlackEvents: [
+    " ועדכונים מיידיים. אחרי היצירה Slack יבקש לאשר פעם אחת את כתובת האירועים, ב-**Event Subscriptions**",
+    " and instant updates. After creating it, Slack asks once to verify the events address, in **Event Subscriptions**",
+  ],
+  intQuickSlackOpen: ["יצירת אפליקציית Slack", "Create the Slack app"],
+  intQuickPrivate: [
+    "הכתובת של המערכת פנימית, ולכן Slack לא יכול לשלוח אליה עדכונים מיידיים. אנשים עדיין מתחברים ועובדים עם Slack מאזור כלי הקולבורציה. כדי לקבל עדכונים מיידיים, צריך כתובת https שפתוחה מהאינטרנט.",
+    "The system's address is internal, so Slack can't send instant updates to it. People still connect and work with Slack from the collaboration area. For instant updates, the system needs an https address reachable from the internet.",
+  ],
+  intManifest: ["ההגדרה המלאה (manifest), להדבקה ידנית", "The full setup (manifest), to paste by hand"],
+  intStepByStep: ["או צעד אחר צעד", "Or step by step"],
   intSlack1: [
     "פותחים את דף האפליקציות של Slack, בוחרים **Create New App** ואז **From scratch**, נותנים שם (למשל SwarmForge) ובוחרים סביבת עבודה.",
     "Open Slack's apps page, choose **Create New App** then **From scratch**, give it a name (for example SwarmForge) and pick a workspace.",
@@ -372,8 +430,8 @@ export const SYSTEM_STRINGS = {
     "Open Atlassian's developer console and choose **Create** then **OAuth 2.0 integration**.",
   ],
   intAtl2: [
-    "ב-**Permissions** מוסיפים את **Confluence API** ואת **User identity API**, ומפעילים את ההרשאות האלה:",
-    "In **Permissions**, add **Confluence API** and **User identity API**, and turn on these scopes:",
+    "ב-**Permissions** מוסיפים את **User identity API** ואת ה-API של כל מוצר שמסומן למטה (**Confluence API**, **Jira API**, **Jira Service Management API**), ומפעילים את ההרשאות האלה:",
+    "In **Permissions**, add **User identity API** and the API of each product ticked below (**Confluence API**, **Jira API**, **Jira Service Management API**), and turn on these scopes:",
   ],
   intAtl3: [
     "ב-**Authorization**, ליד **OAuth 2.0 (3LO)**, מגדירים את כתובת ה-callback הזו:",

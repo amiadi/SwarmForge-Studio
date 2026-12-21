@@ -33,7 +33,19 @@ APP_FIELDS: dict[str, dict[str, str]] = {
         "client_id": "atlassian_client_id",
         "client_secret": "atlassian_client_secret",
     },
+    "bitbucket": {
+        "client_id": "bitbucket_client_id",
+        "client_secret": "bitbucket_client_secret",
+    },
+    "microsoft365": {
+        "client_id": "microsoft_client_id",
+        "client_secret": "microsoft_client_secret",
+    },
 }
+# The Atlassian products one Atlassian sign-in can cover. Atlassian keeps
+# one grant per app and person, and a new consent replaces the old one,
+# so the sign-in asks for every chosen product's permissions at once.
+ATLASSIAN_PRODUCTS = ("confluence", "jira", "jsm")
 # How often a process reads the admin's values again, so a change made
 # through another API replica takes effect without a restart.
 APP_REFRESH_SECONDS = 30
@@ -72,10 +84,37 @@ class IntegrationSettings(BaseSettings):
 
     atlassian_client_id: str | None = None
     atlassian_client_secret: str | None = None
+    # Which Atlassian products the Atlassian sign-in asks for (the app in
+    # Atlassian's developer console must have each one's permissions).
+    # Confluence alone by default, as before Jira was added; a system
+    # admin picks more on the Integrations page.
+    atlassian_products: list[str] = ["confluence"]
+
+    # Bitbucket Cloud: an OAuth consumer in a Bitbucket workspace's
+    # settings (Bitbucket doesn't use Atlassian's developer console).
+    bitbucket_client_id: str | None = None
+    bitbucket_client_secret: str | None = None
+
+    # Microsoft 365: the system's Entra app, for personal and work
+    # accounts (an org can use its own app instead, from its settings).
+    microsoft_client_id: str | None = None
+    microsoft_client_secret: str | None = None
+
+    # The "Collaboration tools" area's live stream (GET /v1/me/collab/stream):
+    # how often it looks for new updates in the database, and how often it
+    # asks services that can't push (Confluence) for recent activity.
+    collab_stream_poll_seconds: float = 3.0
+    collab_sync_seconds: float = 60.0
+    collab_stream_heartbeat_seconds: float = 15.0
 
     # Services turned off for everyone. A system admin sets this in the
     # admin area; SWARMFORGE_DISABLED_PROVIDERS='["slack"]' also works.
     disabled_providers: list[str] = []
+
+    @field_validator("atlassian_products")
+    @classmethod
+    def _products(cls, value: list[str]) -> list[str]:
+        return [p for p in ATLASSIAN_PRODUCTS if p in value]
 
     @field_validator("public_base_url", mode="before")
     @classmethod
@@ -165,6 +204,9 @@ async def refresh_integration_apps(force: bool = False) -> None:
             disabled.append(row.provider)
         if row.client_id:
             values[fields["client_id"]] = row.client_id
+        products = (row.options or {}).get("products") if row.provider == "confluence" else None
+        if isinstance(products, list):
+            values["atlassian_products"] = [p for p in products if p in ATLASSIAN_PRODUCTS]
         if row.encrypted_secrets:
             try:
                 stored = json.loads(decrypt_secret(row.encrypted_secrets))

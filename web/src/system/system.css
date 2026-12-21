@@ -231,6 +231,10 @@ input.switch:disabled { opacity: 0.5; }
 .app-logo { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; font-weight: 800; font-size: 17px; color: #fff; flex: none; }
 .app-logo.slack { background: #4a154b; }
 .app-logo.confluence { background: #1868db; }
+.app-logo.bitbucket { background: #2b5bd7; }
+.app-logo.microsoft365 { background: #0f6cbd; }
+.dlg fieldset { border: 0; padding: 0; margin: 0 0 12px; }
+.dlg fieldset legend { font-weight: 600; font-size: 13px; margin-bottom: 6px; }
 .app-card .tools { display: flex; flex-wrap: wrap; gap: 4px; }
 .app-card .tools code { background: var(--soft); border-radius: 6px; padding: 1px 6px; font-size: 12px; }
 .app-card .foot { display: flex; gap: 8px; align-items: center; margin-top: auto; flex-wrap: wrap; }
@@ -244,3 +248,9 @@ input.switch:disabled { opacity: 0.5; }
 }
 .system fieldset.points { border: 0; margin: 0 0 12px; }
 .system .mailpaths { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); margin-bottom: 16px; }
+/* Integrations: the one-click way to create a service's app, above the steps. */
+.quick { border: 1px solid var(--acc); border-radius: var(--r); background: var(--soft); padding: 12px 14px; margin-bottom: 14px; display: grid; gap: 8px; justify-items: start; }
+.quick h3 { font-size: 15px; }
+.quick p { margin: 0; }
+.quick details, .system details { width: 100%; }
+.system details > summary, .quick details > summary { cursor: pointer; font-weight: 600; font-size: 14px; margin: 4px 0 8px; }

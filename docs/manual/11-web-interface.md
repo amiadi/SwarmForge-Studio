@@ -370,6 +370,70 @@ For the three kinds that start a swarm, the form also picks the model
 key the runs use (the space's default when left empty). Tokens and
 secrets are stored encrypted and never shown again.
 
+## Collaboration tools
+
+**Collaboration tools** is a group of its own in the side menu. **All
+tools** shows every collaboration tool the system offers, in three
+groups: the ones the user connected, the ones they can connect (with
+**Connect** right on the card), and the ones a system admin hasn't set
+up yet. Each connected tool also gets its own entry in the menu.
+
+A tool's own screen is drawn to suit it: a reader for documents
+(Confluence), a conversation for chat (Slack). It has three panes: the
+tool's lists on the side (Confluence: **Recently updated** and
+**Spaces**, where a space opens its pages; Slack: **Channels**, **Direct
+messages** and **Search messages**), the items of the chosen list with a
+search box, and the item itself. A Confluence page shows its text, its
+details and its comments; a Slack channel or thread shows its messages
+with a box to write in at the bottom.
+
+What the user can do there follows the permissions they gave when they
+connected: **New page**, **Add to the end** and **Comment** in
+Confluence; **Send a message** and **Reply in thread** in Slack. If the
+connection wasn't given a permission, its buttons aren't shown and the
+screen says that connecting again lets the user grant it. Everything
+runs as the user, only when they press a button, and each change is
+written to the audit log (`collab.action`: the tool, the action and
+what it was on, never the text).
+
+**Updates** shows what changed for the user in the tool, live: Slack
+sends its updates the moment they happen (when Slack can reach the
+system's address), and for Confluence the screen asks every minute
+while it's open. **Open my personal area** opens the user's own place
+in the tool: their personal Confluence space (or Confluence's home when
+they have none) and their Slack workspace.
+
+**Jira** (with Jira Service Management) is a list of issues with their
+statuses: **Assigned to me**, **Reported by me**, **Recently viewed**,
+**Projects** (a project opens its issues), **Search (JQL)**, which takes
+plain words or a JQL query, and **My service requests**. An issue shows
+its description, details and comments; **New issue**, **Comment**,
+**Change status** (from the issue's own next statuses) and **Assign to
+me** act on it. **Bitbucket** lists the user's open pull requests and
+their repositories (a repository opens its open pull requests); a pull
+request shows its description, branches and comments, with **Comment**
+and **Approve**.
+
+**Outlook** has **Inbox** (with search), **Sent** and **Calendar: next
+two weeks**; a message shows its text and who it's from and to, with
+**Reply**, and **New message** and **New event** make new ones (sending
+mail asks first). **OneDrive** shows **My files** (with search; a folder
+opens its files), **Recent**, and **New text file**. **Teams** (work
+accounts only) shows the person's chats as conversations, with a box to
+write in.
+
+An organization's admin sees **Your organization's collaboration tools**
+at the bottom of **All tools**: which tools members may connect and use
+in the organization's space, and the organization's own Atlassian sites
+(one address per line), and for Microsoft 365 the organization's tenant,
+**Approve in Microsoft** for its Microsoft admin, and, optionally, its
+own Entra app. With sites set, a member's Atlassian connection
+is used on one of them; one that reaches none of them is told so. What
+agents may use stays in the tool policy.
+
+Tested against simulated answers only, not yet against the real
+Confluence, Jira, Bitbucket, Slack and Microsoft 365.
+
 ## Mail
 
 **Mail** holds the mailbox the space's agents send and read mail with

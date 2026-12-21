@@ -199,9 +199,7 @@ def test_a_zitadel_without_the_test_call_still_activates(fake, password_file, ca
     assert "can't send a test email" in capsys.readouterr().out
 
 
-def test_zitadel_v4_tests_through_the_call_that_takes_the_settings(
-    fake, password_file, capsys
-):
+def test_zitadel_v4_tests_through_the_call_that_takes_the_settings(fake, password_file, capsys):
     fake.test_by_id_unimplemented = True
     code = ensure_smtp.main(
         ["--gmail", "me@gmail.com", "--password-file", password_file, "--test-to", "t@x.org"]

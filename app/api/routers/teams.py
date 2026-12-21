@@ -42,9 +42,7 @@ async def _org_member(
     return await require_role("viewer")(request, user)
 
 
-async def _signed_in(
-    request: Request, user: AuthContext = Depends(_org_member)
-) -> AuthContext:
+async def _signed_in(request: Request, user: AuthContext = Depends(_org_member)) -> AuthContext:
     await reject_api_key(request, user, "change teams")
     return user
 

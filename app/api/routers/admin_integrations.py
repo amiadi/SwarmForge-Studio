@@ -18,8 +18,10 @@ migration 0020) wins over that.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 from datetime import datetime, timezone
+from typing import Any
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -33,16 +35,20 @@ from app.api.ratelimit import limit_api_requests
 from app.api.secrets import decrypt_secret, encrypt_secret
 from app.integrations.config import (
     APP_FIELDS,
+    ATLASSIAN_PRODUCTS,
     DEFAULT_PUBLIC_BASE_URL,
     admin_address,
     environment_settings,
     get_integration_settings,
     refresh_integration_apps,
 )
-from app.integrations.confluence import SCOPES as CONFLUENCE_SCOPES
+from app.integrations.confluence import PRODUCT_NAMES, scopes_for
+from app.integrations.microsoft import setup_script as microsoft_setup
 from app.integrations.models import IntegrationApp, IntegrationSettingsRow, UserConnection
 from app.integrations.registry import PROVIDER_CLASSES
 from app.integrations.slack import USER_SCOPES as SLACK_SCOPES
+from app.integrations.slack import app_manifest as slack_manifest
+from app.integrations.slack import new_app_link as slack_new_app_link
 from app.security.audit import audit_user_action
 
 router = APIRouter(
@@ -53,7 +59,14 @@ router = APIRouter(
 _system_admin = require_system_admin()
 
 # The permissions each service's app must grant, for the setup guide.
-SCOPES: dict[str, tuple[str, ...]] = {"slack": SLACK_SCOPES, "confluence": CONFLUENCE_SCOPES}
+SCOPES: dict[str, tuple[str, ...]] = {"slack": SLACK_SCOPES}
+
+
+def _scopes(provider: str) -> list[str]:
+    if provider == "confluence":
+        return list(scopes_for(get_integration_settings().atlassian_products))
+    cls = PROVIDER_CLASSES.get(provider)
+    return list(SCOPES.get(provider) or getattr(cls, "app_scopes", ()) or ())
 
 
 class IntegrationAppRead(BaseModel):
@@ -76,6 +89,22 @@ class IntegrationAppRead(BaseModel):
     tools: list[str]
     # The permissions the service's app must grant (Slack: user token scopes).
     scopes: list[str]
+    # Atlassian only: the products its one sign-in covers, and all it can.
+    products: list[str] | None = None
+    product_choices: list[dict[str, str]] | None = None
+    # Opens the service's "create an app" with everything filled in, where
+    # the service offers that (Slack's app manifests), and the same
+    # settings to paste by hand.
+    create_app_url: str | None = None
+    manifest: dict | None = None
+    # A script that makes the service's app (Microsoft: Azure's CLI).
+    setup_script: str | None = None
+    # More redirect addresses to register (Microsoft: the page an org's
+    # admin comes back to after approving).
+    extra_redirect_uris: list[str] = []
+    # Whether the service can reach this system's address from the
+    # internet (needed for pushed events); False for a private address.
+    public_address: bool = True
     connected_users: int
     updated_by: str | None
     updated_at: datetime | None
@@ -89,6 +118,8 @@ class IntegrationAppUpdate(BaseModel):
     # Left out or null: keep the stored one. "" clears it.
     client_secret: str | None = Field(default=None, max_length=1000)
     signing_secret: str | None = Field(default=None, max_length=1000)
+    # Atlassian only: which products the sign-in asks for. Left out: keep.
+    products: list[str] | None = Field(default=None, max_length=10)
 
 
 class AddressRead(BaseModel):
@@ -116,6 +147,32 @@ class AddressUpdate(BaseModel):
     # Null or "": forget what was set here, so the environment's applies.
     public_base_url: str | None = Field(default=None, max_length=500)
     return_origins: list[str] = Field(default_factory=list, max_length=20)
+
+
+def consent_return(settings: Any) -> str:
+    """Where Microsoft sends an org's admin back after they approve the
+    permissions: the collaboration area, which says so."""
+    return f"{settings.public_base_url.rstrip('/')}/app/collab"
+
+
+_PRIVATE_SUFFIXES = (".internal", ".local", ".lan", ".home", ".corp", ".localdomain", ".test")
+
+
+def is_public_address(base_url: str) -> bool:
+    """Whether a service on the internet could plausibly call this
+    address: https, and not localhost, a private IP or an internal-only
+    name. A guess from the name alone; nothing is looked up."""
+    parts = urlsplit(base_url)
+    host = (parts.hostname or "").lower()
+    if parts.scheme != "https" or not host or "." not in host:
+        return False
+    if host == "localhost" or host.endswith(_PRIVATE_SUFFIXES):
+        return False
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return True
+    return address.is_global
 
 
 def _origin_or_422(value: str, what: str) -> str:
@@ -193,6 +250,11 @@ async def _read(session: AsyncSession, provider: str) -> IntegrationAppRead:
     admin_set = row is not None and bool(row.client_id or stored)
     source = "admin" if admin_set else "environment" if env_values.get("client_id") else "none"
     provider_obj = cls(effective)
+    public = is_public_address(effective.public_base_url)
+    manifest = None
+    if provider == "slack":
+        events = f"{effective.public_base_url.rstrip('/')}/v1/integrations/slack/events"
+        manifest = slack_manifest(effective.redirect_uri(provider), events if public else None)
     connected = await session.scalar(
         select(func.count()).select_from(UserConnection).where(UserConnection.provider == provider)
     )
@@ -213,7 +275,20 @@ async def _read(session: AsyncSession, provider: str) -> IntegrationAppRead:
         if provider == "slack"
         else None,
         tools=list(cls.tool_names),
-        scopes=list(SCOPES.get(provider, ())),
+        scopes=_scopes(provider),
+        products=list(effective.atlassian_products) if provider == "confluence" else None,
+        product_choices=[{"id": p, "name": PRODUCT_NAMES[p]} for p in ATLASSIAN_PRODUCTS]
+        if provider == "confluence"
+        else None,
+        create_app_url=slack_new_app_link(manifest) if manifest else None,
+        setup_script=microsoft_setup(
+            [effective.redirect_uri(provider), consent_return(effective)], org_only=False
+        )
+        if provider == "microsoft365"
+        else None,
+        extra_redirect_uris=[consent_return(effective)] if provider == "microsoft365" else [],
+        manifest=manifest,
+        public_address=public,
         connected_users=int(connected or 0),
         updated_by=row.updated_by if row is not None else None,
         updated_at=row.updated_at if row is not None else None,
@@ -312,6 +387,12 @@ async def set_integration_app(
         session.add(row)
     row.enabled = body.enabled
     row.client_id = client_id
+    if body.products is not None and provider == "confluence":
+        products = [p for p in ATLASSIAN_PRODUCTS if p in body.products]
+        if not products:
+            raise HTTPException(status_code=422, detail="pick at least one Atlassian product")
+        row.options = {**(row.options or {}), "products": products}
+        changed.append("products")
     row.encrypted_secrets = encrypt_secret(json.dumps(secrets)) if secrets else None
     row.updated_by = user.user_id
     row.updated_at = now

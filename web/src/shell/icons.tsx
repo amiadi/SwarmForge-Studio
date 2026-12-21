@@ -29,6 +29,15 @@ const PATHS = {
   rewind: "M11 6l-7 6 7 6zM20 6l-7 6 7 6z",
   stop: "M6 6h12v12H6z",
   cpu: "M7 7h10v10H7zM9 3v4M15 3v4M9 17v4M15 17v4M3 9h4M3 15h4M17 9h4M17 15h4",
+  grid: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
+  book: "M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2zM4 5v16M8 7h7",
+  chat: "M4 5h16v11H9l-5 4z",
+  inbox: "M3 13l3-8h12l3 8v6H3zM3 13h5l1 2h6l1-2h5",
+  folder: "M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z",
+  calendar: "M4 6h16v14H4zM4 10h16M8 3v5M16 3v5",
+  code: "M8 8l-4 4 4 4M16 8l4 4-4 4M13 6l-2 12",
+  ticket: "M4 7h16v3a2 2 0 0 0 0 4v3H4v-3a2 2 0 0 0 0-4zM10 7v10",
+  send: "M4 12l16-8-6 16-3-7z",
   external: "M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5",
 };
 

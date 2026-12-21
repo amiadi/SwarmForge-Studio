@@ -11,7 +11,7 @@ import type { IntegrationUpdate, Provider, UserConnection } from "../lib/types";
 import { ErrorNote, Loading, PageHead } from "./common";
 import { OrgConnections } from "./OrgConnections";
 
-function ReturnFromConnect() {
+export function ReturnFromConnect() {
   const { t } = useI18n();
   const client = useQueryClient();
   const [params, setParams] = useSearchParams();
@@ -24,6 +24,7 @@ function ReturnFromConnect() {
     onSuccess: () => {
       client.invalidateQueries({ queryKey: ["integrations"] });
       client.invalidateQueries({ queryKey: ["providers"] });
+      client.invalidateQueries({ queryKey: ["collab"] });
       done();
     },
   });
@@ -84,6 +85,7 @@ function Mine() {
   const refresh = () => {
     client.invalidateQueries({ queryKey: ["integrations"] });
     client.invalidateQueries({ queryKey: ["providers"] });
+    client.invalidateQueries({ queryKey: ["collab"] });
   };
   const disconnect = useMutation({
     mutationFn: (id: string) => api<void>(`/v1/me/integrations/${id}`, { method: "DELETE" }),
