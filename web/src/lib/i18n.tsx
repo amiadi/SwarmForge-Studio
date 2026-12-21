@@ -921,6 +921,14 @@ export const S = {
   idpAdvanced: ["הגדרות מתקדמות", "Advanced settings"],
   idpObjectClasses: ["סוגי אובייקט של משתמשים", "User object classes"],
   idpAttrId: ["מזהה קבוע", "Stable id"],
+  idpAttrIdHint: [
+    "מאפיין טקסט שלא משתנה לאדם, כמו sAMAccountName או userPrincipalName (ב-OpenLDAP: entryUUID). לא objectGUID: שירות הכניסה לא מצליח לשמור אותו אצל חלק מהאנשים.",
+    "A text attribute that stays the same for a person, such as sAMAccountName or userPrincipalName (OpenLDAP: entryUUID). Not objectGUID: the sign-in service can't store it for some people.",
+  ],
+  idpBinaryId: [
+    "המזהה של הספריה הזו הוא {attr}, שמכיל בתים ולא טקסט, ולכן חלק מהאנשים לא יצליחו להיכנס. הוסיפו את הספריה מחדש עם sAMAccountName כמזהה, ואז מחקו את זו.",
+    "This directory's id is {attr}, which holds bytes, not text, so some people can't sign in. Add the directory again with sAMAccountName as the id, then remove this one.",
+  ],
   idpAttrUsername: ["שם משתמש", "User name"],
   idpAttrEmail: ["דואר", "Email"],
   idpAttrFirst: ["שם פרטי", "First name"],

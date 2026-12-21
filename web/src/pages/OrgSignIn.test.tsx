@@ -74,6 +74,17 @@ describe("sign-in page", () => {
     expect(screen.getByText("ldaps://dc1.acme.example:636 · DC=acme,DC=example")).toBeInTheDocument();
   });
 
+  it("warns about a directory whose id holds bytes", async () => {
+    const OLD = { ...AD, details: { ...AD.details, id_attribute: "objectGUID", id_attribute_binary: true } };
+    mockApi({ ...SIGNED_IN, "/v1/org/identity": { ...IDENTITY, providers: [OLD] } });
+    renderAt("/sign-in");
+    expect(await screen.findByText(/This directory's id is objectGUID/)).toBeInTheDocument();
+  });
+
+  it("uses a text id attribute for a new directory", () => {
+    expect(toLdapBody({ ...EMPTY_LDAP, name: "AD", servers: "ldaps://a:636" }).id_attribute).toBe("sAMAccountName");
+  });
+
   it("says when an OIDC provider inside the network isn't allowed yet", async () => {
     const KC = { ...AD, id: "idp-2", name: "Acme Keycloak", kind: "oidc", details: { issuer: "https://sso.acme.example/realms/acme" } };
     mockApi({

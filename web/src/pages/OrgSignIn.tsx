@@ -68,6 +68,9 @@ function ProviderRow({ provider, onChanged }: { provider: OrgIdentityProvider; o
           {providerSummary(provider)}
         </small>
         <small>{provider.auto_create_users ? t("idpAutoCreateOn") : t("idpAutoCreateOff")}</small>
+        {isLdap && d.id_attribute_binary === true && (
+          <small className="bad">{t("idpBinaryId", { attr: String(d.id_attribute ?? "") })}</small>
+        )}
         {spEntityId && (
           <>
             <small className="muted">{t("idpSamlRegister")}</small>

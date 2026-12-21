@@ -225,6 +225,11 @@ class FakeZitadel:
                 return httpx.Response(404, json={"message": "no idp"})
             if "ldap" in body:
                 user = self.directory.get(body["ldap"]["username"])
+                if body["ldap"]["username"] == "zero-guid":
+                    # What Zitadel answers when a person's objectGUID has a
+                    # byte 0 and Postgres refuses the JSON event.
+                    refused = "ERROR: unsupported Unicode escape sequence (SQLSTATE 22P05)"
+                    return httpx.Response(500, json={"message": refused})
                 if not user or user[0] != body["ldap"]["password"]:
                     failed = "Errors.User.ExternalIDP.LoginFailed"
                     return httpx.Response(412, json={"message": failed})
@@ -360,6 +365,50 @@ def test_ldap_settings_are_checked(change, message):
         setattr(ldap, key, value)
     with pytest.raises(ValueError, match=message):
         ldap.validate()
+
+
+@pytest.mark.asyncio
+async def test_ldap_uses_a_text_id_by_default(identity, fake):
+    await identity.add_ldap(_ldap())
+    body = next(b for m, p, b in fake.calls if p == "/management/v1/idps/ldap")
+    assert body["attributes"]["idAttribute"] == "sAMAccountName"
+    [provider] = await identity.providers()
+    assert provider["details"]["id_attribute"] == "sAMAccountName"
+    assert provider["details"]["id_attribute_binary"] is False
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"id_attribute": "objectGUID"},
+        {"id_attribute": "objectSid"},
+        {"id_attribute": "userCertificate;binary"},
+        {"display_name_attribute": "thumbnailPhoto"},
+    ],
+)
+def test_binary_ldap_attributes_are_refused(change):
+    ldap = _ldap()
+    for key, value in change.items():
+        setattr(ldap, key, value)
+    with pytest.raises(ValueError, match="holds bytes, not text"):
+        ldap.validate()
+
+
+@pytest.mark.asyncio
+async def test_an_older_provider_with_a_binary_id_is_flagged(identity, fake):
+    idp_id = await identity.add_ldap(_ldap())
+    fake.idps[idp_id]["config"]["ldap"]["attributes"]["idAttribute"] = "objectGUID"
+    [provider] = await identity.providers()
+    assert provider["details"]["id_attribute"] == "objectGUID"
+    assert provider["details"]["id_attribute_binary"] is True
+
+
+@pytest.mark.asyncio
+async def test_ldap_test_names_a_refused_binary_attribute(identity, fake):
+    idp_id = await identity.add_ldap(_ldap())
+    result = await identity.test_ldap(idp_id, "zero-guid", "any")
+    assert result["ok"] is False
+    assert "text id attribute such as sAMAccountName" in result["reason"]
 
 
 @pytest.mark.parametrize(
@@ -703,6 +752,9 @@ async def test_bad_ldap_names_are_422(api_client, backend):
     assert resp.status_code == 422
     body = {**LDAP_BODY, "surprise": 1}
     assert (await api_client.post("/v1/org/identity/providers/ldap", json=body)).status_code == 422
+    body = {**LDAP_BODY, "id_attribute": "objectGUID"}
+    resp = await api_client.post("/v1/org/identity/providers/ldap", json=body)
+    assert resp.status_code == 422 and "holds bytes" in json.dumps(resp.json())
 
 
 @pytest.mark.asyncio

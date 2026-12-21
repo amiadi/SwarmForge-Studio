@@ -49,7 +49,7 @@ export const EMPTY_LDAP: LdapForm = {
   user_object_classes: "user",
   root_ca_pem: "",
   auto_create_users: true,
-  id_attribute: "objectGUID",
+  id_attribute: "sAMAccountName",
   first_name_attribute: "givenName",
   last_name_attribute: "sn",
   display_name_attribute: "displayName",
@@ -245,7 +245,7 @@ export function AddLdap({ onAdded, bare, initial }: { onAdded: (p: OrgIdentityPr
               ["display_name_attribute", "idpAttrDisplay"],
             ] as const
           ).map(([key, label]) => (
-            <Field key={key} id={`l-${key}`} label={t(label)}>
+            <Field key={key} id={`l-${key}`} label={t(label)} hint={key === "id_attribute" ? t("idpAttrIdHint") : undefined}>
               <input id={`l-${key}`} className="in ltr" dir="ltr" required maxLength={100} value={form[key]} onChange={(e) => set({ [key]: e.target.value })} />
             </Field>
           ))}
