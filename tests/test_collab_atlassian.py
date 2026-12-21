@@ -87,7 +87,7 @@ def test_the_sign_in_asks_for_every_chosen_product():
 async def test_connect_url_carries_jira_scopes_when_turned_on(api_client, jira_on):
     resp = await api_client.post("/v1/me/integrations/confluence/connect")
     scope = parse_qs(urlsplit(resp.json()["authorize_url"]).query)["scope"][0].split()
-    assert "read:jira-work" in scope and "write:confluence-content" in scope
+    assert "read:jira-work" in scope and "write:page:confluence" in scope
 
 
 async def test_the_site_with_most_products_is_used(api_client, fake_services, jira_on):

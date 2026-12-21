@@ -54,6 +54,15 @@ class WorkspaceError(Exception):
         detail = _service_message(response)
         code = response.status_code
         if code == 401:
+            if "scope does not match" in detail.lower():
+                # Atlassian's answer when the connection wasn't granted the
+                # permission this call needs (e.g. made before it was
+                # asked for), not when it expired.
+                return cls(
+                    409,
+                    f"{service} needs a permission this connection wasn't given; "
+                    "reconnect it to grant it",
+                )
             return cls(409, f"{service} no longer accepts this connection; reconnect it")
         if code == 403:
             return cls(403, f"{service} refused: {detail or 'not allowed for this account'}")

@@ -24,7 +24,7 @@ const GUIDES: Record<string, { console: string; steps: Key[] }> = {
   },
   confluence: {
     console: "https://developer.atlassian.com/console/myapps/",
-    steps: ["intAtl1", "intAtl2", "intAtl3", "intAtl4", "intAtl5"],
+    steps: ["intAtl1", "intAtl2", "intAtl2b", "intAtl3", "intAtl4", "intAtl5"],
   },
   bitbucket: {
     console: "https://bitbucket.org/account/workspaces/",

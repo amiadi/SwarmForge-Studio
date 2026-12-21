@@ -112,7 +112,18 @@ the system admin ticks on the Integrations page: Confluence, Jira and
 Jira Service Management. Atlassian keeps one consent per app and person,
 and a new consent replaces the old one, so the one sign-in asks for
 every ticked product's permissions; the Atlassian app needs those
-products' APIs added under Permissions. Its callback address stays
+products' APIs added under Permissions. Confluence's pages, spaces and
+comments go through Atlassian's v2 API, which takes only granular
+scopes (`read:page:confluence`, `read:space:confluence`,
+`read:comment:confluence`, `write:page:confluence`,
+`write:comment:confluence`, `read:user:confluence`, on the Confluence
+API's **Granular scopes** tab), and search through CQL with the classic
+`search:confluence` (**Classic scopes** tab); the Integrations page
+lists them all to copy. A connection made before these were asked for
+(SwarmForge before this change asked for `read:confluence-content.all`
+and the like, which Atlassian's removed v1 endpoints used) keeps search
+but can't open pages or list spaces: its owner connects again once, after
+the admin has turned the new scopes on in the Atlassian app. Its callback address stays
 `/v1/integrations/confluence/callback`, the one registered before Jira
 was added. Confluence alone is ticked until an admin adds more
 (`SWARMFORGE_ATLASSIAN_PRODUCTS='["confluence","jira","jsm"]'` also

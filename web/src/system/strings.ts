@@ -433,6 +433,10 @@ export const SYSTEM_STRINGS = {
     "ב-**Permissions** מוסיפים את **User identity API** ואת ה-API של כל מוצר שמסומן למטה (**Confluence API**, **Jira API**, **Jira Service Management API**), ומפעילים את ההרשאות האלה:",
     "In **Permissions**, add **User identity API** and the API of each product ticked below (**Confluence API**, **Jira API**, **Jira Service Management API**), and turn on these scopes:",
   ],
+  intAtl2b: [
+    "ב-**Confluence API** ההרשאה search:confluence נמצאת בלשונית **Classic scopes**, וכל השאר, כמו read:page:confluence, בלשונית **Granular scopes**. אחרי שמוסיפים הרשאות, כל מי שכבר התחבר צריך להתחבר שוב פעם אחת.",
+    "In **Confluence API**, search:confluence is on the **Classic scopes** tab, and all the others, such as read:page:confluence, are on the **Granular scopes** tab. After adding scopes, everyone who already connected has to connect again once.",
+  ],
   intAtl3: [
     "ב-**Authorization**, ליד **OAuth 2.0 (3LO)**, מגדירים את כתובת ה-callback הזו:",
     "In **Authorization**, next to **OAuth 2.0 (3LO)**, set this callback URL:",

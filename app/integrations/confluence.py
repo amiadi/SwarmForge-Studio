@@ -3,7 +3,12 @@ OAuth 2.0 (3LO) authorization-code flow.
 
 Every call goes through `https://api.atlassian.com/ex/confluence/{cloud_id}`
 with the user's own access token, so the agent sees and edits exactly
-what the user can in Confluence. Atlassian access tokens last about an
+what the user can in Confluence. Pages, spaces and comments use the v2
+REST API (`/wiki/api/v2`), whose endpoints take only Atlassian's granular
+scopes; Atlassian removed the v1 ones (`/wiki/rest/api/space` answers
+410, `/wiki/rest/api/content/{id}` refuses classic scopes). Search stays
+on v1 CQL (`/wiki/rest/api/search`), still current with the classic
+`search:confluence`. Atlassian access tokens last about an
 hour; `offline_access` gets a rotating refresh token that
 app/integrations/service.py uses to keep the connection alive.
 
@@ -17,7 +22,7 @@ import html
 import json
 import re
 from datetime import datetime, timedelta, timezone
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from app.integrations import http, jira, workspace
 from app.integrations.base import (
@@ -52,15 +57,20 @@ ATLASSIAN_AUTHORIZE_URL = "https://auth.atlassian.com/authorize"
 ATLASSIAN_TOKEN_URL = "https://auth.atlassian.com/oauth/token"
 ATLASSIAN_API_BASE = "https://api.atlassian.com"
 
-SCOPES = (
-    "read:confluence-content.all",
-    "read:confluence-space.summary",
-    "search:confluence",
-    "write:confluence-content",
-    "read:me",
-    "offline_access",
-)
-CONFLUENCE_ONLY = SCOPES[:4]
+# What each call needs, from Atlassian's OpenAPI specs: v2 pages
+# `read:page:confluence` / `write:page:confluence`, v2 spaces
+# `read:space:confluence`, v2 footer comments `read:comment:confluence` /
+# `write:comment:confluence`, v2 users-bulk `read:user:confluence`, and
+# v1 CQL search the classic `search:confluence`.
+_SEARCH = "search:confluence"
+_READ = "read:page:confluence"
+_SPACES = "read:space:confluence"
+_COMMENTS = "read:comment:confluence"
+_WRITE = "write:page:confluence"
+_COMMENT = "write:comment:confluence"
+_USERS = "read:user:confluence"
+CONFLUENCE_ONLY = (_SEARCH, _READ, _SPACES, _COMMENTS, _WRITE, _COMMENT, _USERS)
+SCOPES = (*CONFLUENCE_ONLY, "read:me", "offline_access")
 COMMON_SCOPES = ("read:me", "offline_access")
 PRODUCT_SCOPES: dict[str, tuple[str, ...]] = {
     "confluence": CONFLUENCE_ONLY,
@@ -156,10 +166,19 @@ def _cql_text(query: str) -> str:
     return "text ~ " + _cql_quote(query)
 
 
-_READ = "read:confluence-content.all"
-_SEARCH = "search:confluence"
-_SPACES = "read:confluence-space.summary"
-_WRITE = "write:confluence-content"
+def _next_cursor(body: dict) -> str | None:
+    """The v2 API's next page: the `cursor` in `_links.next`."""
+    link = (body.get("_links") or {}).get("next")
+    if not link:
+        return None
+    found = parse_qs(urlsplit(str(link)).query).get("cursor")
+    return found[0] if found else None
+
+
+def _storage(value: str) -> dict:
+    return {"representation": "storage", "value": value}
+
+
 _PAGE_SIZE = 25
 _TEXT = FieldSpec("text", ("טקסט", "Text"), kind="textarea", required=True)
 
@@ -184,7 +203,7 @@ WORKSPACE = WorkspaceSpec(
             ("דף חדש", "New page"),
             on="collection",
             applies_to=("recent", "spaces", "pages"),
-            needs=(_WRITE,),
+            needs=(_SPACES, _WRITE),
             fields=(
                 FieldSpec(
                     "space",
@@ -211,7 +230,7 @@ WORKSPACE = WorkspaceSpec(
             ("תגובה", "Comment"),
             on="item",
             applies_to=("page",),
-            needs=(_WRITE,),
+            needs=(_COMMENT,),
             fields=(_TEXT,),
         ),
     ),
@@ -394,9 +413,7 @@ class ConfluenceProvider(IntegrationProvider):
 
         def get_page(args: dict) -> str:
             body = call(
-                "GET",
-                f"/rest/api/content/{args['page_id']}",
-                params={"expand": "body.storage,version,space"},
+                "GET", f"/api/v2/pages/{args['page_id']}", params={"body-format": "storage"}
             )
             storage = ((body.get("body") or {}).get("storage") or {}).get("value", "")
             return truncate(
@@ -404,48 +421,49 @@ class ConfluenceProvider(IntegrationProvider):
                     {
                         "id": body.get("id"),
                         "title": body.get("title"),
-                        "space": (body.get("space") or {}).get("key"),
+                        "space_id": body.get("spaceId"),
                         "version": (body.get("version") or {}).get("number"),
                         "text": html.unescape(_TAG_RE.sub(" ", storage)).strip(),
                     }
                 )
             )
 
+        def space_id(key: str) -> str:
+            found = call("GET", "/api/v2/spaces", params={"keys": key, "limit": 1})
+            results = found.get("results") or []
+            if not results or not results[0].get("id"):
+                raise ValueError(f"no Confluence space with the key {key!r}")
+            return str(results[0]["id"])
+
         def create_page(args: dict) -> str:
             payload: dict = {
-                "type": "page",
+                "spaceId": space_id(args["space_key"]),
+                "status": "current",
                 "title": args["title"],
-                "space": {"key": args["space_key"]},
-                "body": {
-                    "storage": {"value": _storage_body(args["body"]), "representation": "storage"}
-                },
+                "body": _storage(_storage_body(args["body"])),
             }
             if args.get("parent_id"):
-                payload["ancestors"] = [{"id": args["parent_id"]}]
-            body = call("POST", "/rest/api/content", json=payload)
+                payload["parentId"] = str(args["parent_id"])
+            body = call("POST", "/api/v2/pages", json=payload)
             return json.dumps({"id": body.get("id"), "title": body.get("title")})
 
         def update_page(args: dict) -> str:
-            current = call(
-                "GET", f"/rest/api/content/{args['page_id']}", params={"expand": "version"}
-            )
+            current = call("GET", f"/api/v2/pages/{args['page_id']}")
             payload = {
-                "id": args["page_id"],
-                "type": "page",
+                "id": str(args["page_id"]),
+                "status": "current",
                 "title": args.get("title") or current.get("title"),
                 "version": {"number": int((current.get("version") or {}).get("number", 0)) + 1},
-                "body": {
-                    "storage": {"value": _storage_body(args["body"]), "representation": "storage"}
-                },
+                "body": _storage(_storage_body(args["body"])),
             }
-            body = call("PUT", f"/rest/api/content/{args['page_id']}", json=payload)
+            body = call("PUT", f"/api/v2/pages/{args['page_id']}", json=payload)
             return json.dumps(
                 {"id": body.get("id"), "version": (body.get("version") or {}).get("number")}
             )
 
         def list_spaces(args: dict) -> str:
             body = call(
-                "GET", "/rest/api/space", params={"limit": min(int(args.get("limit", 25)), 100)}
+                "GET", "/api/v2/spaces", params={"limit": min(int(args.get("limit", 25)), 100)}
             )
             spaces = [{"key": s.get("key"), "name": s.get("name")} for s in body.get("results", [])]
             return truncate(json.dumps(spaces))
@@ -599,15 +617,11 @@ class ConfluenceProvider(IntegrationProvider):
         query: str | None,
         cursor: str | None,
     ) -> Listing:
-        start = int(cursor) if cursor and cursor.isdigit() else 0
         if collection == "spaces":
-            body = await self._call(
-                access_token,
-                account,
-                "GET",
-                "/rest/api/space",
-                params={"limit": _PAGE_SIZE, "start": start, "status": "current"},
-            )
+            params: dict = {"limit": _PAGE_SIZE, "status": "current"}
+            if cursor:
+                params["cursor"] = cursor
+            body = await self._call(access_token, account, "GET", "/api/v2/spaces", params=params)
             web = self._web_base(account, body)
             results = body.get("results") or []
             items = [
@@ -622,9 +636,9 @@ class ConfluenceProvider(IntegrationProvider):
                 for s in results
                 if s.get("key")
             ]
-            more = bool((body.get("_links") or {}).get("next"))
-            return Listing(items, str(start + len(results)) if more else None)
+            return Listing(items, _next_cursor(body))
 
+        start = int(cursor) if cursor and cursor.isdigit() else 0
         clauses = ["type in (page, blogpost)"]
         if collection == "pages":
             if not parent:
@@ -674,6 +688,37 @@ class ConfluenceProvider(IntegrationProvider):
         )
         return Listing(items, str(start + len(results)) if more and results else None)
 
+    async def _names(
+        self, access_token: str, account: ConnectedAccount, account_ids: list[str]
+    ) -> dict[str, str]:
+        """Display names for Atlassian account ids; empty if Confluence
+        won't say (a connection without `read:user:confluence`)."""
+        ids = sorted({i for i in account_ids if i})
+        if not ids:
+            return {}
+        try:
+            body = await self._call(
+                access_token, account, "POST", "/api/v2/users-bulk", json={"accountIds": ids}
+            )
+        except WorkspaceError:
+            return {}
+        return {
+            str(u.get("accountId")): str(u.get("displayName") or u.get("publicName") or "")
+            for u in body.get("results") or []
+            if u.get("accountId")
+        }
+
+    async def _space_name(
+        self, access_token: str, account: ConnectedAccount, space_id: str | None
+    ) -> str:
+        if not space_id:
+            return ""
+        try:
+            space = await self._call(access_token, account, "GET", f"/api/v2/spaces/{space_id}")
+        except WorkspaceError:
+            return ""
+        return str(space.get("name") or space.get("key") or "")
+
     async def get_item(
         self, access_token: str, account: ConnectedAccount, kind: str, item_id: str
     ) -> ItemDetail:
@@ -683,37 +728,47 @@ class ConfluenceProvider(IntegrationProvider):
             access_token,
             account,
             "GET",
-            f"/rest/api/content/{item_id}",
-            params={"expand": "body.view,version,space,history.lastUpdated,history.createdBy"},
+            f"/api/v2/pages/{item_id}",
+            params={"body-format": "view"},
         )
         web = self._web_base(account, body)
         version = body.get("version") or {}
-        history = body.get("history") or {}
-        updated = history.get("lastUpdated") or {}
-        facts = [
-            ("space", str((body.get("space") or {}).get("name") or "")),
-            ("version", str(version.get("number") or "")),
-            ("created_by", str((history.get("createdBy") or {}).get("displayName") or "")),
-            ("updated_by", str((updated.get("by") or {}).get("displayName") or "")),
-            ("updated_at", str(updated.get("when") or version.get("when") or "")),
-        ]
-        comments_body = await self._call(
+        try:
+            comments_body = await self._call(
+                access_token,
+                account,
+                "GET",
+                f"/api/v2/pages/{item_id}/footer-comments",
+                params={"body-format": "storage", "limit": 50},
+            )
+        except WorkspaceError as exc:
+            # The page itself was readable: a connection made before
+            # comments were asked for still shows it, without comments.
+            if exc.status not in (403, 409):
+                raise
+            comments_body = {}
+        raw_comments = comments_body.get("results") or []
+        names = await self._names(
             access_token,
             account,
-            "GET",
-            f"/rest/api/content/{item_id}/child/comment",
-            params={"expand": "body.view,history", "limit": 50, "depth": "all"},
+            [str(body.get("authorId") or ""), str(version.get("authorId") or "")]
+            + [str((c.get("version") or {}).get("authorId") or "") for c in raw_comments],
         )
+        facts = [
+            ("space", await self._space_name(access_token, account, body.get("spaceId"))),
+            ("version", str(version.get("number") or "")),
+            ("created_by", names.get(str(body.get("authorId") or ""), "")),
+            ("updated_by", names.get(str(version.get("authorId") or ""), "")),
+            ("updated_at", str(version.get("createdAt") or "")),
+        ]
         comments = [
             Comment(
                 id=str(c.get("id")),
-                author=str(
-                    ((c.get("history") or {}).get("createdBy") or {}).get("displayName") or ""
-                ),
-                at=(c.get("history") or {}).get("createdDate"),
-                body=html_to_markdown(((c.get("body") or {}).get("view") or {}).get("value")),
+                author=names.get(str((c.get("version") or {}).get("authorId") or ""), ""),
+                at=(c.get("version") or {}).get("createdAt"),
+                body=html_to_markdown(((c.get("body") or {}).get("storage") or {}).get("value")),
             )
-            for c in comments_body.get("results") or []
+            for c in raw_comments
         ]
         return ItemDetail(
             id=str(body.get("id") or item_id),
@@ -738,21 +793,22 @@ class ConfluenceProvider(IntegrationProvider):
             if not space:
                 raise WorkspaceError(400, "'space' is required")
             title, text = require(values, "title", "body")
+            found = await self._call(
+                access_token, account, "GET", "/api/v2/spaces", params={"keys": space, "limit": 1}
+            )
+            results = found.get("results") or []
+            if not results or not results[0].get("id"):
+                raise WorkspaceError(404, f"Confluence has no space {space!r} visible to you")
             body = await self._call(
                 access_token,
                 account,
                 "POST",
-                "/rest/api/content",
+                "/api/v2/pages",
                 json={
-                    "type": "page",
+                    "spaceId": str(results[0]["id"]),
+                    "status": "current",
                     "title": title,
-                    "space": {"key": space},
-                    "body": {
-                        "storage": {
-                            "value": text_to_html_paragraphs(text),
-                            "representation": "storage",
-                        }
-                    },
+                    "body": _storage(text_to_html_paragraphs(text)),
                 },
             )
             return ActionResult(
@@ -769,26 +825,21 @@ class ConfluenceProvider(IntegrationProvider):
                 access_token,
                 account,
                 "GET",
-                f"/rest/api/content/{target}",
-                params={"expand": "body.storage,version"},
+                f"/api/v2/pages/{target}",
+                params={"body-format": "storage"},
             )
             storage = ((current.get("body") or {}).get("storage") or {}).get("value", "")
             await self._call(
                 access_token,
                 account,
                 "PUT",
-                f"/rest/api/content/{target}",
+                f"/api/v2/pages/{target}",
                 json={
                     "id": target,
-                    "type": current.get("type") or "page",
+                    "status": current.get("status") or "current",
                     "title": current.get("title"),
                     "version": {"number": int((current.get("version") or {}).get("number", 0)) + 1},
-                    "body": {
-                        "storage": {
-                            "value": storage + text_to_html_paragraphs(text),
-                            "representation": "storage",
-                        }
-                    },
+                    "body": _storage(storage + text_to_html_paragraphs(text)),
                 },
             )
             return ActionResult(
@@ -797,22 +848,12 @@ class ConfluenceProvider(IntegrationProvider):
                 item_kind="page",
             )
         if action == "comment":
-            current = await self._call(access_token, account, "GET", f"/rest/api/content/{target}")
             await self._call(
                 access_token,
                 account,
                 "POST",
-                "/rest/api/content",
-                json={
-                    "type": "comment",
-                    "container": {"id": target, "type": current.get("type") or "page"},
-                    "body": {
-                        "storage": {
-                            "value": text_to_html_paragraphs(text),
-                            "representation": "storage",
-                        }
-                    },
-                },
+                "/api/v2/footer-comments",
+                json={"pageId": target, "body": _storage(text_to_html_paragraphs(text))},
             )
             return ActionResult(
                 ("התגובה נוספה.", "The comment was added."), item_id=target, item_kind="page"
@@ -832,8 +873,20 @@ class ConfluenceProvider(IntegrationProvider):
         site = str(account.config.get("site_url") or "").rstrip("/")
         if account.account_id:
             try:
-                space = await self._call(
-                    access_token, account, "GET", f"/rest/api/space/~{account.account_id}"
+                users = await self._call(
+                    access_token,
+                    account,
+                    "POST",
+                    "/api/v2/users-bulk",
+                    json={"accountIds": [account.account_id]},
+                )
+                personal = next(
+                    (u.get("personalSpaceId") for u in users.get("results") or []), None
+                )
+                space = (
+                    await self._call(access_token, account, "GET", f"/api/v2/spaces/{personal}")
+                    if personal
+                    else None
                 )
             except WorkspaceError:
                 space = None
