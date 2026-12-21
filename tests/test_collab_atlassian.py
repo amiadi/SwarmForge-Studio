@@ -450,7 +450,9 @@ async def test_org_sites_keep_atlassian_to_the_orgs_own_site(
     assert tools["jira"]["site_blocked"] is True
     resp = await api_client.get("/v1/me/collab/jira/items", params={"collection": "mine"})
     assert resp.status_code == 403
-    assert "other.atlassian.net" in resp.json()["detail"]
+    assert resp.json()["detail"].startswith(
+        "your organization uses Jira only on https://other.atlassian.net;"
+    )
 
 
 # --- the system admin ---------------------------------------------------------------------
