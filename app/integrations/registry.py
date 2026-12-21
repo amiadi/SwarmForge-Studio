@@ -5,6 +5,7 @@ here — nothing else in the API or the worker names a provider.
 """
 
 from app.integrations.base import CollabTool, IntegrationProvider
+from app.integrations.bitbucket import BitbucketProvider
 from app.integrations.config import IntegrationSettings, get_integration_settings
 from app.integrations.confluence import ConfluenceProvider
 from app.integrations.slack import SlackProvider
@@ -12,6 +13,7 @@ from app.integrations.slack import SlackProvider
 PROVIDER_CLASSES: dict[str, type[IntegrationProvider]] = {
     SlackProvider.name: SlackProvider,
     ConfluenceProvider.name: ConfluenceProvider,
+    BitbucketProvider.name: BitbucketProvider,
 }
 
 

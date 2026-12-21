@@ -127,9 +127,10 @@ def test_kubernetes_helm_values_and_secret():
     assert realm["realm"] == "acme"
     assert data["test-idp-password-alice"] == secrets["test_idp_password_alice"]
     assert data["test-idp-samba-admin-password"] == secrets[testidp.SAMBA_ADMIN_KEY]
-    assert "test-idp-samba-admin-password" not in render.kubernetes_secret(
-        answers(target="k3s"), secrets, "sf"
-    )["stringData"]
+    assert (
+        "test-idp-samba-admin-password"
+        not in render.kubernetes_secret(answers(target="k3s"), secrets, "sf")["stringData"]
+    )
 
 
 def test_secrets_are_generated_once_and_meet_complexity_rules():

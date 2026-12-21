@@ -834,12 +834,27 @@ def test_entra_mistakes_are_named(issuer, client_id, secret, message):
 @pytest.mark.parametrize(
     "pasted,expected",
     [
-        ("https://accounts.google.com/.well-known/openid-configuration", "https://accounts.google.com"),
+        (
+            "https://accounts.google.com/.well-known/openid-configuration",
+            "https://accounts.google.com",
+        ),
         ("https://acme-admin.okta.com/", "https://acme.okta.com"),
-        ("https://acme.okta.com/oauth2/default/.well-known/openid-configuration", "https://acme.okta.com/oauth2/default"),
-        ("https://sso.acme.com/realms/acme/protocol/openid-connect/auth", "https://sso.acme.com/realms/acme"),
-        ("https://sso.acme.com:8443/auth/realms/acme/", "https://sso.acme.com:8443/auth/realms/acme"),
-        ("https://adfs.acme.com/adfs/.well-known/openid-configuration", "https://adfs.acme.com/adfs"),
+        (
+            "https://acme.okta.com/oauth2/default/.well-known/openid-configuration",
+            "https://acme.okta.com/oauth2/default",
+        ),
+        (
+            "https://sso.acme.com/realms/acme/protocol/openid-connect/auth",
+            "https://sso.acme.com/realms/acme",
+        ),
+        (
+            "https://sso.acme.com:8443/auth/realms/acme/",
+            "https://sso.acme.com:8443/auth/realms/acme",
+        ),
+        (
+            "https://adfs.acme.com/adfs/.well-known/openid-configuration",
+            "https://adfs.acme.com/adfs",
+        ),
         ("https://idp.acme.com/oidc/", "https://idp.acme.com/oidc"),
     ],
 )

@@ -158,7 +158,12 @@ def _run(capsys, *argv: str, admin: str = "admin-pat", members: str = "") -> dic
     return json.loads(capsys.readouterr().out.strip().splitlines()[-1])
 
 
-URLS = ("--grafana-url", "https://grafana.example.com", "--temporal-url", "https://temporal.example.com")
+URLS = (
+    "--grafana-url",
+    "https://grafana.example.com",
+    "--temporal-url",
+    "https://temporal.example.com",
+)
 
 
 def test_first_run_sets_up_the_role_project_apps_and_grants(zitadel, capsys):

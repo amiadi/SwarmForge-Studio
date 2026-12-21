@@ -110,6 +110,9 @@ class IntegrationApp(Base):
     provider: Mapped[str] = mapped_column(String(50), primary_key=True)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     client_id: Mapped[str | None] = mapped_column(String(255), default=None)
+    # Choices beyond the id and secrets (migration 0021), e.g. which
+    # Atlassian products the one Atlassian sign-in asks for.
+    options: Mapped[dict | None] = mapped_column(JSON, default=None)
     encrypted_secrets: Mapped[str | None] = mapped_column(Text, default=None)
     updated_by: Mapped[str | None] = mapped_column(String(255), default=None)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
@@ -131,5 +134,18 @@ class IntegrationSettingsRow(Base):
     id: Mapped[int] = mapped_column(primary_key=True, default=1)
     public_base_url: Mapped[str | None] = mapped_column(String(500), default=None)
     return_origins: Mapped[list[str] | None] = mapped_column(JSON, default=None)
+    updated_by: Mapped[str | None] = mapped_column(String(255), default=None)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class OrgCollabSettings(Base):
+    """An org admin's choices for the collaboration tools their members
+    connect (migration 0021): `settings` is JSON, e.g.
+    `{"disabled_tools": ["slack"], "atlassian_sites": ["https://acme.atlassian.net"]}`."""
+
+    __tablename__ = "org_collab_settings"
+
+    org_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    settings: Mapped[dict] = mapped_column(JSON, default=dict)
     updated_by: Mapped[str | None] = mapped_column(String(255), default=None)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

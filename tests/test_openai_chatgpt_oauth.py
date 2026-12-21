@@ -56,14 +56,17 @@ def test_exchange_code_for_tokens(mock_post):
 
     assert tokens.access_token == "access-123"
     assert tokens.has_plan_usage is True
-    mock_post.assert_called_once_with(TOKEN_ENDPOINT, data={
-        "grant_type": "authorization_code",
-        "client_id": "dynamic_agent_client",
-        "code": "auth-code",
-        "code_verifier": "verifier",
-        "redirect_uri": "http://127.0.0.1:1455/auth/callback",
-        "resource": "https://api.openai.com/v1",
-    })
+    mock_post.assert_called_once_with(
+        TOKEN_ENDPOINT,
+        data={
+            "grant_type": "authorization_code",
+            "client_id": "dynamic_agent_client",
+            "code": "auth-code",
+            "code_verifier": "verifier",
+            "redirect_uri": "http://127.0.0.1:1455/auth/callback",
+            "resource": "https://api.openai.com/v1",
+        },
+    )
 
 
 @patch("httpx.post")

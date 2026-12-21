@@ -92,6 +92,20 @@ async def list_providers(
     ]
 
 
+async def _org_allows(session: AsyncSession, user: AuthContext, provider: str) -> None:
+    """An org that turned off every tool a provider gives can't have its
+    members connect it in its space (app/api/routers/org_collab.py)."""
+    from app.api.routers.org_collab import settings_for
+
+    disabled = set((await settings_for(session, user.org_id)).get("disabled_tools") or [])
+    tools = [t.id for t in get_provider(provider).collab_tools()]
+    if tools and all(t in disabled for t in tools):
+        raise HTTPException(
+            status_code=403,
+            detail=f"your organization turned {get_provider(provider).display_name} off",
+        )
+
+
 @router.post("/v1/me/integrations/{provider}/connect", response_model=ConnectStarted)
 async def start_connect(
     provider: str,
@@ -101,6 +115,7 @@ async def start_connect(
     user: AuthContext = Depends(get_current_user),
 ) -> ConnectStarted:
     _provider_or_404(provider)
+    await _org_allows(session, user, provider)
     redirect_after = data.redirect_after if data else None
     try:
         authorize_url, expires_at = await service.start_connect(

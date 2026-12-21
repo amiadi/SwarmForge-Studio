@@ -31,9 +31,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.api.auth import AuthContext, get_current_user
 from app.api.db import get_session, get_session_factory
 from app.api.ratelimit import limit_api_requests
+from app.api.routers.org_collab import settings_for
 from app.integrations import service, workspace
-from app.integrations.base import CollabTool, OAuthExchangeError
+from app.integrations.base import CollabTool, ConnectedAccount, OAuthExchangeError
 from app.integrations.config import get_integration_settings, refresh_integration_apps
+from app.integrations.confluence import for_site
 from app.integrations.models import IntegrationUpdate, UserConnection
 from app.integrations.registry import (
     UnknownProviderError,
@@ -74,6 +76,43 @@ def _tool_or_404(tool_id: str) -> CollabTool:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
+def org_blocks(tool: CollabTool, org: dict[str, Any]) -> str | None:
+    """Why the org's settings keep the caller from this tool, if they do."""
+    if tool.id in (org.get("disabled_tools") or []):
+        return f"your organization turned {tool.display_name} off"
+    return None
+
+
+def account_for(
+    tool: CollabTool, connection: UserConnection, org: dict[str, Any]
+) -> ConnectedAccount | None:
+    """The connection's account as the org allows it to be used: for
+    Atlassian, on one of the org's own sites (None: none of them)."""
+    account = service.account_of(connection)
+    if tool.provider == "confluence":
+        return for_site(account, org.get("atlassian_sites") or None)
+    return account
+
+
+async def _use(
+    session: AsyncSession, user: AuthContext, tool: CollabTool
+) -> tuple[UserConnection, ConnectedAccount]:
+    org = await settings_for(session, user.org_id)
+    blocked = org_blocks(tool, org)
+    if blocked:
+        raise HTTPException(status_code=403, detail=blocked)
+    connection = await _connection(session, user, tool)
+    account = account_for(tool, connection, org)
+    if account is None:
+        sites = ", ".join(org.get("atlassian_sites") or [])
+        raise HTTPException(
+            status_code=403,
+            detail=f"your organization uses {tool.display_name} only on {sites}; "
+            "connect an Atlassian account that reaches it",
+        )
+    return connection, account
+
+
 async def _connection(session: AsyncSession, user: AuthContext, tool: CollabTool) -> UserConnection:
     connection = (
         await session.scalars(
@@ -82,11 +121,11 @@ async def _connection(session: AsyncSession, user: AuthContext, tool: CollabTool
             )
         )
     ).first()
-    if connection is None or not tool.adapter.tool_available(
+    if connection is None or not tool.connection.tool_available(
         tool.id, service.account_of(connection)
     ):
         raise HTTPException(status_code=404, detail=f"you haven't connected {tool.display_name}")
-    if tool.adapter.is_disabled():
+    if tool.connection.is_disabled():
         raise HTTPException(
             status_code=503,
             detail=f"{tool.display_name} is turned off on this server by a system admin",
@@ -109,8 +148,10 @@ def _fail(exc: Exception) -> HTTPException:
     raise exc
 
 
-def _tool_read(tool: CollabTool, connection: UserConnection | None) -> dict[str, Any]:
-    provider = tool.adapter
+def _tool_read(
+    tool: CollabTool, connection: UserConnection | None, org: dict[str, Any]
+) -> dict[str, Any]:
+    provider = tool.connection
     connected = connection is not None and provider.tool_available(
         tool.id, service.account_of(connection)
     )
@@ -122,6 +163,10 @@ def _tool_read(tool: CollabTool, connection: UserConnection | None) -> dict[str,
         "provider": tool.provider,
         "vendor": tool.vendor,
         "configured": provider.is_available(),
+        "org_blocked": org_blocks(tool, org),
+        "site_blocked": bool(
+            connected and connection and account_for(tool, connection, org) is None
+        ),
         "connected": connected,
         "connection_id": connection.id if connected and connection else None,
         "account_name": connection.account_name if connected and connection else None,
@@ -143,7 +188,8 @@ async def list_tools(
     """Every collaboration tool this server offers, and for the ones the
     caller connected, what they can do in it."""
     mine = {c.provider: c for c in await service.list_connections(session, user.user_id)}
-    return {"tools": [_tool_read(t, mine.get(t.provider)) for t in all_collab_tools()]}
+    org = await settings_for(session, user.org_id)
+    return {"tools": [_tool_read(t, mine.get(t.provider), org) for t in all_collab_tools()]}
 
 
 @router.get("/{tool_id}/items")
@@ -160,7 +206,7 @@ async def list_items(
     spec = workspace.find_collection(tool.spec, collection)
     if spec is None:
         raise HTTPException(status_code=404, detail=f"{tool.display_name} has no {collection!r}")
-    connection = await _connection(session, user, tool)
+    connection, account = await _use(session, user, tool)
     if not workspace.granted(spec.needs, connection.scopes or []):
         raise HTTPException(
             status_code=403,
@@ -170,9 +216,7 @@ async def list_items(
     token = await _token(session, connection)
     query = (q or "").strip() or None
     try:
-        listing = await tool.adapter.list_items(
-            token, service.account_of(connection), collection, parent, query, cursor
-        )
+        listing = await tool.adapter.list_items(token, account, collection, parent, query, cursor)
     except Exception as exc:  # noqa: BLE001 - mapped to an HTTP answer
         raise _fail(exc) from exc
     return {"items": [asdict(i) for i in listing.items], "next_cursor": listing.next_cursor}
@@ -187,10 +231,10 @@ async def get_item(
     user: AuthContext = Depends(get_current_user),
 ) -> dict[str, Any]:
     tool = _tool_or_404(tool_id)
-    connection = await _connection(session, user, tool)
+    connection, account = await _use(session, user, tool)
     token = await _token(session, connection)
     try:
-        detail = await tool.adapter.get_item(token, service.account_of(connection), kind, id)
+        detail = await tool.adapter.get_item(token, account, kind, id)
     except Exception as exc:  # noqa: BLE001
         raise _fail(exc) from exc
     data = asdict(detail)
@@ -211,7 +255,7 @@ async def run_action(
     action = workspace.find_action(tool.spec, action_id)
     if action is None:
         raise HTTPException(status_code=404, detail=f"{tool.display_name} has no {action_id!r}")
-    connection = await _connection(session, user, tool)
+    connection, account = await _use(session, user, tool)
     if not workspace.granted(action.needs, connection.scopes or []):
         raise HTTPException(
             status_code=403,
@@ -222,7 +266,7 @@ async def run_action(
     details = {"tool": tool.id, "action": action.id, "target": data.target}
     try:
         result = await tool.adapter.run_action(
-            token, service.account_of(connection), action.id, data.target, dict(data.values)
+            token, account, action.id, data.target, dict(data.values)
         )
     except Exception as exc:  # noqa: BLE001
         failure = _fail(exc)
@@ -285,10 +329,10 @@ async def home(
     """Where "Open my personal area" goes: the user's own place in the
     service (a personal space, their Slack, their OneDrive)."""
     tool = _tool_or_404(tool_id)
-    connection = await _connection(session, user, tool)
+    connection, account = await _use(session, user, tool)
     token = await _token(session, connection)
     try:
-        url = await tool.adapter.home_url(token, service.account_of(connection))
+        url = await tool.adapter.home_url(token, account)
     except Exception as exc:  # noqa: BLE001
         raise _fail(exc) from exc
     if not url or not url.startswith("https://"):

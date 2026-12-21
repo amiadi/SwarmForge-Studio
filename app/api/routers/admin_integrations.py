@@ -34,13 +34,14 @@ from app.api.ratelimit import limit_api_requests
 from app.api.secrets import decrypt_secret, encrypt_secret
 from app.integrations.config import (
     APP_FIELDS,
+    ATLASSIAN_PRODUCTS,
     DEFAULT_PUBLIC_BASE_URL,
     admin_address,
     environment_settings,
     get_integration_settings,
     refresh_integration_apps,
 )
-from app.integrations.confluence import SCOPES as CONFLUENCE_SCOPES
+from app.integrations.confluence import PRODUCT_NAMES, scopes_for
 from app.integrations.models import IntegrationApp, IntegrationSettingsRow, UserConnection
 from app.integrations.registry import PROVIDER_CLASSES
 from app.integrations.slack import USER_SCOPES as SLACK_SCOPES
@@ -56,7 +57,14 @@ router = APIRouter(
 _system_admin = require_system_admin()
 
 # The permissions each service's app must grant, for the setup guide.
-SCOPES: dict[str, tuple[str, ...]] = {"slack": SLACK_SCOPES, "confluence": CONFLUENCE_SCOPES}
+SCOPES: dict[str, tuple[str, ...]] = {"slack": SLACK_SCOPES}
+
+
+def _scopes(provider: str) -> list[str]:
+    if provider == "confluence":
+        return list(scopes_for(get_integration_settings().atlassian_products))
+    cls = PROVIDER_CLASSES.get(provider)
+    return list(SCOPES.get(provider) or getattr(cls, "app_scopes", ()) or ())
 
 
 class IntegrationAppRead(BaseModel):
@@ -79,6 +87,9 @@ class IntegrationAppRead(BaseModel):
     tools: list[str]
     # The permissions the service's app must grant (Slack: user token scopes).
     scopes: list[str]
+    # Atlassian only: the products its one sign-in covers, and all it can.
+    products: list[str] | None = None
+    product_choices: list[dict[str, str]] | None = None
     # Opens the service's "create an app" with everything filled in, where
     # the service offers that (Slack's app manifests), and the same
     # settings to paste by hand.
@@ -100,6 +111,8 @@ class IntegrationAppUpdate(BaseModel):
     # Left out or null: keep the stored one. "" clears it.
     client_secret: str | None = Field(default=None, max_length=1000)
     signing_secret: str | None = Field(default=None, max_length=1000)
+    # Atlassian only: which products the sign-in asks for. Left out: keep.
+    products: list[str] | None = Field(default=None, max_length=10)
 
 
 class AddressRead(BaseModel):
@@ -249,7 +262,11 @@ async def _read(session: AsyncSession, provider: str) -> IntegrationAppRead:
         if provider == "slack"
         else None,
         tools=list(cls.tool_names),
-        scopes=list(SCOPES.get(provider, ())),
+        scopes=_scopes(provider),
+        products=list(effective.atlassian_products) if provider == "confluence" else None,
+        product_choices=[{"id": p, "name": PRODUCT_NAMES[p]} for p in ATLASSIAN_PRODUCTS]
+        if provider == "confluence"
+        else None,
         create_app_url=slack_new_app_link(manifest) if manifest else None,
         manifest=manifest,
         public_address=public,
@@ -351,6 +368,12 @@ async def set_integration_app(
         session.add(row)
     row.enabled = body.enabled
     row.client_id = client_id
+    if body.products is not None and provider == "confluence":
+        products = [p for p in ATLASSIAN_PRODUCTS if p in body.products]
+        if not products:
+            raise HTTPException(status_code=422, detail="pick at least one Atlassian product")
+        row.options = {**(row.options or {}), "products": products}
+        changed.append("products")
     row.encrypted_secrets = encrypt_secret(json.dumps(secrets)) if secrets else None
     row.updated_by = user.user_id
     row.updated_at = now

@@ -147,9 +147,10 @@ def test_helm_values_wire_a_tool_once_its_sign_in_is_set_up():
     assert secret["sso-grafana-client-secret"] == "grafana-client-secret"
     assert secret["sso-temporal-client-secret"] == "temporal-client-secret"
     assert len(secret["sso-temporal-cookie-secret"]) == 32
-    assert "sso-grafana-client-secret" not in render.kubernetes_secret(k3s, SECRETS, "ns")[
-        "stringData"
-    ]
+    assert (
+        "sso-grafana-client-secret"
+        not in render.kubernetes_secret(k3s, SECRETS, "ns")["stringData"]
+    )
 
 
 def test_the_web_interface_gets_its_sign_in_even_without_the_tools_sign_in(tmp_path):
@@ -161,7 +162,10 @@ def test_the_web_interface_gets_its_sign_in_even_without_the_tools_sign_in(tmp_p
     assert "--grant" not in args
 
     state = dict(SEEDED)
-    result = {"changed": True, "web": {"client_id": "w@sf", "url": "https://api.swarmforge.internal"}}
+    result = {
+        "changed": True,
+        "web": {"client_id": "w@sf", "url": "https://api.swarmforge.internal"},
+    }
     assert sso.record(result, dict(SECRETS), state) is True
     assert sso.web_client_id(a, state) == "w@sf"
     assert not sso.needs_setup(a, SECRETS, state)

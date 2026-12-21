@@ -48,7 +48,7 @@ async def test_nothing_set_lists_every_service_as_not_set_up(as_root, sqlite_ses
     resp = await as_root.get("/v1/admin/integrations")
     assert resp.status_code == 200
     apps = _by_name(resp.json())
-    assert set(apps) == {"slack", "confluence"}
+    assert set(apps) == {"slack", "confluence", "bitbucket"}
     slack = apps["slack"]
     assert slack["source"] == "none" and slack["available"] is False
     assert slack["enabled"] is True

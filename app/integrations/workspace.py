@@ -98,6 +98,9 @@ class FieldSpec:
     options_from: str | None = None
     # Filled from the action's target when it has one (a page's space).
     from_parent: bool = False
+    # The choices depend on the item the action is on (an issue's
+    # transitions): `options_from` is listed with the item as its parent.
+    options_for_target: bool = False
 
 
 @dataclass(frozen=True)

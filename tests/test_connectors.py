@@ -151,9 +151,7 @@ async def test_github_create_issue_sends_bearer_token_and_body(fake_server):
 async def test_github_get_file_contents_decodes_base64(fake_server):
     import base64
 
-    _RecordingHandler.response_body = {
-        "content": base64.b64encode(b"print('hello')\n").decode()
-    }
+    _RecordingHandler.response_body = {"content": base64.b64encode(b"print('hello')\n").decode()}
     connector = GitHubConnector(token="gh-token-123", api_base=fake_server)
 
     contents = await connector.get_file_contents("acme/repo", "app/main.py", ref="main")

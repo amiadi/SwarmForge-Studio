@@ -17,7 +17,7 @@ provider is pure HTTP against its own service.
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from app.integrations.config import IntegrationSettings
 from app.integrations.workspace import ActionResult, ItemDetail, Listing, WorkspaceSpec
@@ -75,15 +75,18 @@ class IncomingUpdate:
 class CollabTool:
     """One screen of the "Collaboration tools" area. Usually a provider
     is one tool (Slack); one connection can also serve several (one
-    Atlassian sign-in gives Confluence and Jira). `adapter` answers the
-    tool's list/read/act calls with the connection's token."""
+    Atlassian sign-in gives Confluence and Jira). `connection` is the
+    provider whose connection it uses; `adapter` answers the tool's
+    list/read/act/home calls with that connection's token (the provider
+    itself, or a helper such as app/integrations/jira.py's)."""
 
     id: str
     display_name: str
     provider: str
     vendor: str
     spec: WorkspaceSpec
-    adapter: "IntegrationProvider"
+    connection: "IntegrationProvider"
+    adapter: Any
 
 
 class IntegrationProvider(ABC):
@@ -142,6 +145,7 @@ class IntegrationProvider(ABC):
                 self.name,
                 self.vendor or self.display_name,
                 self.workspace,
+                self,
                 self,
             )
         ]

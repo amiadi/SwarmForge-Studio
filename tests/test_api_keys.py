@@ -526,9 +526,7 @@ async def test_personal_keys_are_checked_too(api_client, make_token, checked):
     assert await _me(api_client, key) == 401
 
 
-async def test_without_zitadel_a_recent_answer_is_used_else_503(
-    api_client, checked, monkeypatch
-):
+async def test_without_zitadel_a_recent_answer_is_used_else_503(api_client, checked, monkeypatch):
     key = (await _make(api_client))["key"]
     checked.down = True
     resp = await api_client.get("/v1/me", headers=_auth(key))

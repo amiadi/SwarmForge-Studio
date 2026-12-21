@@ -36,6 +36,9 @@ logger = logging.getLogger(__name__)
 AUDIT_TIMEOUT_SECONDS = 10.0
 
 CONNECTED_PREFIX = "connected:"
+# Products that ride on another provider's connection: one Atlassian
+# sign-in gives Confluence and Jira (app/integrations/confluence.py).
+PROVIDER_ALIASES = {"jira": "confluence", "atlassian": "confluence"}
 ALL_CONNECTED = f"{CONNECTED_PREFIX}*"
 
 
@@ -52,6 +55,7 @@ def _wanted_providers(tool_names: Sequence[str]) -> tuple[set[str], bool]:
             wildcard = True
         elif name.startswith(CONNECTED_PREFIX):
             provider = name[len(CONNECTED_PREFIX) :]
+            provider = PROVIDER_ALIASES.get(provider, provider)
             if provider not in PROVIDER_CLASSES:
                 raise ApplicationError(
                     f"unknown connected service {provider!r} in tool_names", non_retryable=True
@@ -89,8 +93,21 @@ async def resolve_agent_tools(
         elif name == ALL_CONNECTED:
             resolved.update(connected_tools)
         elif name.startswith(CONNECTED_PREFIX):
-            provider = name[len(CONNECTED_PREFIX) :]
-            for tool_name in PROVIDER_CLASSES[provider].tool_names:
+            asked = name[len(CONNECTED_PREFIX) :]
+            provider = PROVIDER_ALIASES.get(asked, asked)
+            names = [n for n in PROVIDER_CLASSES[provider].tool_names if n in connected_tools]
+            # One connection can serve several products (Atlassian):
+            # "connected:jira" is Jira's tools, "connected:confluence"
+            # Confluence's, "connected:atlassian" all of them.
+            if asked != "atlassian" and any(n.startswith(f"{asked}_") for n in names):
+                names = [n for n in names if n.startswith(f"{asked}_")]
+            if not names:
+                raise ApplicationError(
+                    f"the {asked} connection of the user who started this run gives no tools "
+                    "(for Atlassian: their site may not have that product)",
+                    non_retryable=True,
+                )
+            for tool_name in names:
                 resolved[tool_name] = connected_tools[tool_name]
         elif name in connected_tools:
             resolved[name] = connected_tools[name]

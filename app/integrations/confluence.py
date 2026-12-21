@@ -19,10 +19,11 @@ import re
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
 
-from app.integrations import http, workspace
+from app.integrations import http, jira, workspace
 from app.integrations.base import (
     READ_PERMISSIONS,
     WRITE_PERMISSIONS,
+    CollabTool,
     ConnectedAccount,
     IncomingUpdate,
     IntegrationProvider,
@@ -30,6 +31,7 @@ from app.integrations.base import (
     OAuthTokens,
     truncate,
 )
+from app.integrations.jira import JIRA_SCOPES, JSM_SCOPES
 from app.integrations.markup import html_to_markdown, text_to_html_paragraphs
 from app.integrations.workspace import (
     ActionResult,
@@ -58,6 +60,65 @@ SCOPES = (
     "read:me",
     "offline_access",
 )
+CONFLUENCE_ONLY = SCOPES[:4]
+COMMON_SCOPES = ("read:me", "offline_access")
+PRODUCT_SCOPES: dict[str, tuple[str, ...]] = {
+    "confluence": CONFLUENCE_ONLY,
+    "jira": JIRA_SCOPES,
+    "jsm": JSM_SCOPES,
+}
+PRODUCT_NAMES = {"confluence": "Confluence", "jira": "Jira", "jsm": "Jira Service Management"}
+
+
+def scopes_for(products: list[str] | tuple[str, ...]) -> tuple[str, ...]:
+    """Every permission the one Atlassian sign-in asks for: each chosen
+    product's, then the person's identity and a refresh token."""
+    out: list[str] = []
+    for product in products:
+        out.extend(PRODUCT_SCOPES.get(product, ()))
+    return (*out, *COMMON_SCOPES)
+
+
+def site_products(scopes: list[str]) -> list[str]:
+    """Which products an Atlassian site was granted, from its scopes."""
+    found = []
+    if any("confluence" in s for s in scopes):
+        found.append("confluence")
+    if any("jira" in s for s in scopes):
+        found.append("jira")
+    if any("servicedesk" in s for s in scopes):
+        found.append("jsm")
+    return found
+
+
+def products_of(account: ConnectedAccount) -> list[str]:
+    """The products the connection's site has; a connection made before
+    Jira was added has only Confluence."""
+    products = account.config.get("products")
+    return list(products) if isinstance(products, list) else ["confluence"]
+
+
+def for_site(account: ConnectedAccount, allowed: list[str] | None) -> ConnectedAccount | None:
+    """The connection as it should be used when an org allows only some
+    Atlassian sites (`allowed`: site addresses): its own site if allowed,
+    else another allowed site the same sign-in reaches, else None."""
+    if not allowed:
+        return account
+    wanted = {a.rstrip("/").lower() for a in allowed}
+    if str(account.config.get("site_url") or "").rstrip("/").lower() in wanted:
+        return account
+    for site in account.config.get("sites") or []:
+        if str(site.get("site_url") or "").rstrip("/").lower() in wanted:
+            config = {
+                **account.config,
+                "cloud_id": site["cloud_id"],
+                "site_url": site.get("site_url"),
+                "site_name": site.get("site_name"),
+                "products": site.get("products") or [],
+            }
+            return ConnectedAccount(account.account_id, account.account_name, config)
+    return None
+
 
 _TAG_RE = re.compile(r"<[^>]+>")
 
@@ -158,8 +219,14 @@ WORKSPACE = WorkspaceSpec(
 
 
 class ConfluenceProvider(IntegrationProvider):
+    """The person's Atlassian connection. Its name stays "confluence"
+    (the connections and the redirect address registered before Jira was
+    added use it); it serves every Atlassian product a system admin
+    turned on (`atlassian_products`): Confluence, Jira, Jira Service
+    Management."""
+
     name = "confluence"
-    display_name = "Confluence"
+    display_name = "Atlassian"
     vendor = "Atlassian"
     tool_names = (
         "confluence_search",
@@ -167,6 +234,7 @@ class ConfluenceProvider(IntegrationProvider):
         "confluence_create_page",
         "confluence_update_page",
         "confluence_list_spaces",
+        *jira.TOOL_NAMES,
     )
     supports_sync = True
     workspace = WORKSPACE
@@ -180,7 +248,7 @@ class ConfluenceProvider(IntegrationProvider):
             {
                 "audience": "api.atlassian.com",
                 "client_id": self.settings.atlassian_client_id,
-                "scope": " ".join(SCOPES),
+                "scope": " ".join(scopes_for(self.settings.atlassian_products)),
                 "redirect_uri": redirect_uri,
                 "state": state,
                 "response_type": "code",
@@ -221,26 +289,31 @@ class ConfluenceProvider(IntegrationProvider):
         if resources_resp.status_code != 200 or me_resp.status_code != 200:
             raise OAuthExchangeError("couldn't read the Atlassian account after sign-in")
 
-        sites = [
-            r
-            for r in resources_resp.json()
-            if any("confluence" in scope for scope in r.get("scopes", []))
-        ]
+        wanted = set(self.settings.atlassian_products)
+        sites = []
+        for r in resources_resp.json():
+            products = [p for p in site_products(r.get("scopes", [])) if p in wanted]
+            if products and r.get("id"):
+                sites.append(
+                    {
+                        "cloud_id": r["id"],
+                        "site_url": r.get("url"),
+                        "site_name": r.get("name"),
+                        "products": products,
+                    }
+                )
         if not sites:
-            raise OAuthExchangeError("this Atlassian account has no Confluence site")
-        # One site per connection for now; the rest are kept so a later
-        # version can let the user pick.
-        site = sites[0]
+            names = ", ".join(PRODUCT_NAMES[p] for p in self.settings.atlassian_products)
+            raise OAuthExchangeError(f"this Atlassian account has no site with {names}")
+        # The site with the most of the chosen products is the one used;
+        # all of them are kept, for an org that allows only some sites.
+        site = max(sites, key=lambda s: len(s["products"]))
         me = me_resp.json()
+        who = me.get("name") or me.get("email") or "Atlassian"
         account = ConnectedAccount(
             account_id=me.get("account_id", ""),
-            account_name=f"{me.get('name') or me.get('email') or 'Atlassian'} @ {site.get('name')}",
-            config={
-                "cloud_id": site["id"],
-                "site_url": site.get("url"),
-                "site_name": site.get("name"),
-                "other_sites": [{"cloud_id": s["id"], "site_url": s.get("url")} for s in sites[1:]],
-            },
+            account_name=f"{who} @ {site['site_name']}",
+            config={**site, "sites": sites},
         )
         return tokens, account
 
@@ -254,6 +327,42 @@ class ConfluenceProvider(IntegrationProvider):
         return f"{ATLASSIAN_API_BASE}/ex/confluence/{account.config['cloud_id']}/wiki"
 
     def build_tools(self, access_token: str, account: ConnectedAccount) -> list[ToolSpec]:
+        products = products_of(account)
+        tools = self._confluence_tools(access_token, account) if "confluence" in products else []
+        if "jira" in products:
+            tools += jira.build_tools(access_token, account)
+        return tools
+
+    def collab_tools(self) -> list[CollabTool]:
+        products = self.settings.atlassian_products
+        tools = []
+        if "confluence" in products:
+            tools.append(
+                CollabTool(
+                    "confluence", "Confluence", self.name, "Atlassian", WORKSPACE, self, self
+                )
+            )
+        if "jira" in products or "jsm" in products:
+            tools.append(
+                CollabTool(
+                    "jira",
+                    "Jira",
+                    self.name,
+                    "Atlassian",
+                    jira.WORKSPACE,
+                    self,
+                    jira.JiraWorkspace(),
+                )
+            )
+        return tools
+
+    def tool_available(self, tool_id: str, account: ConnectedAccount) -> bool:
+        products = products_of(account)
+        if tool_id == "jira":
+            return "jira" in products or "jsm" in products
+        return tool_id in products
+
+    def _confluence_tools(self, access_token: str, account: ConnectedAccount) -> list[ToolSpec]:
         base = self._base(account)
         headers = {"Authorization": f"Bearer {access_token}", "Accept": "application/json"}
 
@@ -419,6 +528,17 @@ class ConfluenceProvider(IntegrationProvider):
         ]
 
     async def fetch_updates(
+        self, access_token: str, account: ConnectedAccount, since: datetime | None
+    ) -> list[IncomingUpdate]:
+        products = products_of(account)
+        updates: list[IncomingUpdate] = []
+        if "confluence" in products:
+            updates += await self._confluence_updates(access_token, account, since)
+        if "jira" in products:
+            updates += await jira.fetch_updates(access_token, account, since)
+        return updates
+
+    async def _confluence_updates(
         self, access_token: str, account: ConnectedAccount, since: datetime | None
     ) -> list[IncomingUpdate]:
         since = since or datetime.now(timezone.utc) - timedelta(days=1)
@@ -700,6 +820,9 @@ class ConfluenceProvider(IntegrationProvider):
         raise WorkspaceError(404, f"no action {action!r}")
 
     def update_target(self, event_type: str, payload: dict) -> tuple[str, str, str] | None:
+        if payload.get("product") == "jira":
+            key = payload.get("key")
+            return ("jira", "issue", str(key)) if key else None
         page = payload.get("id")
         return ("confluence", "page", str(page)) if page else None
 

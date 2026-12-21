@@ -69,6 +69,7 @@ async def test_address_from_the_environment(as_root, sqlite_session_factory, mon
     assert body["callback_urls"] == {
         "slack": "https://api.sf.internal/v1/integrations/slack/callback",
         "confluence": "https://api.sf.internal/v1/integrations/confluence/callback",
+        "bitbucket": "https://api.sf.internal/v1/integrations/bitbucket/callback",
     }
     assert body["slack_events_url"] == "https://api.sf.internal/v1/integrations/slack/events"
 
