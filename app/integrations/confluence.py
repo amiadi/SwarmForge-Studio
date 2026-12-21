@@ -402,10 +402,19 @@ class ConfluenceProvider(IntegrationProvider):
         refused: list[str] = []
         seen: set[str] = set()
         async with http.async_client() as client:
+            # Atlassian lists a site once per product it was granted for
+            # (a Jira container and a Confluence container with the same
+            # id, each with its own scopes): join them into one site.
+            merged: dict[str, dict] = {}
             for r in resources_resp.json():
-                cloud_id = r.get("id")
-                granted = [p for p in site_products(r.get("scopes", [])) if p in wanted]
-                if not cloud_id or cloud_id in seen or not granted:
+                if not r.get("id"):
+                    continue
+                entry = merged.setdefault(str(r["id"]), {**r, "scopes": []})
+                entry["scopes"] = [*entry["scopes"], *(r.get("scopes") or [])]
+            for r in merged.values():
+                cloud_id = r["id"]
+                granted = [p for p in site_products(r["scopes"]) if p in wanted]
+                if cloud_id in seen or not granted:
                     continue
                 seen.add(cloud_id)
                 # The scopes say what was granted, not what works: ask each

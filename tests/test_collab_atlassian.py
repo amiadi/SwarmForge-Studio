@@ -738,3 +738,45 @@ async def test_a_refused_token_says_why(api_client, fake_services):
         json={"site": "acme", "email": "dana@acme.com", "api_token": "tok"},
     )
     assert slack.status_code == 404
+
+
+async def test_a_site_listed_once_per_product_is_one_site_with_both(
+    api_client, fake_services, jira_on
+):
+    from app.integrations.confluence import CONFLUENCE_ONLY
+
+    fake_services.on(
+        "POST",
+        "https://auth.atlassian.com/oauth/token",
+        {"access_token": "a", "refresh_token": "r", "expires_in": 3600, "scope": "read:me"},
+    )
+    fake_services.on(
+        "GET",
+        "https://api.atlassian.com/oauth/token/accessible-resources",
+        [
+            {
+                "id": "s2",
+                "name": "acme",
+                "url": "https://acme.atlassian.net",
+                "scopes": list(CONFLUENCE_ONLY),
+            },
+            {
+                "id": "s2",
+                "name": "acme",
+                "url": "https://acme.atlassian.net",
+                "scopes": ["read:jira-work", "write:jira-work", "read:jira-user"],
+            },
+        ],
+    )
+    fake_services.on("GET", "https://api.atlassian.com/me", {"account_id": "a1", "name": "Dana"})
+    fake_services.on("GET", f"{API}/ex/confluence/s2/wiki/api/v2/spaces", {"results": []})
+    fake_services.on("GET", f"{API}/ex/jira/s2/rest/api/3/myself", {"accountId": "a1"})
+    back = await _callback(api_client)
+    confirmed = await api_client.post(
+        "/v1/me/integrations/confirm", json={"confirm_token": back.json()["confirm_token"]}
+    )
+    config = confirmed.json()["config"]
+    assert config["products"] == ["confluence", "jira"]
+    assert [s["cloud_id"] for s in config["sites"]] == ["s2"]
+    tools = {t["id"]: t for t in (await api_client.get("/v1/me/collab")).json()["tools"]}
+    assert tools["jira"]["connected"] is True
