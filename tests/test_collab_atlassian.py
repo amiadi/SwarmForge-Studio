@@ -21,6 +21,7 @@ from app.integrations.jira import adf
 from app.integrations.runtime import resolve_agent_tools
 from tests.test_integrations import FakeServices, _integration_env  # noqa: F401 - fixture
 
+API = "https://api.atlassian.com"
 JIRA = "https://api.atlassian.com/ex/jira/cloud-1"
 BB = "https://api.bitbucket.org/2.0"
 JIRA_SCOPES = ("read:jira-work", "write:jira-work", "read:jira-user", "read:me", "offline_access")
@@ -117,6 +118,9 @@ async def test_the_site_with_most_products_is_used(api_client, fake_services, ji
         ],
     )
     fake_services.on("GET", "https://api.atlassian.com/me", {"account_id": "a1", "name": "Dana"})
+    for site in ("s1", "s2"):
+        fake_services.on("GET", f"{API}/ex/confluence/{site}/wiki/rest/api/space", {"results": []})
+    fake_services.on("GET", f"{API}/ex/jira/s2/rest/api/3/myself", {"accountId": "a1"})
     started = await _connect(api_client, "confluence")
     back = await api_client.get(
         "/v1/integrations/confluence/callback",
@@ -129,6 +133,69 @@ async def test_the_site_with_most_products_is_used(api_client, fake_services, ji
     assert config["cloud_id"] == "s2"
     assert config["products"] == ["confluence", "jira"]
     assert [s["cloud_id"] for s in config["sites"]] == ["s1", "s2"]
+
+
+def _two_sites(fake_services):
+    fake_services.on(
+        "POST",
+        "https://auth.atlassian.com/oauth/token",
+        {"access_token": "a", "refresh_token": "r", "expires_in": 3600, "scope": "read:me"},
+    )
+    fake_services.on(
+        "GET",
+        "https://api.atlassian.com/oauth/token/accessible-resources",
+        [
+            {
+                "id": "s1",
+                "name": "old",
+                "url": "https://old.atlassian.net",
+                "scopes": ["search:confluence"],
+            },
+            {
+                "id": "s2",
+                "name": "acme",
+                "url": "https://acme.atlassian.net",
+                "scopes": ["search:confluence"],
+            },
+        ],
+    )
+    fake_services.on("GET", "https://api.atlassian.com/me", {"account_id": "a1", "name": "Dana"})
+
+
+async def _callback(api_client):
+    from tests.test_integrations import _connect, _state_of
+
+    started = await _connect(api_client, "confluence")
+    return await api_client.get(
+        "/v1/integrations/confluence/callback",
+        params={"code": "c", "state": _state_of(started["authorize_url"])},
+    )
+
+
+async def test_a_site_that_refuses_confluence_is_never_used(api_client, fake_services):
+    _two_sites(fake_services)
+    refused = httpx.Response(401, json={"code": 401, "message": "Unauthorized"})
+    fake_services.on("GET", f"{API}/ex/confluence/s1/wiki/rest/api/space", refused)
+    fake_services.on("GET", f"{API}/ex/confluence/s2/wiki/rest/api/space", {"results": []})
+    back = await _callback(api_client)
+    confirmed = await api_client.post(
+        "/v1/me/integrations/confirm", json={"confirm_token": back.json()["confirm_token"]}
+    )
+    config = confirmed.json()["config"]
+    assert config["cloud_id"] == "s2"
+    assert [s["cloud_id"] for s in config["sites"]] == ["s2"]
+
+
+async def test_connecting_says_why_atlassian_refused(api_client, fake_services):
+    _two_sites(fake_services)
+    scope = httpx.Response(401, json={"code": 401, "message": "Unauthorized; scope does not match"})
+    fake_services.on("GET", f"{API}/ex/confluence/s1/wiki/rest/api/space", scope)
+    fake_services.on("GET", f"{API}/ex/confluence/s2/wiki/rest/api/space", scope)
+    back = await _callback(api_client)
+    assert back.status_code == 502
+    error = back.json()["error"]
+    assert error.startswith("Atlassian refused Confluence on https://old.atlassian.net: HTTP 401")
+    assert "scope does not match" in error
 
 
 def test_an_org_that_allows_only_its_site_gets_that_site():

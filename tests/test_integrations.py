@@ -182,6 +182,11 @@ def _atlassian_routes(fake_services) -> None:
     fake_services.on(
         "GET", "https://api.atlassian.com/me", {"account_id": "atl-acc-1", "name": "Dana"}
     )
+    fake_services.on(
+        "GET",
+        "https://api.atlassian.com/ex/confluence/cloud-1/wiki/rest/api/space",
+        {"results": []},
+    )
 
 
 # --- providers and the connect step -------------------------------------------

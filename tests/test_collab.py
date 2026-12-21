@@ -567,3 +567,43 @@ def test_a_refused_token_says_why(body, status, words):
     error = WorkspaceError.from_response(response, "Confluence")
     assert error.status == status
     assert words in str(error)
+
+
+async def test_a_refused_token_gets_one_retry_with_a_new_one(
+    api_client, sqlite_session_factory, fake_services
+):
+    await _confluence(sqlite_session_factory)
+
+    def search(request: httpx.Request) -> httpx.Response:
+        if request.headers["Authorization"] == "Bearer confluence-token":
+            return httpx.Response(401, json={"code": 401, "message": "Unauthorized"})
+        return httpx.Response(200, json={"results": [], "_links": {}})
+
+    fake_services.on("GET", f"{WIKI}/rest/api/search", search)
+    fake_services.on(
+        "POST",
+        "https://auth.atlassian.com/oauth/token",
+        {"access_token": "new-token", "refresh_token": "refresh-2", "expires_in": 3600},
+    )
+    resp = await api_client.get("/v1/me/collab/confluence/items", params={"collection": "recent"})
+    assert resp.status_code == 200, resp.text
+    assert len(fake_services.sent("POST", "https://auth.atlassian.com/oauth/token")) == 1
+    # The next request uses the new token straight away.
+    await api_client.get("/v1/me/collab/confluence/items", params={"collection": "recent"})
+    assert fake_services.requests[-1].headers["Authorization"] == "Bearer new-token"
+
+
+async def test_a_token_still_refused_after_a_new_one_asks_to_reconnect(
+    api_client, sqlite_session_factory, fake_services
+):
+    await _confluence(sqlite_session_factory)
+    refused = httpx.Response(401, json={"code": 401, "message": "Unauthorized"})
+    fake_services.on("GET", f"{WIKI}/rest/api/search", refused)
+    fake_services.on(
+        "POST",
+        "https://auth.atlassian.com/oauth/token",
+        {"access_token": "new-token", "refresh_token": "refresh-2", "expires_in": 3600},
+    )
+    resp = await api_client.get("/v1/me/collab/confluence/items", params={"collection": "recent"})
+    assert resp.status_code == 409
+    assert "no longer accepts this connection (Unauthorized)" in resp.json()["detail"]

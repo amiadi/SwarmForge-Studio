@@ -19,6 +19,8 @@ import re
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
 
+import httpx
+
 from app.integrations import http, jira, workspace
 from app.integrations.base import (
     READ_PERMISSIONS,
@@ -138,6 +140,47 @@ def _tokens_from(body: dict, previous_refresh: str | None = None) -> OAuthTokens
         expires_at=expires_at,
         scopes=tuple((body.get("scope") or "").split()),
     )
+
+
+# One cheap read per product, to see that it works on a site for this person.
+_PROBES = {
+    "confluence": "/ex/confluence/{id}/wiki/rest/api/space?limit=1",
+    "jira": "/ex/jira/{id}/rest/api/3/myself",
+    "jsm": "/ex/jira/{id}/rest/servicedeskapi/request?limit=1",
+}
+
+
+def _said(response: httpx.Response) -> str:
+    try:
+        body = response.json()
+    except ValueError:
+        return response.text[:200].strip()
+    if isinstance(body, dict):
+        for key in ("message", "error_description", "error", "errorMessage"):
+            if isinstance(body.get(key), str) and body[key]:
+                return str(body[key])[:200]
+        if isinstance(body.get("errorMessages"), list) and body["errorMessages"]:
+            return "; ".join(str(m) for m in body["errorMessages"])[:200]
+    return ""
+
+
+async def _probe(
+    client: httpx.AsyncClient, headers: dict[str, str], cloud_id: str, product: str
+) -> tuple[bool | None, str]:
+    """True: the product answers on the site; False: it refuses or isn't
+    there (with Atlassian's reason); None: couldn't tell (kept)."""
+    try:
+        response = await client.get(
+            ATLASSIAN_API_BASE + _PROBES[product].format(id=cloud_id), headers=headers
+        )
+    except httpx.HTTPError:
+        return None, ""
+    if response.status_code == 200:
+        return True, ""
+    if response.status_code in (401, 403, 404):
+        said = _said(response)
+        return False, f"HTTP {response.status_code}" + (f" {said}" if said else "")
+    return None, ""
 
 
 def _storage_body(text: str) -> str:
@@ -269,7 +312,10 @@ class ConfluenceProvider(IntegrationProvider):
                 },
             )
         if response.status_code != 200:
-            raise OAuthExchangeError(f"Atlassian answered HTTP {response.status_code}")
+            said = _said(response)
+            raise OAuthExchangeError(
+                f"Atlassian answered HTTP {response.status_code}" + (f": {said}" if said else "")
+            )
         return response.json()
 
     async def exchange_code(
@@ -291,19 +337,38 @@ class ConfluenceProvider(IntegrationProvider):
 
         wanted = set(self.settings.atlassian_products)
         sites = []
-        for r in resources_resp.json():
-            products = [p for p in site_products(r.get("scopes", [])) if p in wanted]
-            if products and r.get("id"):
-                sites.append(
-                    {
-                        "cloud_id": r["id"],
-                        "site_url": r.get("url"),
-                        "site_name": r.get("name"),
-                        "products": products,
-                    }
-                )
+        refused: list[str] = []
+        seen: set[str] = set()
+        async with http.async_client() as client:
+            for r in resources_resp.json():
+                cloud_id = r.get("id")
+                granted = [p for p in site_products(r.get("scopes", [])) if p in wanted]
+                if not cloud_id or cloud_id in seen or not granted:
+                    continue
+                seen.add(cloud_id)
+                # The scopes say what was granted, not what works: ask each
+                # product once, so the connection never points at a site
+                # where the person can't use it (no access, missing scope).
+                products = []
+                for product in granted:
+                    works, why = await _probe(client, headers, cloud_id, product)
+                    if works is False:
+                        refused.append(f"{PRODUCT_NAMES[product]} on {r.get('url')}: {why}")
+                    else:
+                        products.append(product)
+                if products:
+                    sites.append(
+                        {
+                            "cloud_id": cloud_id,
+                            "site_url": r.get("url"),
+                            "site_name": r.get("name"),
+                            "products": products,
+                        }
+                    )
         if not sites:
             names = ", ".join(PRODUCT_NAMES[p] for p in self.settings.atlassian_products)
+            if refused:
+                raise OAuthExchangeError("Atlassian refused " + "; ".join(refused[:3]))
             raise OAuthExchangeError(f"this Atlassian account has no site with {names}")
         # The site with the most of the chosen products is the one used;
         # all of them are kept, for an org that allows only some sites.

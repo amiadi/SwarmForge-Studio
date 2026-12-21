@@ -17,10 +17,10 @@ import asyncio
 import json
 import logging
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import asdict
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, TypeVar
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
@@ -52,6 +52,8 @@ logger = logging.getLogger(__name__)
 async def _integration_apps() -> None:
     await refresh_integration_apps()
 
+
+T = TypeVar("T")
 
 router = APIRouter(
     prefix="/v1/me/collab",
@@ -133,11 +135,26 @@ async def _connection(session: AsyncSession, user: AuthContext, tool: CollabTool
     return connection
 
 
-async def _token(session: AsyncSession, connection: UserConnection) -> str:
+async def _token(session: AsyncSession, connection: UserConnection, force: bool = False) -> str:
     try:
-        return await service.fresh_access_token(session, connection)
+        return await service.fresh_access_token(session, connection, force=force)
     except (service.ConnectionExpiredError, OAuthExchangeError) as exc:
         raise HTTPException(status_code=409, detail=f"{exc}; reconnect the service") from exc
+
+
+async def _as_user(
+    session: AsyncSession, connection: UserConnection, call: Callable[[str], Awaitable[T]]
+) -> T:
+    """Runs `call` with the connection's token. A service that refuses the
+    token (it was revoked or ended early) gets one try with a new one
+    from the refresh token before the person is asked to reconnect; a
+    refused request changed nothing, so trying again is safe."""
+    try:
+        return await call(await _token(session, connection))
+    except workspace.WorkspaceError as exc:
+        if exc.status != 409 or not service.can_refresh(connection):
+            raise
+    return await call(await _token(session, connection, force=True))
 
 
 def _fail(exc: Exception) -> HTTPException:
@@ -217,10 +234,15 @@ async def list_items(
             detail=f"your {tool.display_name} connection wasn't given permission for this; "
             "reconnect it to grant it",
         )
-    token = await _token(session, connection)
     query = (q or "").strip() or None
     try:
-        listing = await tool.adapter.list_items(token, account, collection, parent, query, cursor)
+        listing = await _as_user(
+            session,
+            connection,
+            lambda token: tool.adapter.list_items(
+                token, account, collection, parent, query, cursor
+            ),
+        )
     except Exception as exc:  # noqa: BLE001 - mapped to an HTTP answer
         raise _fail(exc) from exc
     return {"items": [asdict(i) for i in listing.items], "next_cursor": listing.next_cursor}
@@ -236,9 +258,10 @@ async def get_item(
 ) -> dict[str, Any]:
     tool = _tool_or_404(tool_id)
     connection, account = await _use(session, user, tool)
-    token = await _token(session, connection)
     try:
-        detail = await tool.adapter.get_item(token, account, kind, id)
+        detail = await _as_user(
+            session, connection, lambda token: tool.adapter.get_item(token, account, kind, id)
+        )
     except Exception as exc:  # noqa: BLE001
         raise _fail(exc) from exc
     data = asdict(detail)
@@ -266,11 +289,14 @@ async def run_action(
             detail=f"your {tool.display_name} connection wasn't given permission for this; "
             "reconnect it to grant it",
         )
-    token = await _token(session, connection)
     details = {"tool": tool.id, "action": action.id, "target": data.target}
     try:
-        result = await tool.adapter.run_action(
-            token, account, action.id, data.target, dict(data.values)
+        result = await _as_user(
+            session,
+            connection,
+            lambda token: tool.adapter.run_action(
+                token, account, action.id, data.target, dict(data.values)
+            ),
         )
     except Exception as exc:  # noqa: BLE001
         failure = _fail(exc)
@@ -334,9 +360,10 @@ async def home(
     service (a personal space, their Slack, their OneDrive)."""
     tool = _tool_or_404(tool_id)
     connection, account = await _use(session, user, tool)
-    token = await _token(session, connection)
     try:
-        url = await tool.adapter.home_url(token, account)
+        url = await _as_user(
+            session, connection, lambda token: tool.adapter.home_url(token, account)
+        )
     except Exception as exc:  # noqa: BLE001
         raise _fail(exc) from exc
     if not url or not url.startswith("https://"):
