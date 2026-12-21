@@ -4,7 +4,7 @@ Add a provider by subclassing `IntegrationProvider` and listing the class
 here — nothing else in the API or the worker names a provider.
 """
 
-from app.integrations.base import IntegrationProvider
+from app.integrations.base import CollabTool, IntegrationProvider
 from app.integrations.config import IntegrationSettings, get_integration_settings
 from app.integrations.confluence import ConfluenceProvider
 from app.integrations.slack import SlackProvider
@@ -38,3 +38,15 @@ def provider_for_tool(tool_name: str) -> str | None:
         if tool_name in cls.tool_names:
             return name
     return None
+
+
+def all_collab_tools(settings: IntegrationSettings | None = None) -> list[CollabTool]:
+    """Every screen of the "Collaboration tools" area, in menu order."""
+    return [tool for provider in all_providers(settings) for tool in provider.collab_tools()]
+
+
+def get_collab_tool(tool_id: str, settings: IntegrationSettings | None = None) -> CollabTool:
+    for tool in all_collab_tools(settings):
+        if tool.id == tool_id:
+            return tool
+    raise UnknownProviderError(f"no collaboration tool named {tool_id!r}")

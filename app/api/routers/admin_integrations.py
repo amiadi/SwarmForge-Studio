@@ -18,6 +18,7 @@ migration 0020) wins over that.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
@@ -43,6 +44,8 @@ from app.integrations.confluence import SCOPES as CONFLUENCE_SCOPES
 from app.integrations.models import IntegrationApp, IntegrationSettingsRow, UserConnection
 from app.integrations.registry import PROVIDER_CLASSES
 from app.integrations.slack import USER_SCOPES as SLACK_SCOPES
+from app.integrations.slack import app_manifest as slack_manifest
+from app.integrations.slack import new_app_link as slack_new_app_link
 from app.security.audit import audit_user_action
 
 router = APIRouter(
@@ -76,6 +79,14 @@ class IntegrationAppRead(BaseModel):
     tools: list[str]
     # The permissions the service's app must grant (Slack: user token scopes).
     scopes: list[str]
+    # Opens the service's "create an app" with everything filled in, where
+    # the service offers that (Slack's app manifests), and the same
+    # settings to paste by hand.
+    create_app_url: str | None = None
+    manifest: dict | None = None
+    # Whether the service can reach this system's address from the
+    # internet (needed for pushed events); False for a private address.
+    public_address: bool = True
     connected_users: int
     updated_by: str | None
     updated_at: datetime | None
@@ -116,6 +127,26 @@ class AddressUpdate(BaseModel):
     # Null or "": forget what was set here, so the environment's applies.
     public_base_url: str | None = Field(default=None, max_length=500)
     return_origins: list[str] = Field(default_factory=list, max_length=20)
+
+
+_PRIVATE_SUFFIXES = (".internal", ".local", ".lan", ".home", ".corp", ".localdomain", ".test")
+
+
+def is_public_address(base_url: str) -> bool:
+    """Whether a service on the internet could plausibly call this
+    address: https, and not localhost, a private IP or an internal-only
+    name. A guess from the name alone; nothing is looked up."""
+    parts = urlsplit(base_url)
+    host = (parts.hostname or "").lower()
+    if parts.scheme != "https" or not host or "." not in host:
+        return False
+    if host == "localhost" or host.endswith(_PRIVATE_SUFFIXES):
+        return False
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return True
+    return address.is_global
 
 
 def _origin_or_422(value: str, what: str) -> str:
@@ -193,6 +224,11 @@ async def _read(session: AsyncSession, provider: str) -> IntegrationAppRead:
     admin_set = row is not None and bool(row.client_id or stored)
     source = "admin" if admin_set else "environment" if env_values.get("client_id") else "none"
     provider_obj = cls(effective)
+    public = is_public_address(effective.public_base_url)
+    manifest = None
+    if provider == "slack":
+        events = f"{effective.public_base_url.rstrip('/')}/v1/integrations/slack/events"
+        manifest = slack_manifest(effective.redirect_uri(provider), events if public else None)
     connected = await session.scalar(
         select(func.count()).select_from(UserConnection).where(UserConnection.provider == provider)
     )
@@ -214,6 +250,9 @@ async def _read(session: AsyncSession, provider: str) -> IntegrationAppRead:
         else None,
         tools=list(cls.tool_names),
         scopes=list(SCOPES.get(provider, ())),
+        create_app_url=slack_new_app_link(manifest) if manifest else None,
+        manifest=manifest,
+        public_address=public,
         connected_users=int(connected or 0),
         updated_by=row.updated_by if row is not None else None,
         updated_at=row.updated_at if row is not None else None,

@@ -73,6 +73,13 @@ class IntegrationSettings(BaseSettings):
     atlassian_client_id: str | None = None
     atlassian_client_secret: str | None = None
 
+    # The "Collaboration tools" area's live stream (GET /v1/me/collab/stream):
+    # how often it looks for new updates in the database, and how often it
+    # asks services that can't push (Confluence) for recent activity.
+    collab_stream_poll_seconds: float = 3.0
+    collab_sync_seconds: float = 60.0
+    collab_stream_heartbeat_seconds: float = 15.0
+
     # Services turned off for everyone. A system admin sets this in the
     # admin area; SWARMFORGE_DISABLED_PROVIDERS='["slack"]' also works.
     disabled_providers: list[str] = []

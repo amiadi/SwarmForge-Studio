@@ -19,7 +19,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
 
-from app.integrations import http
+from app.integrations import http, workspace
 from app.integrations.base import (
     READ_PERMISSIONS,
     WRITE_PERMISSIONS,
@@ -29,6 +29,20 @@ from app.integrations.base import (
     OAuthExchangeError,
     OAuthTokens,
     truncate,
+)
+from app.integrations.markup import html_to_markdown, text_to_html_paragraphs
+from app.integrations.workspace import (
+    ActionResult,
+    ActionSpec,
+    CollectionSpec,
+    Comment,
+    FieldSpec,
+    Item,
+    ItemDetail,
+    Listing,
+    WorkspaceError,
+    WorkspaceSpec,
+    require,
 )
 from app.tools import ToolSpec
 
@@ -73,13 +87,80 @@ def _storage_body(text: str) -> str:
     return "".join(f"<p>{html.escape(line)}</p>" for line in text.splitlines() if line.strip())
 
 
+def _cql_quote(value: str) -> str:
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
 def _cql_text(query: str) -> str:
-    return 'text ~ "' + query.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    return "text ~ " + _cql_quote(query)
+
+
+_READ = "read:confluence-content.all"
+_SEARCH = "search:confluence"
+_SPACES = "read:confluence-space.summary"
+_WRITE = "write:confluence-content"
+_PAGE_SIZE = 25
+_TEXT = FieldSpec("text", ("טקסט", "Text"), kind="textarea", required=True)
+
+WORKSPACE = WorkspaceSpec(
+    layout="docs",
+    collections=(
+        CollectionSpec(
+            "recent",
+            ("עודכנו לאחרונה", "Recently updated"),
+            icon="clock",
+            searchable=True,
+            needs=(_SEARCH,),
+        ),
+        CollectionSpec("spaces", ("מרחבים", "Spaces"), icon="building", needs=(_SPACES,)),
+        CollectionSpec(
+            "pages", ("דפים", "Pages"), icon="list", searchable=True, needs=(_SEARCH,), hidden=True
+        ),
+    ),
+    actions=(
+        ActionSpec(
+            "create_page",
+            ("דף חדש", "New page"),
+            on="collection",
+            applies_to=("recent", "spaces", "pages"),
+            needs=(_WRITE,),
+            fields=(
+                FieldSpec(
+                    "space",
+                    ("מרחב", "Space"),
+                    kind="select",
+                    required=True,
+                    options_from="spaces",
+                    from_parent=True,
+                ),
+                FieldSpec("title", ("כותרת", "Title"), required=True),
+                FieldSpec("body", ("תוכן", "Content"), kind="textarea", required=True),
+            ),
+        ),
+        ActionSpec(
+            "append",
+            ("הוספה בסוף הדף", "Add to the end"),
+            on="item",
+            applies_to=("page",),
+            needs=(_READ, _WRITE),
+            fields=(_TEXT,),
+        ),
+        ActionSpec(
+            "comment",
+            ("תגובה", "Comment"),
+            on="item",
+            applies_to=("page",),
+            needs=(_WRITE,),
+            fields=(_TEXT,),
+        ),
+    ),
+)
 
 
 class ConfluenceProvider(IntegrationProvider):
     name = "confluence"
     display_name = "Confluence"
+    vendor = "Atlassian"
     tool_names = (
         "confluence_search",
         "confluence_get_page",
@@ -88,6 +169,7 @@ class ConfluenceProvider(IntegrationProvider):
         "confluence_list_spaces",
     )
     supports_sync = True
+    workspace = WORKSPACE
 
     def is_configured(self) -> bool:
         return bool(self.settings.atlassian_client_id and self.settings.atlassian_client_secret)
@@ -374,3 +456,265 @@ class ConfluenceProvider(IntegrationProvider):
                 )
             )
         return updates
+
+    # --- the "Collaboration tools" area ------------------------------------
+
+    def _web_base(self, account: ConnectedAccount, body: dict | None = None) -> str:
+        base = ((body or {}).get("_links") or {}).get("base")
+        if base:
+            return str(base).rstrip("/")
+        return f"{str(account.config.get('site_url') or '').rstrip('/')}/wiki"
+
+    async def _call(self, token: str, account: ConnectedAccount, method: str, path: str, **kw):  # type: ignore[no-untyped-def]
+        return await workspace.call(
+            "Confluence", method, f"{self._base(account)}{path}", token, **kw
+        )
+
+    async def list_items(
+        self,
+        access_token: str,
+        account: ConnectedAccount,
+        collection: str,
+        parent: str | None,
+        query: str | None,
+        cursor: str | None,
+    ) -> Listing:
+        start = int(cursor) if cursor and cursor.isdigit() else 0
+        if collection == "spaces":
+            body = await self._call(
+                access_token,
+                account,
+                "GET",
+                "/rest/api/space",
+                params={"limit": _PAGE_SIZE, "start": start, "status": "current"},
+            )
+            web = self._web_base(account, body)
+            results = body.get("results") or []
+            items = [
+                Item(
+                    id=str(s.get("key")),
+                    title=str(s.get("name") or s.get("key")),
+                    kind="space",
+                    subtitle=("Personal" if s.get("type") == "personal" else str(s.get("key"))),
+                    url=f"{web}{(s.get('_links') or {}).get('webui', '')}",
+                    opens="pages",
+                )
+                for s in results
+                if s.get("key")
+            ]
+            more = bool((body.get("_links") or {}).get("next"))
+            return Listing(items, str(start + len(results)) if more else None)
+
+        clauses = ["type in (page, blogpost)"]
+        if collection == "pages":
+            if not parent:
+                raise WorkspaceError(400, "pick a space first")
+            clauses.append(f"space = {_cql_quote(parent)}")
+        elif collection != "recent":
+            raise WorkspaceError(404, f"no collection {collection!r}")
+        if query:
+            clauses.append(_cql_text(query))
+        elif collection == "recent":
+            clauses.append(
+                "(contributor = currentUser() OR watcher = currentUser() "
+                "OR mention = currentUser())"
+            )
+        cql = " AND ".join(clauses) + " ORDER BY lastmodified DESC"
+        body = await self._call(
+            access_token,
+            account,
+            "GET",
+            "/rest/api/search",
+            params={"cql": cql, "limit": _PAGE_SIZE, "start": start},
+        )
+        web = self._web_base(account, body)
+        results = body.get("results") or []
+        items = []
+        for r in results:
+            content = r.get("content") or {}
+            if not content.get("id"):
+                continue
+            excerpt = html.unescape(_TAG_RE.sub("", r.get("excerpt") or "")).strip()
+            space = (r.get("resultGlobalContainer") or {}).get("title")
+            items.append(
+                Item(
+                    id=str(content["id"]),
+                    title=str(r.get("title") or content.get("title") or ""),
+                    kind="page",
+                    subtitle=" · ".join(p for p in (space, excerpt[:140]) if p) or None,
+                    url=f"{web}{r.get('url', '')}" if r.get("url") else None,
+                    updated_at=r.get("lastModified"),
+                )
+            )
+        total = body.get("totalSize")
+        more = (
+            start + len(results) < total
+            if isinstance(total, int)
+            else bool((body.get("_links") or {}).get("next"))
+        )
+        return Listing(items, str(start + len(results)) if more and results else None)
+
+    async def get_item(
+        self, access_token: str, account: ConnectedAccount, kind: str, item_id: str
+    ) -> ItemDetail:
+        if kind != "page" or not item_id.isdigit():
+            raise WorkspaceError(404, "no such page")
+        body = await self._call(
+            access_token,
+            account,
+            "GET",
+            f"/rest/api/content/{item_id}",
+            params={"expand": "body.view,version,space,history.lastUpdated,history.createdBy"},
+        )
+        web = self._web_base(account, body)
+        version = body.get("version") or {}
+        history = body.get("history") or {}
+        updated = history.get("lastUpdated") or {}
+        facts = [
+            ("space", str((body.get("space") or {}).get("name") or "")),
+            ("version", str(version.get("number") or "")),
+            ("created_by", str((history.get("createdBy") or {}).get("displayName") or "")),
+            ("updated_by", str((updated.get("by") or {}).get("displayName") or "")),
+            ("updated_at", str(updated.get("when") or version.get("when") or "")),
+        ]
+        comments_body = await self._call(
+            access_token,
+            account,
+            "GET",
+            f"/rest/api/content/{item_id}/child/comment",
+            params={"expand": "body.view,history", "limit": 50, "depth": "all"},
+        )
+        comments = [
+            Comment(
+                id=str(c.get("id")),
+                author=str(
+                    ((c.get("history") or {}).get("createdBy") or {}).get("displayName") or ""
+                ),
+                at=(c.get("history") or {}).get("createdDate"),
+                body=html_to_markdown(((c.get("body") or {}).get("view") or {}).get("value")),
+            )
+            for c in comments_body.get("results") or []
+        ]
+        return ItemDetail(
+            id=str(body.get("id") or item_id),
+            kind="page",
+            title=str(body.get("title") or ""),
+            body=html_to_markdown(((body.get("body") or {}).get("view") or {}).get("value")),
+            url=f"{web}{(body.get('_links') or {}).get('webui', '')}",
+            facts=[(k, v) for k, v in facts if v],
+            comments=comments,
+        )
+
+    async def run_action(
+        self,
+        access_token: str,
+        account: ConnectedAccount,
+        action: str,
+        target: str | None,
+        values: dict,
+    ) -> ActionResult:
+        if action == "create_page":
+            space = str(values.get("space") or target or "").strip()
+            if not space:
+                raise WorkspaceError(400, "'space' is required")
+            title, text = require(values, "title", "body")
+            body = await self._call(
+                access_token,
+                account,
+                "POST",
+                "/rest/api/content",
+                json={
+                    "type": "page",
+                    "title": title,
+                    "space": {"key": space},
+                    "body": {
+                        "storage": {
+                            "value": text_to_html_paragraphs(text),
+                            "representation": "storage",
+                        }
+                    },
+                },
+            )
+            return ActionResult(
+                ("הדף נוצר.", "The page was created."),
+                item_id=str(body.get("id")),
+                item_kind="page",
+                url=f"{self._web_base(account, body)}{(body.get('_links') or {}).get('webui', '')}",
+            )
+        if not target or not target.isdigit():
+            raise WorkspaceError(400, "pick a page first")
+        (text,) = require(values, "text")
+        if action == "append":
+            current = await self._call(
+                access_token,
+                account,
+                "GET",
+                f"/rest/api/content/{target}",
+                params={"expand": "body.storage,version"},
+            )
+            storage = ((current.get("body") or {}).get("storage") or {}).get("value", "")
+            await self._call(
+                access_token,
+                account,
+                "PUT",
+                f"/rest/api/content/{target}",
+                json={
+                    "id": target,
+                    "type": current.get("type") or "page",
+                    "title": current.get("title"),
+                    "version": {"number": int((current.get("version") or {}).get("number", 0)) + 1},
+                    "body": {
+                        "storage": {
+                            "value": storage + text_to_html_paragraphs(text),
+                            "representation": "storage",
+                        }
+                    },
+                },
+            )
+            return ActionResult(
+                ("הטקסט נוסף בסוף הדף.", "The text was added to the end of the page."),
+                item_id=target,
+                item_kind="page",
+            )
+        if action == "comment":
+            current = await self._call(access_token, account, "GET", f"/rest/api/content/{target}")
+            await self._call(
+                access_token,
+                account,
+                "POST",
+                "/rest/api/content",
+                json={
+                    "type": "comment",
+                    "container": {"id": target, "type": current.get("type") or "page"},
+                    "body": {
+                        "storage": {
+                            "value": text_to_html_paragraphs(text),
+                            "representation": "storage",
+                        }
+                    },
+                },
+            )
+            return ActionResult(
+                ("התגובה נוספה.", "The comment was added."), item_id=target, item_kind="page"
+            )
+        raise WorkspaceError(404, f"no action {action!r}")
+
+    def update_target(self, event_type: str, payload: dict) -> tuple[str, str, str] | None:
+        page = payload.get("id")
+        return ("confluence", "page", str(page)) if page else None
+
+    async def home_url(self, access_token: str, account: ConnectedAccount) -> str | None:
+        """The user's personal space when they have one, else their
+        Confluence home page."""
+        site = str(account.config.get("site_url") or "").rstrip("/")
+        if account.account_id:
+            try:
+                space = await self._call(
+                    access_token, account, "GET", f"/rest/api/space/~{account.account_id}"
+                )
+            except WorkspaceError:
+                space = None
+            webui = ((space or {}).get("_links") or {}).get("webui")
+            if webui:
+                return f"{self._web_base(account, space)}{webui}"
+        return f"{site}/wiki/home" if site else None

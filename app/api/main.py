@@ -44,6 +44,7 @@ from app.api.routers import (
     admin_system,
     api_keys,
     attention,
+    collab,
     connections,
     deployment,
     mail,
@@ -151,6 +152,7 @@ app.include_router(org_identity.router)
 app.include_router(webhooks.router)
 app.include_router(integrations_router.router)
 app.include_router(integrations_router.public_router)
+app.include_router(collab.router)
 app.include_router(security.router)
 app.include_router(deployment.router)
 app.include_router(admin.router)

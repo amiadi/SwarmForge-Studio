@@ -363,9 +363,7 @@ def _complete(
         return response
 
 
-def _call_tool(
-    tool: Any, name: str, arguments: dict, limits: ExecutionLimits
-) -> tuple[str, str]:
+def _call_tool(tool: Any, name: str, arguments: dict, limits: ExecutionLimits) -> tuple[str, str]:
     """Runs one tool call; returns (what to tell the model, outcome)."""
     started = time.perf_counter()
     tool_label = m.bounded("tool", name) if tool is not None else "unknown"

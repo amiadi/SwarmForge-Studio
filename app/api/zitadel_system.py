@@ -88,8 +88,7 @@ def _validate_domain(domain: str) -> str:
     domain = domain.strip()
     if not domain or len(domain) > _MAX_DOMAIN_LENGTH or not _DOMAIN_RE.match(domain):
         raise DomainRejected(
-            "domain must be a bare hostname or IP address, no scheme, "
-            "path, port or whitespace"
+            "domain must be a bare hostname or IP address, no scheme, path, port or whitespace"
         )
     return domain
 
@@ -133,9 +132,7 @@ async def add_instance_domain(settings: Settings, domain: str) -> str:
     base = settings.zitadel_system_api_url
 
     async with httpx.AsyncClient(timeout=10.0) as client:
-        search = await client.post(
-            f"{base}/system/v1/instances/_search", headers=headers, json={}
-        )
+        search = await client.post(f"{base}/system/v1/instances/_search", headers=headers, json={})
         search.raise_for_status()
         instances = search.json().get("result", [])
         if len(instances) != 1:
