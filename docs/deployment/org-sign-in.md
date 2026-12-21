@@ -65,11 +65,24 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 | `bind_dn`, `bind_password` | the account that searches the directory; any ordinary account may read Active Directory, so use a low-privilege service account, never a domain admin | |
 | `user_object_classes` | entries that are people | `["user"]` |
 | `user_filters` | attributes matched against what the person types | `["sAMAccountName", "mail"]` |
-| `id_attribute` | the attribute that never changes for a person | `objectGUID` |
+| `id_attribute` | a text attribute that stays the same for a person | `sAMAccountName` |
 | `first_name_attribute`, `last_name_attribute`, `display_name_attribute`, `email_attribute`, `username_attribute` | where the person's details are | Active Directory's names |
 | `root_ca_pem` | the CA that signed the directory's certificate, for `ldaps://` or StartTLS with a private CA | |
 | `timeout_seconds` | per server | 10 |
 | `auto_create_users` | make the person's SwarmForge account on their first sign-in | `true` |
+
+Every person attribute must hold text. Attributes that hold bytes, such
+as `objectGUID`, `objectSid` or `thumbnailPhoto`, are refused with a 422.
+The sign-in service (Zitadel, checked on v4.22.0) stores what it reads
+for a person in its database as JSON, and a byte 0 in the value makes
+that store fail, so that person could never sign in. For `objectGUID`
+that is about one person in sixteen. `sAMAccountName` is the default id.
+`userPrincipalName` works too, and OpenLDAP has `entryUUID`. If a
+person's id later changes (a renamed account), they show up as a new
+person to the sign-in service. A directory added
+earlier with `objectGUID` keeps working for everyone else, and the
+Sign-in page shows a warning on it. To move it, add the directory again
+with a text id, then remove the old one.
 
 The directory must be reachable from the sign-in service (Zitadel), not
 from the person's browser. Use `ldaps://` or StartTLS outside a test

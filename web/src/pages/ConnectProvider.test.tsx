@@ -82,6 +82,7 @@ describe("guides", () => {
   it("explains Entra's error codes", () => {
     expect(failureHint("AADSTS50011: The redirect URI ... does not match")?.[1]).toMatch(/redirect address/);
     expect(failureHint("invalid_client: AADSTS7000215 Invalid client secret provided")?.[1]).toMatch(/Secret ID/);
+    expect(failureHint("the sign-in service couldn't store one of this person's attributes (it holds bytes, such as objectGUID)")?.[1]).toMatch(/sAMAccountName as the id/);
     expect(failureHint("something else")).toBeNull();
   });
 });

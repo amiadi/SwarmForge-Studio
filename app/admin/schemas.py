@@ -478,7 +478,7 @@ class LdapProviderCreate(_Strict):
         default_factory=lambda: ["sAMAccountName", "mail"], min_length=1, max_length=10
     )
     timeout_seconds: int = Field(default=10, ge=1, le=60)
-    id_attribute: str = Field(default="objectGUID", pattern=_LDAP_NAME)
+    id_attribute: str = Field(default="sAMAccountName", pattern=_LDAP_NAME)
     first_name_attribute: str = Field(default="givenName", pattern=_LDAP_NAME)
     last_name_attribute: str = Field(default="sn", pattern=_LDAP_NAME)
     display_name_attribute: str = Field(default="displayName", pattern=_LDAP_NAME)
@@ -488,6 +488,22 @@ class LdapProviderCreate(_Strict):
     # Make a SwarmForge user in this org on someone's first sign-in. They
     # start with no role; an org admin gives them one under Members.
     auto_create_users: bool = True
+
+    @model_validator(mode="after")
+    def _text_attributes(self) -> LdapProviderCreate:
+        from app.admin.org_identity import binary_attribute_message, is_binary_ldap_attribute
+
+        for name in (
+            self.id_attribute,
+            self.first_name_attribute,
+            self.last_name_attribute,
+            self.display_name_attribute,
+            self.email_attribute,
+            self.username_attribute,
+        ):
+            if is_binary_ldap_attribute(name):
+                raise ValueError(binary_attribute_message(name))
+        return self
 
 
 class OidcProviderCreate(_Strict):

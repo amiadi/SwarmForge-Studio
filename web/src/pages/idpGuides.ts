@@ -653,6 +653,10 @@ export function toRequest(
 export function failureHint(text: string): Text | null {
   const hints: [RegExp, Text][] = [
     [
+      /holds bytes|unsupported Unicode escape|22P05/i,
+      ["אחד המאפיינים של האדם הזה מכיל בתים ולא טקסט (כמו objectGUID). הוסיפו את הספריה מחדש עם sAMAccountName כמזהה.", "One of this person's attributes holds bytes, not text (such as objectGUID). Add the directory again with sAMAccountName as the id."],
+    ],
+    [
       /AADSTS50011|redirect_uri|redirect uri|reply url/i,
       ["כתובת החזרה לא רשומה אצל הספק. העתיקו אותה שוב מהמדריך, בדיוק כפי שהיא.", "The redirect address isn't registered at the provider. Copy it again from the guide, exactly as it is."],
     ],

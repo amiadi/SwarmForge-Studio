@@ -74,6 +74,41 @@ SAML_METADATA_XML_MAX = 500_000
 _ENTITY_ID = re.compile(r"""\bentityID\s*=\s*["']([^"'<>]{1,1000})["']""")
 
 
+# Directory attributes whose values are bytes, not text. Zitadel (checked in
+# v4.22.0) copies every attribute it reads for a person into a JSON event in
+# Postgres; a byte 0 in the value becomes \u0000, which Postgres refuses, so
+# that person can never sign in. objectGUID has a byte 0 for about one person
+# in sixteen; objectSid always has one.
+BINARY_LDAP_ATTRIBUTES = frozenset(
+    {
+        "objectguid",
+        "objectsid",
+        "sidhistory",
+        "tokengroups",
+        "ms-ds-consistencyguid",
+        "msexchmailboxguid",
+        "thumbnailphoto",
+        "jpegphoto",
+        "photo",
+        "usercertificate",
+        "usersmimecertificate",
+    }
+)
+
+
+def is_binary_ldap_attribute(name: str) -> bool:
+    base, _, option = name.strip().lower().partition(";")
+    return base in BINARY_LDAP_ATTRIBUTES or option == "binary"
+
+
+def binary_attribute_message(name: str) -> str:
+    return (
+        f"{name} holds bytes, not text, and the sign-in service can't store it for "
+        "everyone; use a text attribute such as sAMAccountName, userPrincipalName "
+        "or (OpenLDAP) entryUUID"
+    )
+
+
 @dataclass
 class LdapSettings:
     """What an LDAP sign-in needs. `servers`: ldap:// or ldaps:// URLs,
@@ -93,8 +128,10 @@ class LdapSettings:
     user_filters: list[str] = field(default_factory=lambda: ["sAMAccountName", "mail"])
     timeout_seconds: int = 10
     # The directory's attributes for a person's details (Active
-    # Directory's names by default).
-    id_attribute: str = "objectGUID"
+    # Directory's names by default). The id is a text attribute: Zitadel
+    # keeps the attributes it reads in a JSON event, and a binary one such
+    # as objectGUID breaks that for some people (see BINARY_LDAP_ATTRIBUTES).
+    id_attribute: str = "sAMAccountName"
     first_name_attribute: str = "givenName"
     last_name_attribute: str = "sn"
     display_name_attribute: str = "displayName"
@@ -120,8 +157,21 @@ class LdapSettings:
             raise ValueError("give at least one user filter and one object class")
         if not 1 <= self.timeout_seconds <= 60:
             raise ValueError("the timeout must be 1 to 60 seconds")
+        for attribute in self.attributes():
+            if is_binary_ldap_attribute(attribute):
+                raise ValueError(binary_attribute_message(attribute))
         if self.root_ca_pem is not None and "-----BEGIN CERTIFICATE-----" not in self.root_ca_pem:
             raise ValueError("root_ca_pem must be a PEM certificate")
+
+    def attributes(self) -> list[str]:
+        return [
+            self.id_attribute,
+            self.first_name_attribute,
+            self.last_name_attribute,
+            self.display_name_attribute,
+            self.email_attribute,
+            self.username_attribute,
+        ]
 
     def body(self) -> dict[str, Any]:
         body: dict[str, Any] = {
@@ -416,6 +466,7 @@ def _summary(provider: dict, sign_in_url: str = "") -> dict[str, Any]:
     details: dict[str, Any] = {}
     if kind == "ldap":
         ldap = config.get("ldap") or {}
+        id_attribute = str((ldap.get("attributes") or {}).get("idAttribute") or "")
         details = {
             "servers": list(ldap.get("servers") or []),
             "start_tls": bool(ldap.get("startTls")),
@@ -424,6 +475,8 @@ def _summary(provider: dict, sign_in_url: str = "") -> dict[str, Any]:
             "user_object_classes": list(ldap.get("userObjectClasses") or []),
             "user_filters": list(ldap.get("userFilters") or []),
             "has_root_ca": bool(ldap.get("rootCa")),
+            "id_attribute": id_attribute,
+            "id_attribute_binary": is_binary_ldap_attribute(id_attribute),
         }
     elif kind == "oidc":
         oidc = config.get("oidc") or {}
@@ -613,11 +666,18 @@ class OrgIdentity:
             "POST",
             "/v2/idp_intents",
             {"idpId": idp_id, "ldap": {"username": username, "password": password}},
-            ok=(400, 401, 403, 404, 412),
+            ok=(400, 401, 403, 404, 412, 500),
         )
         intent = started.get("idpIntent") or {}
         if status >= 400 or not intent.get("idpIntentId"):
-            return {"ok": False, "reason": _short(started) or "the directory refused the sign-in"}
+            reason = _short(started)
+            if _BYTES_REFUSED in reason:
+                reason = (
+                    "the directory answered, but the sign-in service couldn't store one of "
+                    "this person's attributes (it holds bytes, such as objectGUID); add the "
+                    "directory again with a text id attribute such as sAMAccountName"
+                )
+            return {"ok": False, "reason": reason or "the directory refused the sign-in"}
         _, found = await self._call(
             "POST",
             f"/v2/idp_intents/{intent['idpIntentId']}",
@@ -849,6 +909,10 @@ def _flat(raw: dict) -> dict:
 
 def _web_address(url: str) -> bool:
     return urlsplit(url).scheme in ("https", "http") and bool(urlsplit(url).hostname)
+
+
+# Postgres's words when a JSON value holds \u0000 (SQLSTATE 22P05).
+_BYTES_REFUSED = "unsupported Unicode escape sequence"
 
 
 def _short(body: dict) -> str:
