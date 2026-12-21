@@ -23,6 +23,8 @@ images:
   caddy: caddy:2.11.9-alpine
   temporalUi: temporalio/ui:2.60.1
   oauth2Proxy: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6
+  # The test identity providers (testIdp below).
+  keycloak: docker.io/keycloak/keycloak:26.8.3
 imagePullSecrets: []
 
 secrets:
@@ -40,6 +42,8 @@ hosts:
   grafana: grafana.swarmforge.internal
   # The Temporal UI (when sso.temporalUi and its sign-in are set up).
   temporal: temporal.swarmforge.internal
+  # The test Keycloak (when testIdp.enabled).
+  keycloak: keycloak.swarmforge.internal
   # Public HTTPS port the hostnames are reached on (443 unless your
   # ingress controller listens elsewhere).
   httpsPort: 443
@@ -300,3 +304,46 @@ observability:
     resources:
       requests: {cpu: 50m, memory: 128Mi}
       limits: {memory: 512Mi}
+
+# Test identity providers (docs/deployment/test-idp.md): a Samba Active
+# Directory domain controller (LDAP, at ldap://samba:389 inside the
+# namespace) and a Keycloak server with a test realm (at hosts.keycloak),
+# stand-ins for an organization's own sign-in. For testing only, never for
+# production. ./install.sh fills all of this in. With Helm alone:
+# - put these keys in secrets.existingSecret: test-idp-samba-admin-password,
+#   test-idp-password-<login> for each of samba.logins,
+#   test-idp-keycloak-admin-password, and test-idp-keycloak-realm (the
+#   realm JSON Keycloak imports on its first start);
+# - create the Service keycloak-gateway (selector
+#   app.kubernetes.io/name=keycloak, app.kubernetes.io/part-of=swarmforge,
+#   port 443 and the public HTTPS port to 8443), put its cluster address
+#   in keycloakIP and leave that address out of
+#   zitadel.httpClientDenyList, so Zitadel reaches Keycloak at its public
+#   name;
+# - with a certificate Zitadel doesn't trust by itself, put its CA in a
+#   ConfigMap (key ca.crt) and name it in caConfigMap.
+testIdp:
+  enabled: false
+  keycloakIP: ""
+  # Keycloak's public URL (its issuer's base): https://<hosts.keycloak>[:port].
+  keycloakURL: ""
+  caConfigMap: ""
+  storageClass: ""
+  samba:
+    # Built from deploy/test-idp/samba (images.yml publishes it).
+    image: ghcr.io/amiadi/swarmforge-studio-test-samba:latest
+    realm: AD.SWARMFORGE.INTERNAL
+    domain: SFTEST
+    # "login:first:last:group ..." and the logins whose passwords the
+    # Secret holds.
+    users: "alice:Alice:Admin:swarmforge-admins bob:Bob:User:swarmforge-users carol:Carol:Leaver:swarmforge-users ldapbind:LDAP:Bind:swarmforge-service"
+    logins: [alice, bob, carol, ldapbind]
+    storageSize: 1Gi
+    resources:
+      requests: {cpu: 50m, memory: 128Mi}
+      limits: {memory: 512Mi}
+  keycloak:
+    storageSize: 1Gi
+    resources:
+      requests: {cpu: 100m, memory: 512Mi}
+      limits: {memory: 1Gi}

@@ -6,7 +6,7 @@ be tried without a real Active Directory or Entra ID.
 They are stand-ins for testing, not for production:
 
 - off unless `test_idp.enabled` is true;
-- only on the compose target for now;
+- on the compose, k3s and kubernetes targets (not Swarm);
 - nothing on the host: no packages, and no host ports. Samba (LDAP on
   389, its own DNS on 53) is reached only on the stack's private network.
   Keycloak is reached by browsers through the stack's own proxy, at
@@ -124,13 +124,119 @@ def compose_env(answers: dict, secrets: dict) -> dict[str, str]:
         "SWARMFORGE_TEST_IDP_SAMBA_REALM": samba_realm(answers),
         "SWARMFORGE_TEST_IDP_SAMBA_DOMAIN": SAMBA_NETBIOS,
         "SWARMFORGE_TEST_IDP_SAMBA_ADMIN_PASSWORD": secrets[SAMBA_ADMIN_KEY],
-        "SWARMFORGE_TEST_IDP_SAMBA_USERS": " ".join(
-            f"{login}:{first}:{last}:{group}" for login, first, last, group in SAMBA_USERS
-        ),
+        "SWARMFORGE_TEST_IDP_SAMBA_USERS": samba_users_spec(),
     }
     for login, *_ in SAMBA_USERS:
         env[f"SWARMFORGE_TEST_IDP_PASSWORD_{login.upper()}"] = secrets[user_password_key(login)]
     return env
+
+
+# -- Kubernetes (the chart's templates/test-idp.yaml) ----------------------
+# Zitadel reaches Keycloak at its public name, the same URL browsers use
+# (an OIDC issuer must match). On Kubernetes that name points, inside the
+# Zitadel pod only (hostAliases), at this Service, which the installer
+# creates itself (kubectl, before Helm) so its cluster address is known
+# when the deny list Zitadel gets is worked out: Zitadel may call that one
+# address and still none of the cluster's other services. Keycloak serves
+# HTTPS there itself, with the stack's own certificate.
+KEYCLOAK_GATEWAY_SERVICE = "keycloak-gateway"
+KEYCLOAK_HTTPS_PORT = 8443
+CA_CONFIGMAP = "swarmforge-test-idp-ca"
+# The Samba image for Kubernetes, next to the api image in the same
+# registry (images.yml publishes it), unless images.test_samba says.
+SAMBA_IMAGE_NAME = "swarmforge-studio-test-samba"
+
+
+def samba_users_spec() -> str:
+    """SAMBA_USERS for the Samba image: "login:first:last:group ..."."""
+    return " ".join(f"{login}:{first}:{last}:{group}" for login, first, last, group in SAMBA_USERS)
+
+
+def registry_samba_image(answers: dict) -> str:
+    """images.test_samba, or the api image's name with the Samba image's
+    name in its place (same registry, same tag)."""
+    images = answers.get("images") or {}
+    if images.get("test_samba"):
+        return str(images["test_samba"])
+    api = str(images.get("api") or "")
+    repo, sep, tag = api.rpartition(":")
+    if not sep or "/" in tag:
+        repo, tag = api, "latest"
+    head, _, _ = repo.rpartition("/")
+    return f"{head + '/' if head else ''}{SAMBA_IMAGE_NAME}:{tag}"
+
+
+def keycloak_gateway_service(answers: dict, namespace: str) -> dict:
+    """The Service Zitadel reaches Keycloak through (see above): port 443,
+    and also the public HTTPS port when it isn't 443, both to Keycloak's
+    own HTTPS port."""
+    ports = [{"name": "https", "port": 443, "targetPort": KEYCLOAK_HTTPS_PORT}]
+    public = config.public_https_port(answers)
+    if public != 443:
+        ports.append({"name": "https-public", "port": public, "targetPort": KEYCLOAK_HTTPS_PORT})
+    return {
+        "apiVersion": "v1",
+        "kind": "Service",
+        "metadata": {
+            "name": KEYCLOAK_GATEWAY_SERVICE,
+            "namespace": namespace,
+            "labels": {"app.kubernetes.io/part-of": "swarmforge"},
+        },
+        "spec": {
+            "type": "ClusterIP",
+            "selector": {
+                "app.kubernetes.io/name": "keycloak",
+                "app.kubernetes.io/part-of": "swarmforge",
+            },
+            "ports": ports,
+        },
+    }
+
+
+def ca_configmap(namespace: str, ca_pem: str) -> dict:
+    """The CA Zitadel trusts for Keycloak's certificate (on top of its
+    usual roots)."""
+    return {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {
+            "name": CA_CONFIGMAP,
+            "namespace": namespace,
+            "labels": {"app.kubernetes.io/part-of": "swarmforge"},
+        },
+        "data": {"ca.crt": ca_pem},
+    }
+
+
+def helm_values(answers: dict, *, keycloak_ip: str | None, samba_image: str, ca: bool) -> dict:
+    """The chart's `testIdp` section (no secrets: those are in the one
+    Secret, kubernetes_secret_data below)."""
+    return {
+        "enabled": True,
+        "keycloakIP": keycloak_ip or "",
+        "keycloakURL": config.keycloak_url(answers),
+        "caConfigMap": CA_CONFIGMAP if ca else "",
+        "samba": {
+            "image": samba_image,
+            "realm": samba_realm(answers),
+            "domain": SAMBA_NETBIOS,
+            "users": samba_users_spec(),
+            "logins": [login for login, *_ in SAMBA_USERS],
+        },
+    }
+
+
+def kubernetes_secret_data(answers: dict, secrets: dict) -> dict[str, str]:
+    """The test IdPs' keys in the chart's Secret: the passwords, and the
+    realm Keycloak imports on its first start (it holds passwords too)."""
+    data = {
+        "test-idp-samba-admin-password": secrets[SAMBA_ADMIN_KEY],
+        "test-idp-keycloak-admin-password": secrets[KEYCLOAK_ADMIN_KEY],
+        "test-idp-keycloak-realm": realm_json(answers, secrets),
+    }
+    for login, *_ in SAMBA_USERS:
+        data[f"test-idp-password-{login}"] = secrets[user_password_key(login)]
+    return data
 
 
 def keycloak_realm(answers: dict, secrets: dict) -> dict:

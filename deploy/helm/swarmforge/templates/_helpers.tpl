@@ -169,3 +169,13 @@ https://{{ .host }}{{ if ne (int .root.Values.hosts.httpsPort) 443 }}:{{ .root.V
 {{- define "swarmforge.ssoTemporal" -}}
 {{- if and .Values.sso.enabled .Values.sso.temporalUi .Values.sso.temporalClientId }}true{{ end -}}
 {{- end -}}
+
+{{/* Every name the ingress answers for, space-separated (the internal
+DNS zone gets a record for each one inside it). */}}
+{{- define "swarmforge.publicHosts" -}}
+{{- $hosts := list .Values.hosts.api .Values.hosts.auth -}}
+{{- if .Values.observability.enabled -}}{{- $hosts = append $hosts .Values.hosts.grafana -}}{{- end -}}
+{{- if include "swarmforge.ssoTemporal" . -}}{{- $hosts = append $hosts .Values.hosts.temporal -}}{{- end -}}
+{{- if .Values.testIdp.enabled -}}{{- $hosts = append $hosts .Values.hosts.keycloak -}}{{- end -}}
+{{- join " " $hosts -}}
+{{- end -}}

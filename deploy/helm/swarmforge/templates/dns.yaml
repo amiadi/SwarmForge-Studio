@@ -20,7 +20,7 @@ data:
     @ IN SOA ns.{{ $zone }}. hostmaster.{{ $zone }}. 1 3600 600 86400 300
     @ IN NS ns.{{ $zone }}.
     ns IN A {{ $ip }}
-    {{- range (list .Values.hosts.api .Values.hosts.auth) }}
+    {{- range (include "swarmforge.publicHosts" . | splitList " ") }}
     {{- if hasSuffix (printf ".%s" $zone) . }}
     {{ trimSuffix (printf ".%s" $zone) . }} IN A {{ $ip }}
     {{- end }}
@@ -42,7 +42,7 @@ spec:
       labels:
         {{- include "swarmforge.selector" "dns" | nindent 8 }}
       annotations:
-        checksum/config: {{ printf "%s%s%s" $zone $ip .Values.hosts.api .Values.hosts.auth | sha256sum }}
+        checksum/config: {{ printf "%s%s%s" $zone $ip (include "swarmforge.publicHosts" .) | sha256sum }}
     spec:
       securityContext:
         runAsNonRoot: true

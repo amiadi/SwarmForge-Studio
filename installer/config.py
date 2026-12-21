@@ -376,8 +376,8 @@ def validate(answers: dict) -> list[str]:
         )
     if test_idp_enabled(answers):
         need(
-            answers.get("target") == "compose",
-            "test_idp runs only on the compose target for now",
+            answers.get("target") in TEST_IDP_TARGETS,
+            "test_idp runs on the compose, k3s and kubernetes targets (not swarm)",
         )
         host = keycloak_host(answers)
         need(
@@ -392,9 +392,18 @@ def validate(answers: dict) -> list[str]:
         )
         if host and host in others:
             errors.append("test_idp.keycloak_host must differ from the other host names")
-        net_error = _openable_network(test_idp_network(answers), max_prefix=29)
-        if net_error:
-            errors.append(f"test_idp.network: {net_error}")
+        if answers.get("target") == "compose":
+            # Docker's own network between Zitadel and the proxy; on
+            # Kubernetes Zitadel reaches Keycloak's own Service instead.
+            net_error = _openable_network(test_idp_network(answers), max_prefix=29)
+            if net_error:
+                errors.append(f"test_idp.network: {net_error}")
+        samba_image = (answers.get("images") or {}).get("test_samba")
+        if samba_image is not None:
+            need(
+                isinstance(samba_image, str) and bool(samba_image.strip()),
+                "images.test_samba must be an image name",
+            )
     if signup_enabled(answers):
         signup = answers.get("signup") or {}
         kinds = signup.get("kinds") or []
@@ -524,6 +533,11 @@ def signup_kinds(answers: dict) -> list[str]:
     return [k for k in ("individual", "org") if k in kinds]
 
 
+# The targets the test identity providers run on: compose (Docker's own
+# network to the proxy) and Kubernetes (the chart's test-idp.yaml).
+TEST_IDP_TARGETS = ("compose", "k3s", "kubernetes")
+
+
 def test_idp_enabled(answers: dict) -> bool:
     """The test identity providers (Samba AD and Keycloak) are deployed."""
     return bool((answers.get("test_idp") or {}).get("enabled"))
@@ -606,17 +620,23 @@ def test_idp_network(answers: dict) -> str:
     return str((answers.get("test_idp") or {}).get("network") or "172.31.250.0/28")
 
 
-def zitadel_allowed_networks(answers: dict) -> list[str]:
-    """The internal networks Zitadel may call for an org's sign-in."""
+def zitadel_allowed_networks(answers: dict, keycloak_ip: str | None = None) -> list[str]:
+    """The internal networks Zitadel may call for an org's sign-in. On
+    Kubernetes the test Keycloak is reached at its own Service's address
+    (keycloak_ip, known once that Service exists), and only that one."""
     nets = [str(n) for n in (answers.get("org_sign_in") or {}).get("internal_networks") or []]
     if test_idp_enabled(answers):
-        nets.append(test_idp_network(answers))
+        if is_kubernetes(answers):
+            if keycloak_ip:
+                nets.append(str(ipaddress.ip_network(keycloak_ip)))
+        else:
+            nets.append(test_idp_network(answers))
     return nets
 
 
-def zitadel_denylist(answers: dict) -> list[str]:
+def zitadel_denylist(answers: dict, keycloak_ip: str | None = None) -> list[str]:
     """Zitadel's default deny list without the allowed networks."""
-    allowed = [ipaddress.ip_network(n) for n in zitadel_allowed_networks(answers)]
+    allowed = [ipaddress.ip_network(n) for n in zitadel_allowed_networks(answers, keycloak_ip)]
     out: list[str] = []
     for entry in ZITADEL_DENYLIST:
         if "/" not in entry:

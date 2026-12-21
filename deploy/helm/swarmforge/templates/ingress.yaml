@@ -28,6 +28,9 @@ spec:
         {{- if include "swarmforge.ssoTemporal" . }}
         - {{ .Values.hosts.temporal | quote }}
         {{- end }}
+        {{- if .Values.testIdp.enabled }}
+        - {{ .Values.hosts.keycloak | quote }}
+        {{- end }}
       secretName: {{ $tls.secretName }}
   {{- end }}
   rules:
@@ -81,6 +84,18 @@ spec:
                 name: temporal-auth
                 port:
                   number: 4180
+    {{- end }}
+    {{- if .Values.testIdp.enabled }}
+    - host: {{ required "hosts.keycloak is required with testIdp" .Values.hosts.keycloak | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: keycloak
+                port:
+                  number: 8080
     {{- end }}
 {{- if eq $tls.mode "letsencrypt" }}
 ---

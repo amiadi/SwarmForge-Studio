@@ -70,6 +70,20 @@ spec:
       imagePullSecrets: {{- toYaml . | nindent 8 }}
       {{- end }}
       enableServiceLinks: false
+      # Both images run as an unprivileged user; uid 1000 is the "zitadel"
+      # user of the Zitadel image and the "node" user of the login image.
+      # The bootstrap volume only holds the PAT files Zitadel writes once
+      # and the login reads.
+      securityContext:
+        {{- include "swarmforge.podSecurityAs" (dict "uid" 1000 "gid" 1000) | nindent 8 }}
+      {{- if and .Values.testIdp.enabled .Values.testIdp.keycloakIP }}
+      # The test Keycloak at its public name, through its own Service
+      # (templates/test-idp.yaml), for this pod only.
+      hostAliases:
+        - ip: {{ .Values.testIdp.keycloakIP | quote }}
+          hostnames:
+            - {{ required "hosts.keycloak is required with testIdp" .Values.hosts.keycloak | quote }}
+      {{- end }}
       initContainers:
         {{- include "swarmforge.dbInit" (dict "root" . "databases" "zitadel") | nindent 8 }}
       containers:
@@ -134,6 +148,12 @@ spec:
             # Addresses Zitadel never calls for an org's sign-in provider.
             - name: ZITADEL_HTTPCLIENT_DENYLIST
               value: {{ required "zitadel.httpClientDenyList can't be empty" .Values.zitadel.httpClientDenyList | join "," | quote }}
+            {{- if and .Values.testIdp.enabled .Values.testIdp.caConfigMap }}
+            # Trust the system's own CA for the test Keycloak, on top of
+            # the usual roots (Go reads both).
+            - name: SSL_CERT_DIR
+              value: /swarmforge-ca
+            {{- end }}
           ports:
             - containerPort: 8080
           readinessProbe:
@@ -150,14 +170,21 @@ spec:
             periodSeconds: 20
             initialDelaySeconds: 60
             failureThreshold: 6
+          resources:
+            requests: {cpu: 50m, memory: 192Mi}
+            limits: {cpu: "2", memory: 1Gi}
           securityContext:
-            runAsUser: 0
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop: ["ALL"]
+            {{- include "swarmforge.containerSecurity" . | nindent 12 }}
           volumeMounts:
             - name: bootstrap
               mountPath: /zitadel/bootstrap
+            - name: tmp
+              mountPath: /tmp
+            {{- if and .Values.testIdp.enabled .Values.testIdp.caConfigMap }}
+            - name: test-idp-ca
+              mountPath: /swarmforge-ca
+              readOnly: true
+            {{- end }}
         - name: login
           image: {{ .Values.images.zitadelLogin }}
           imagePullPolicy: IfNotPresent
@@ -184,17 +211,28 @@ spec:
             periodSeconds: 10
             initialDelaySeconds: 10
             failureThreshold: 30
+          resources:
+            requests: {cpu: 20m, memory: 160Mi}
+            limits: {cpu: "1", memory: 512Mi}
           securityContext:
-            runAsUser: 0
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop: ["ALL"]
+            {{- include "swarmforge.containerSecurity" . | nindent 12 }}
           volumeMounts:
             - name: bootstrap
               mountPath: /zitadel/bootstrap
               readOnly: true
+            - name: login-tmp
+              mountPath: /tmp
       volumes:
         - name: bootstrap
           persistentVolumeClaim:
             claimName: zitadel-bootstrap
+        - name: tmp
+          emptyDir: {}
+        - name: login-tmp
+          emptyDir: {}
+        {{- if and .Values.testIdp.enabled .Values.testIdp.caConfigMap }}
+        - name: test-idp-ca
+          configMap:
+            name: {{ .Values.testIdp.caConfigMap }}
+        {{- end }}
         {{- include "swarmforge.dbInitVolume" . | nindent 8 }}

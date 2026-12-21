@@ -62,9 +62,11 @@ git). Then:
 
 The first command sets up Zitadel's mail server, sends a test email
 (when `--test-to` is given) and activates it only if the test went
-through. Some Zitadel versions can't send a test email (they answer
-501); then it says so and activates it untested, so invite someone to
-check. It needs an instance admin token: it uses `ZITADEL_SEED_PAT`
+through. On Zitadel v4 the test-by-id call answers 501, so it sends
+the test through the call that takes the settings (with the provider's
+id, Zitadel uses the password it keeps). Only when that answers 501 too
+does it say so and activate the provider untested; then invite someone
+to check. It needs an instance admin token: it uses `ZITADEL_SEED_PAT`
 when set, otherwise it runs `scripts/get_admin_token.sh` (a device login
 you approve in the browser). Re-running `dev_stack_up.sh` switches the
 API to `SWARMFORGE_MEMBER_INVITES=email`.
@@ -92,9 +94,11 @@ and kept in `secrets.json` in the work directory, never in
 The setup is applied after the first organization is created and again
 only when the answers or the password change. It uses the short-lived
 token Zitadel creates on its first start, which lasts one day; on a later
-run, set `ZITADEL_SEED_PAT` to an instance admin token. If the setup
-fails, the installer says why, keeps link mode and the rest of the
-install stands.
+run, the system admin API's own account (`zitadel_admin_api_token` in
+`secrets.json`, instance role IAM_OWNER). `ZITADEL_SEED_PAT`, when set,
+comes first; it's needed only by an install that has neither. If the
+setup fails, the installer says why, keeps link mode and the rest of the
+install stands, but it ends with a "Not finished" list and exit code 5.
 
 Answers file keys (`email`):
 

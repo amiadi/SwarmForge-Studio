@@ -252,13 +252,19 @@ def test_kubernetes_secret_has_every_key_the_chart_reads():
         used |= set(
             re.findall(r"secretKeyRef:\s*\n\s*name:[^\n]*\n\s*key:\s*([\w-]+)", path.read_text())
         )
-    # With the system tools' sign-in set up (the chart's `sso`), and a mail
-    # server (smtp-password, which Grafana reads when it has mail).
-    secret = render.kubernetes_secret(
-        answers(target="k3s"), {**SSO_SECRETS, "smtp_password": "x"}, "swarmforge"
-    )
+    # With the system tools' sign-in set up (the chart's `sso`), the test
+    # identity providers on (the chart's `testIdp`) and a mail server
+    # (smtp-password, which Grafana reads when it has mail).
+    secrets = {**SSO_SECRETS, "smtp_password": "x"}
+    testidp.ensure_secrets(secrets)
+    a = answers(target="k3s", test_idp={"enabled": True})
+    secret = render.kubernetes_secret(a, secrets, "swarmforge")
     assert used, "no secretKeyRef found in the chart"
     assert used <= set(secret["stringData"])
+    # The Samba passwords the chart reads by login (a range over
+    # testIdp.samba.logins) are there too.
+    for login, *_ in testidp.SAMBA_USERS:
+        assert f"test-idp-password-{login}" in secret["stringData"]
 
 
 def test_the_chart_defaults_to_a_cluster_ip_dns_service():

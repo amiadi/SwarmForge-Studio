@@ -222,3 +222,110 @@ def test_nothing_before_the_seed():
         is False
     )
     assert target.calls == []
+
+
+# -- the instance admin token, once Zitadel's one-time token has expired ------
+
+EXPIRED = {"seed_pat_expires": "2020-01-01T00:00:00Z"}
+ACCOUNT = {"admin_api": {"zitadel": {"expires": "2099-01-01T00:00:00Z"}}}
+
+
+def admin_target(tmp_path, monkeypatch, secrets, state, one_time="one-time-token"):
+    from installer.targets.base import DeployError
+
+    target = make_compose_target(tmp_path, secrets)
+    target.ctx.state = state
+    target.run = FakeRunner()
+
+    def read_admin_pat():
+        if one_time is None:
+            raise DeployError("not there")
+        return one_time
+
+    monkeypatch.setattr(target, "read_admin_pat", read_admin_pat)
+    monkeypatch.delenv("ZITADEL_SEED_PAT", raising=False)
+    return target
+
+
+def test_stored_token_only_while_it_lasts():
+    secrets = {adminapi.ZITADEL_SECRET_KEY: ZITADEL_TOKEN}
+    assert adminapi.stored_zitadel_token(secrets, ACCOUNT) == ZITADEL_TOKEN
+    old = {"admin_api": {"zitadel": {"expires": "2020-01-01T00:00:00Z"}}}
+    assert adminapi.stored_zitadel_token(secrets, old) == ""
+    assert adminapi.stored_zitadel_token(secrets, {}) == ""
+    assert adminapi.stored_zitadel_token({}, ACCOUNT) == ""
+
+
+def test_the_one_time_token_comes_first_while_valid(tmp_path, monkeypatch):
+    secrets = dict(SECRETS, **{adminapi.ZITADEL_SECRET_KEY: ZITADEL_TOKEN})
+    state = {"seed_pat_expires": "2099-01-01T00:00:00Z", **ACCOUNT}
+    target = admin_target(tmp_path, monkeypatch, secrets, state)
+    assert target.admin_token() == "one-time-token"
+
+
+def test_expired_one_time_token_falls_back_to_the_admin_api_account(tmp_path, monkeypatch):
+    secrets = dict(SECRETS, **{adminapi.ZITADEL_SECRET_KEY: ZITADEL_TOKEN})
+    target = admin_target(tmp_path, monkeypatch, secrets, {**EXPIRED, **ACCOUNT})
+    assert target.admin_token() == ZITADEL_TOKEN
+    assert target.optional_admin_token() == ZITADEL_TOKEN
+    assert ZITADEL_TOKEN in target.run.secrets  # redacted from the log
+
+
+def test_zitadel_seed_pat_wins(tmp_path, monkeypatch):
+    secrets = dict(SECRETS, **{adminapi.ZITADEL_SECRET_KEY: ZITADEL_TOKEN})
+    target = admin_target(tmp_path, monkeypatch, secrets, {**EXPIRED, **ACCOUNT})
+    monkeypatch.setenv("ZITADEL_SEED_PAT", "from-env")
+    assert target.admin_token() == "from-env"
+
+
+def test_no_admin_token_at_all_is_a_clear_error(tmp_path, monkeypatch):
+    import pytest
+
+    from installer.targets.base import DeployError
+
+    target = admin_target(tmp_path, monkeypatch, dict(SECRETS), dict(EXPIRED))
+    assert target.optional_admin_token() == ""
+    with pytest.raises(DeployError, match="ZITADEL_SEED_PAT"):
+        target.admin_token()
+
+
+# -- what the install asked for but didn't get --------------------------------
+
+
+def done_secrets():
+    from installer import members
+
+    return dict(
+        SECRETS,
+        **{
+            members.SECRET_KEY: "members-token",
+            adminapi.ZITADEL_SECRET_KEY: ZITADEL_TOKEN,
+            adminapi.GRAFANA_SECRET_KEY: GRAFANA_TOKEN,
+        },
+    )
+
+
+def test_unfinished_steps_lists_email_that_did_not_get_set_up(monkeypatch):
+    from installer import sso
+
+    monkeypatch.setattr(sso, "web_client_id", lambda a, s: "web-1")
+    a = answers()
+    a["email"] = {"mode": "gmail", "address": "x@gmail.com"}
+    state = dict(SEEDED)
+    assert any("email" in step for step in cli.unfinished_steps(a, done_secrets(), state))
+    state["email"] = {"active": True}
+    assert not any("email" in step for step in cli.unfinished_steps(a, done_secrets(), state))
+
+
+def test_unfinished_steps_nothing_before_the_seed_or_when_all_done(monkeypatch):
+    from installer import sso
+
+    assert cli.unfinished_steps(answers(), {}, {}) == []
+    monkeypatch.setattr(sso, "web_client_id", lambda a, s: "web-1")
+    a = answers()
+    a["email"] = {"mode": "none"}
+    a["system_tools"] = {"single_sign_on": False}
+    assert cli.unfinished_steps(a, done_secrets(), dict(SEEDED)) == []
+    missing = cli.unfinished_steps(a, dict(SECRETS), dict(SEEDED))
+    assert any("member management" in step for step in missing)
+    assert any("Zitadel account" in step for step in missing)

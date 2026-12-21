@@ -25,12 +25,15 @@ class FakeZitadel:
         sender_must_match: bool = False,
         test_fails: bool = False,
         test_unimplemented: bool = False,
+        test_by_id_unimplemented: bool = False,
     ) -> None:
         self.providers: dict[str, dict] = {}
         self.calls: list[tuple[str, str, dict | None]] = []
         self.sender_must_match = sender_must_match
         self.test_fails = test_fails
         self.test_unimplemented = test_unimplemented
+        # Zitadel v4: the by-id test answers 501, the one with settings works.
+        self.test_by_id_unimplemented = test_by_id_unimplemented
         self.tests_sent: list[str] = []
         self._n = 0
 
@@ -50,9 +53,19 @@ class FakeZitadel:
             pid = f"p{self._n}"
             self.providers[pid] = self._view(pid, json, "EMAIL_PROVIDER_INACTIVE")
             return self._ok({"id": pid})
+        if path == "/admin/v1/email/smtp/_test":
+            if self.test_unimplemented:
+                return httpx.Response(
+                    501, json={"message": "Not Implemented"}, request=httpx.Request(method, url)
+                )
+            # No password: Zitadel uses the provider's own (found by id).
+            assert json["password"] == "" and json["id"] in self.providers
+            assert json["host"] == self.providers[json["id"]]["smtp"]["host"]
+            self.tests_sent.append(json["receiverAddress"])
+            return self._ok({})
         if path.startswith("/admin/v1/email/smtp/") and path.endswith("/_test"):
             pid = path.split("/")[5]
-            if self.test_unimplemented:
+            if self.test_unimplemented or self.test_by_id_unimplemented:
                 return httpx.Response(
                     501, json={"message": "Not Implemented"}, request=httpx.Request(method, url)
                 )
@@ -184,6 +197,20 @@ def test_a_zitadel_without_the_test_call_still_activates(fake, password_file, ca
     assert code == 0
     assert fake.providers["p1"]["state"] == "EMAIL_PROVIDER_ACTIVE"
     assert "can't send a test email" in capsys.readouterr().out
+
+
+def test_zitadel_v4_tests_through_the_call_that_takes_the_settings(
+    fake, password_file, capsys
+):
+    fake.test_by_id_unimplemented = True
+    code = ensure_smtp.main(
+        ["--gmail", "me@gmail.com", "--password-file", password_file, "--test-to", "t@x.org"]
+    )
+    assert code == 0
+    assert fake.tests_sent == ["t@x.org"]
+    assert fake.providers["p1"]["state"] == "EMAIL_PROVIDER_ACTIVE"
+    out = capsys.readouterr().out
+    assert "Test email sent." in out and "can't send" not in out
 
 
 def test_failed_test_email_leaves_it_inactive_and_redacts(fake, password_file, monkeypatch, capsys):

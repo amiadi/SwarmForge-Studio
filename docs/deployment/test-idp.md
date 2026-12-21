@@ -29,7 +29,9 @@ Keycloak's name (default `keycloak.<domain>`). Turning it off again
 volumes (`swarmforge_samba-data`, `swarmforge_samba-etc`,
 `swarmforge_keycloak-data`) stay until you remove them.
 
-Only on the compose target (plain Docker) for now.
+On the compose, k3s and kubernetes targets (not Docker Swarm yet). On
+Kubernetes they're part of the Helm chart (`testIdp`, template
+`test-idp.yaml`): see [On Kubernetes](#on-kubernetes-k3s-helm) below.
 
 ## Nothing on the host
 
@@ -120,6 +122,40 @@ For example: `jq -r .test_idp_password_alice ~/.swarmforge/secrets.json`.
 Setting an organization's identity provider in SwarmForge and signing in
 "as an organization": [org-sign-in.md](org-sign-in.md).
 
+## On Kubernetes (k3s, Helm)
+
+The same two services, as Deployments of the chart with a volume each
+(`samba-data`, `keycloak-data`, kept when the release is removed):
+
+- **Samba** is the Service `samba` (LDAP on 389) inside the namespace,
+  with no ingress and no node port. Its image is built from
+  `deploy/test-idp/samba` like on compose: with `images.source: build`
+  the installer builds it here and loads it into the cluster with the
+  other images; with `images.source: registry` it pulls
+  `swarmforge-studio-test-samba` next to the api image, with the api
+  image's tag (the **Images** workflow publishes it), or
+  `images.test_samba` if you set it.
+- **Keycloak** is reached by browsers through the ingress at
+  `keycloak.<domain>`, like Grafana. Zitadel reaches it at that same name:
+  inside the Zitadel pod only (a host alias), the name points at the
+  Service `keycloak-gateway`, where Keycloak serves HTTPS itself with the
+  stack's certificate. The installer creates that Service before Helm, so
+  its cluster address is known, and leaves only that one address out of
+  Zitadel's deny list: Zitadel still can't call the cluster's other
+  services. It trusts the system's own CA for it through the ConfigMap
+  `swarmforge-test-idp-ca`. Turning the test IdPs off removes both again.
+- The passwords and Keycloak's realm are keys of the chart's Secret
+  (`test-idp-*`); with Helm alone, values.yaml's `testIdp` says what to
+  put where.
+
+```bash
+# alice binds over LDAP (from inside the namespace):
+kubectl -n swarmforge exec deploy/samba -- ldapwhoami -x -H ldap://127.0.0.1 \
+  -D alice@ad.swarmforge.internal -w "$(jq -r .test_idp_password_alice ~/.swarmforge/secrets.json)"
+# disable or delete carol (deprovisioning):
+kubectl -n swarmforge exec deploy/samba -- samba-tool user disable carol
+```
+
 ## Checking them
 
 `scripts/check_test_idp.sh` checks a compose install: both services are
@@ -148,5 +184,6 @@ docker exec swarmforge-samba-1 samba-tool user delete carol
 
 ## Not yet
 
-- Helm (k3s, Kubernetes) and Docker Swarm.
+- Docker Swarm.
+- `scripts/check_test_idp.sh` and its CI check on Kubernetes (compose only).
 - LDAPS (LDAP over TLS) to Samba.
