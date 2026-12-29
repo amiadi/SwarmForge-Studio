@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds and deploys SwarmForge on this host's k3s, without Docker and
 # without root: the images are built and kept inside k3s
-# (scripts/k3s/build.yaml), and the installer deploys them.
+# (scripts/k3s/), and the installer deploys them.
 #
 #   scripts/k3s_deploy.sh build  [git ref]   build and push the images only
 #   scripts/k3s_deploy.sh deploy [git ref]   build, back up the databases, deploy
@@ -53,7 +53,7 @@ build() {
     TAG=$(cd "$src" && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$src" python3 -c \
         'from pathlib import Path; from installer.targets.base import source_hash; print(source_hash(Path(".")))')
     say "Images $TAG from ${ref:-the working tree}"
-    kubectl apply -f "$ROOT/scripts/k3s/build.yaml" >/dev/null
+    kubectl apply -f "$ROOT/scripts/k3s/registry.yaml" -f "$ROOT/scripts/k3s/builder.yaml" >/dev/null
     kb rollout status deploy/registry --timeout=180s
     if have api && have worker; then
         echo "Already built."

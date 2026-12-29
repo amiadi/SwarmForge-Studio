@@ -8,3 +8,60 @@ misconfigurations:
       Test-only Samba AD domain controller (off by default). A domain
       controller must run as root; it keeps Docker's default capabilities
       and is reachable only on the stack's private network.
+  - id: KSV-0024
+    paths:
+      - scripts/k3s/registry.yaml
+    statement: >-
+      The node's containerd pulls from this registry, so it needs a port on
+      the node. The host port is bound to 127.0.0.1; a NodePort or a
+      LoadBalancer would open a registry with no sign-in to the network.
+  - id: KSV-0001
+    paths:
+      - scripts/k3s/builder.yaml
+    statement: >-
+      Rootless BuildKit runs newuidmap and newgidmap, which are setuid, to
+      make its user namespace. It drops every other capability and is never
+      root on the node; the alternative is a privileged builder.
+  - id: KSV-0022
+    paths:
+      - scripts/k3s/builder.yaml
+    statement: >-
+      Rootless BuildKit runs newuidmap and newgidmap, which are setuid, to
+      make its user namespace. It drops every other capability and is never
+      root on the node; the alternative is a privileged builder.
+  - id: KSV-0106
+    paths:
+      - scripts/k3s/builder.yaml
+    statement: >-
+      Rootless BuildKit runs newuidmap and newgidmap, which are setuid, to
+      make its user namespace. It drops every other capability and is never
+      root on the node; the alternative is a privileged builder.
+  - id: KSV-0030
+    paths:
+      - scripts/k3s/builder.yaml
+    statement: >-
+      The default seccomp profile refuses the mounts and namespaces that
+      rootless BuildKit builds with. The builder runs only during a build.
+  - id: KSV-0104
+    paths:
+      - scripts/k3s/builder.yaml
+    statement: >-
+      The default seccomp profile refuses the mounts and namespaces that
+      rootless BuildKit builds with. The builder runs only during a build.
+  - id: KSV-0020
+    paths:
+      - scripts/k3s/builder.yaml
+    statement: >-
+      The BuildKit rootless image maps its user namespace for its own user,
+      1000 (/etc/subuid), and doesn't start as another one.
+  - id: KSV-0021
+    paths:
+      - scripts/k3s/builder.yaml
+    statement: >-
+      The BuildKit rootless image maps its user namespace for its own user,
+      1000 (/etc/subuid), and doesn't start as another one.
+  - id: KSV-0125
+    paths:
+      - scripts/k3s/builder.yaml
+    statement: >-
+      The BuildKit project's own image on Docker Hub, pinned by digest.

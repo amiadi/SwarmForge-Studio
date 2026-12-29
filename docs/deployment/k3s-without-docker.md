@@ -17,7 +17,8 @@ included. An image that is already in the registry isn't built again.
 ## What it adds to the cluster
 
 Everything is in the namespace `swarmforge-build`
-([scripts/k3s/build.yaml](../../scripts/k3s/build.yaml)):
+([registry.yaml](../../scripts/k3s/registry.yaml) and
+[builder.yaml](../../scripts/k3s/builder.yaml)):
 
 - **registry** keeps the images on a volume. It has no sign-in, so it
   listens only on the node's own `127.0.0.1:5001`, and inside the cluster
