@@ -15,6 +15,8 @@ export interface WebConfig {
   client_id: string;
   scopes: string[];
   error?: string | null;
+  // The longest agent turn a swarm may allow. Older servers leave it out.
+  max_turn_timeout_seconds?: number;
 }
 
 export interface Tokens {

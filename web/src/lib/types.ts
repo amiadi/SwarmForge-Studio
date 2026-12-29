@@ -32,6 +32,8 @@ export interface Swarm {
   description: string | null;
   agents: Agent[];
   max_steps: number;
+  // Older servers leave it out.
+  turn_timeout_seconds?: number;
   version: number;
   created_at: string;
   updated_at: string;

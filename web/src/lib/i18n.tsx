@@ -188,6 +188,12 @@ export const S = {
   run: ["הרצה", "Run"],
   swarmName: ["שם הנחיל", "Swarm name"],
   maxSteps: ["מספר צעדים מרבי", "Most steps"],
+  turnTimeout: ["זמן מרבי לתור של סוכן (בדקות)", "Longest agent turn (minutes)"],
+  turnTimeoutHint: [
+    "כל קריאות המודל והכלים של סוכן בצעד אחד. מודל מקומי איטי צריך יותר.",
+    "All of an agent's model and tool calls in one step. A slow local model needs more.",
+  ],
+  turnTimeoutMax: ["עד {max} דקות בשרת הזה.", "Up to {max} minutes on this server."],
   agents: ["סוכנים", "Agents"],
   agent: ["סוכן {n}", "Agent {n}"],
   addAgent: ["הוספת סוכן", "Add agent"],

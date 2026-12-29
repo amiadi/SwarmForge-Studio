@@ -119,6 +119,8 @@ async def web_config(request: Request) -> JSONResponse:
             "authority": authority(settings, request),
             "client_id": client_id,
             "scopes": SCOPES.split(),
+            # The longest agent turn a swarm may allow, for its form.
+            "max_turn_timeout_seconds": settings.max_turn_timeout_seconds,
             # Says why sign-in can't start, for the interface to show.
             "error": None
             if client_id

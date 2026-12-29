@@ -42,6 +42,7 @@ from app.api.models import (
     SwarmDefinition,
 )
 from app.api.schemas import (
+    DEFAULT_TURN_TIMEOUT_SECONDS,
     ConnectionCreate,
     CredentialIn,
     RunEventRead,
@@ -113,6 +114,30 @@ class ToolPolicyRefused(NotEntitledError, ValueError):
         super().__init__("; ".join(refusals))
 
 
+class TurnTimeoutTooLong(ValueError):
+    """A swarm's `turn_timeout_seconds` is over the installation's maximum."""
+
+    def __init__(self, maximum: int) -> None:
+        super().__init__(
+            f"turn_timeout_seconds can be at most {maximum} on this installation "
+            "(a system administrator sets SWARMFORGE_MAX_TURN_TIMEOUT_SECONDS)"
+        )
+
+
+def _turn_timeout(data: SwarmDefinitionCreate | SwarmDefinitionUpdate) -> int:
+    """The turn time a swarm is saved with. The default gives way to a
+    lower maximum; a value somebody sent is checked, never changed."""
+    if data.turn_timeout_seconds is None or "turn_timeout_seconds" not in data.model_fields_set:
+        return min(DEFAULT_TURN_TIMEOUT_SECONDS, get_settings().max_turn_timeout_seconds)
+    return data.turn_timeout_seconds
+
+
+def _check_turn_timeout(seconds: int) -> None:
+    maximum = get_settings().max_turn_timeout_seconds
+    if seconds > maximum:
+        raise TurnTimeoutTooLong(maximum)
+
+
 async def create_swarm(
     session: AsyncSession,
     org_id: str,
@@ -132,6 +157,8 @@ async def create_swarm(
     )
     if refusals:
         raise ToolPolicyRefused(refusals)
+    turn_timeout = _turn_timeout(data)
+    _check_turn_timeout(turn_timeout)
     now = datetime.now(timezone.utc)
     swarm = SwarmDefinition(
         org_id=org_id,
@@ -139,6 +166,7 @@ async def create_swarm(
         description=data.description,
         agents=agents,
         max_steps=data.max_steps,
+        turn_timeout_seconds=turn_timeout,
         version=1,
         visibility=visibility,
         org_level=org_level,
@@ -181,7 +209,8 @@ async def update_swarm(
         raise SwarmVersionConflict(swarm.version)
 
     fields = (
-        data.model_fields_set | {"name", "description", "agents", "max_steps"}
+        data.model_fields_set
+        | {"name", "description", "agents", "max_steps", "turn_timeout_seconds"}
         if isinstance(data, SwarmDefinitionCreate)
         else data.model_fields_set
     )
@@ -194,10 +223,16 @@ async def update_swarm(
         new_values["agents"] = [agent.model_dump() for agent in data.agents]
     if "max_steps" in fields:
         new_values["max_steps"] = data.max_steps
+    if "turn_timeout_seconds" in fields:
+        new_values["turn_timeout_seconds"] = _turn_timeout(data)
     changed = sorted(k for k, v in new_values.items() if getattr(swarm, k) != v)
     if not changed:
         return swarm, []
 
+    # Only a changed value: a swarm saved before the maximum was lowered
+    # can still be edited (its runs use the maximum, see _workflow_input).
+    if "turn_timeout_seconds" in changed:
+        _check_turn_timeout(new_values["turn_timeout_seconds"])
     if "agents" in changed:
         refusals = tool_policy_store.refusals_for_agents(
             await tool_policy_store.get_policy(session, org_id), new_values["agents"]
@@ -347,6 +382,9 @@ def _workflow_input(
         api_base=credential.api_base,
         credential_id=credential.credential_id,
         max_steps=swarm.max_steps,
+        turn_timeout_seconds=min(
+            swarm.turn_timeout_seconds, get_settings().max_turn_timeout_seconds
+        ),
         owner_user_id=owner_user_id,
         tool_policy=tool_policy,
         org_id=swarm.org_id,

@@ -128,6 +128,8 @@ class DatabaseTurnJournal:
         self.attempt = attempt
         self._loop = loop
         self._closed = False
+        # The write this attempt started and hasn't confirmed yet.
+        self.writing: str | None = None
         self.saved: SavedTurn | None = None
 
     @classmethod
@@ -158,10 +160,16 @@ class DatabaseTurnJournal:
         return journal
 
     def before_write(self, round: int, messages: list[LLMMessage], call: ToolCall) -> None:
+        self.writing = call.name
         self._save(round, messages, in_doubt=call.name)
+        if self._closed:  # the activity ended while this was being saved
+            raise JournalClosed(
+                f"the activity for step {self.step} of run {self.run_id} already ended"
+            )
 
     def after_write(self, round: int, messages: list[LLMMessage]) -> None:
         self._save(round, messages, in_doubt=None)
+        self.writing = None
 
     def close(self) -> None:
         """Called when the activity ends, however it ends: from here on

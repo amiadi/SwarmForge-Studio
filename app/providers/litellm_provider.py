@@ -42,6 +42,10 @@ class LiteLLMProvider(LLMProvider):
             call_model, api_base = local_models.route(model, credential.api_base)
             kwargs.setdefault("api_base", api_base)
             api_key = credential.api_key or _NO_KEY_NEEDED
+            # The OpenAI client sends a request that timed out twice more
+            # on its own. A slow local server would then work on three
+            # copies of it; Temporal retries what's worth retrying.
+            kwargs.setdefault("max_retries", 0)
         else:
             if not credential.api_key:
                 raise ValueError("api_key is required: SwarmForge never stores or reuses keys")

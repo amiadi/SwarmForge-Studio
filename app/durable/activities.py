@@ -24,16 +24,18 @@ last write instead of starting over and sending it again.
 """
 
 import asyncio
+import contextlib
 import logging
 import time
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 
 from temporalio import activity
 
 from app.agents.router_registry import get_router
 from app.agents.spec import AgentSpec
-from app.agents.turn import is_write_tool, run_agent_turn
-from app.durable.errors import classify_activity_error
+from app.agents.turn import TurnLimit, TurnTimedOut, is_write_tool, run_agent_turn
+from app.durable.errors import classify_activity_error, is_permanent_error
 from app.durable.run_events import RunEventRecorder
 from app.durable.stored_credentials import load_stored_credential
 from app.durable.turn_journal import DatabaseTurnJournal
@@ -53,6 +55,12 @@ logger = logging.getLogger(__name__)
 # Same as app.api.auth.PERSONAL_ORG_PREFIX (not imported, to keep the
 # worker's imports free of the API's auth stack).
 PERSONAL_ORG_PREFIX = "personal:"
+
+# How often a running turn tells Temporal its worker is alive. Well under
+# the workflow's HEARTBEAT_TIMEOUT, after which another worker takes over.
+HEARTBEAT_SECONDS = 10.0
+# How often the activity looks at the turn's clock.
+LIMIT_CHECK_SECONDS = 1.0
 
 
 @dataclass
@@ -91,6 +99,10 @@ class RunAgentStepInput:
     # recorded.
     run_id: str | None = None
     step: int | None = None
+    # How long the turn may take (the swarm's `turn_timeout_seconds`).
+    # None, from a workflow started before this existed: only the
+    # activity's own timeout applies.
+    turn_timeout_seconds: int | None = None
 
     def to_credential(self) -> Credential:
         if self.credential_kind == "api_key":
@@ -132,6 +144,48 @@ def tool_tenant(org_id: str | None, owner_user_id: str | None) -> str | None:
     return None
 
 
+@contextlib.asynccontextmanager
+async def _heartbeats() -> AsyncIterator[None]:
+    """Sends Temporal a heartbeat every few seconds while the block runs.
+
+    It runs on the activity's event loop, so it goes on while the model
+    is busy in the turn's thread, and stops with the process: a worker
+    that dies is noticed within the heartbeat timeout, however long the
+    turn may take. It's also how Temporal tells a running activity that
+    its run was cancelled.
+    """
+    if not activity.in_activity():  # tests call the activity directly
+        yield
+        return
+
+    async def beat() -> None:
+        while True:
+            activity.heartbeat()
+            await asyncio.sleep(HEARTBEAT_SECONDS)
+
+    task = asyncio.create_task(beat())
+    try:
+        yield
+    finally:
+        task.cancel()
+
+
+async def _finished(turn: "asyncio.Future[str]", limit: TurnLimit) -> str:
+    """The turn's answer, or `TurnTimedOut` once its time is up, even if
+    its thread is stuck in a call that doesn't return."""
+    while not turn.done():
+        await asyncio.wait({turn}, timeout=LIMIT_CHECK_SECONDS)
+        if not turn.done() and limit.seconds is not None and limit.expired():
+            raise TurnTimedOut(limit.seconds)
+    return turn.result()
+
+
+def _ignore_result(turn: "asyncio.Future[str]") -> None:
+    """Reads an abandoned turn's error, so asyncio doesn't log it."""
+    if not turn.cancelled():
+        turn.exception()
+
+
 @activity.defn
 async def run_agent_step(input: RunAgentStepInput) -> str:
     """Permanent failures (an invalid key, an unknown model or tool, a
@@ -143,7 +197,7 @@ async def run_agent_step(input: RunAgentStepInput) -> str:
     The turn itself runs in a worker thread so this activity's event
     loop stays free to save the turn's live events (app/durable/
     run_events.py), and its journal (app/durable/turn_journal.py), while
-    it's still going.
+    it's still going, and to send Temporal heartbeats.
     """
     recorder = RunEventRecorder(
         run_id=input.run_id,
@@ -154,7 +208,8 @@ async def run_agent_step(input: RunAgentStepInput) -> str:
     )
     started = time.perf_counter()
     journal: DatabaseTurnJournal | None = None
-    async with recorder:
+    limit = TurnLimit(input.turn_timeout_seconds)
+    async with recorder, _heartbeats():
         recorder.emit("agent_started", {"model": input.model, "tools": list(input.tool_names)})
         try:
             credential = await input.resolve_credential()
@@ -188,17 +243,23 @@ async def run_agent_step(input: RunAgentStepInput) -> str:
                 tenant=tool_tenant(input.org_id, input.owner_user_id),
                 allowed_hosts=policy.allowed_hosts if policy else None,
             )
-            output = await asyncio.to_thread(
-                run_agent_turn,
-                provider,
-                credential,
-                agent,
-                input.context,
-                limits=limits,
-                on_event=recorder.emit if recorder.enabled else None,
-                journal=journal,
+            turn = asyncio.ensure_future(
+                asyncio.to_thread(
+                    run_agent_turn,
+                    provider,
+                    credential,
+                    agent,
+                    input.context,
+                    limits=limits,
+                    on_event=recorder.emit if recorder.enabled else None,
+                    journal=journal,
+                    limit=limit,
+                )
             )
-        except Exception as exc:
+            turn.add_done_callback(_ignore_result)
+            output = await _finished(turn, limit)
+        except Exception as failure:
+            exc = _as_time_limit(failure, limit, journal)
             classified = classify_activity_error(exc)
             recorder.emit(
                 "agent_failed",
@@ -212,7 +273,9 @@ async def run_agent_step(input: RunAgentStepInput) -> str:
             raise classified from exc
         finally:
             # However the activity ends (a timeout or a cancel included),
-            # its thread may still be running: it mustn't write any more.
+            # its thread may still be running: it mustn't start another
+            # call, or write any more.
+            limit.stop()
             if journal is not None:
                 journal.close()
         if journal is not None:
@@ -227,6 +290,21 @@ async def run_agent_step(input: RunAgentStepInput) -> str:
             {"output": output, "duration_ms": round((time.perf_counter() - started) * 1000)},
         )
         return output
+
+
+def _as_time_limit(
+    exc: Exception, limit: TurnLimit, journal: DatabaseTurnJournal | None
+) -> Exception:
+    """The error to report for a turn that failed. Once its time is up,
+    that's the reason, whichever call noticed it first (a model call gets
+    only the time that is left, so it often fails with a timeout of its
+    own just before); an error that would happen again anyway stays."""
+    timed_out = isinstance(exc, TurnTimedOut)
+    if limit.seconds is None or not (
+        timed_out or (limit.expired() and not is_permanent_error(exc))
+    ):
+        return exc
+    return TurnTimedOut(limit.seconds, writing=journal.writing if journal else None)
 
 
 def _attempt() -> int:

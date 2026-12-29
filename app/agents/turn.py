@@ -6,6 +6,7 @@ drive the tool-calling loop for any provider.
 """
 
 import logging
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -52,6 +53,67 @@ class WriteOutcomeUnknown(RuntimeError):
             "nothing is sent twice. Check whether it went out before running again."
         )
         self.tool = tool
+
+
+class TurnTimedOut(RuntimeError):
+    """A turn took longer than its swarm allows. Permanent
+    (app/durable/errors.py): the same model with the same work would take
+    about as long again, and a retry would only double the load on it."""
+
+    def __init__(self, seconds: float, writing: str | None = None) -> None:
+        message = (
+            f"the turn took longer than the {seconds / 60:g} minutes this swarm allows. "
+            "Allow more time in the swarm's settings, or give the agent less to do."
+        )
+        if writing:
+            message += (
+                f" It was in the middle of {writing!r}, and it isn't known whether that "
+                "finished. Check whether it went out before running again."
+            )
+        super().__init__(message)
+
+
+class TurnStopped(RuntimeError):
+    """Nobody waits for this turn any more (its activity timed out or was
+    cancelled), so its thread must not start another call."""
+
+
+class TurnLimit:
+    """How long a turn may take, and whether somebody still waits for it.
+
+    Shared by the thread running the turn, which checks it before each
+    model and tool call, and the activity waiting for that thread. A
+    thread can't be killed, so this is what ends one: at the latest when
+    the call it's in returns, and a model call gets only the time that is
+    left. The clock starts with the turn, not while it waits for a thread.
+    `seconds=None` sets no limit; `stop()` works either way.
+    """
+
+    def __init__(self, seconds: float | None = None) -> None:
+        self.seconds = seconds
+        self._deadline: float | None = None
+        self._stopped = threading.Event()
+
+    def start(self) -> None:
+        if self.seconds is not None and self._deadline is None:
+            self._deadline = time.monotonic() + self.seconds
+
+    def stop(self) -> None:
+        self._stopped.set()
+
+    def remaining(self) -> float | None:
+        """Seconds left, or None when there's no limit or it hasn't started."""
+        return None if self._deadline is None else self._deadline - time.monotonic()
+
+    def expired(self) -> bool:
+        remaining = self.remaining()
+        return remaining is not None and remaining <= 0
+
+    def check(self) -> None:
+        if self._stopped.is_set():
+            raise TurnStopped("the activity this turn belonged to has ended")
+        if self.seconds is not None and self.expired():
+            raise TurnTimedOut(self.seconds)
 
 
 @dataclass(frozen=True)
@@ -107,6 +169,7 @@ def run_agent_turn(
     limits: ExecutionLimits | None = None,
     on_event: EventSink | None = None,
     journal: TurnJournal | None = None,
+    limit: TurnLimit | None = None,
 ) -> str:
     """Calls the model, running any tool calls it asks for, until it gives
     a final text answer or `agent.max_tool_rounds` is exhausted.
@@ -125,7 +188,12 @@ def run_agent_turn(
     instead of starting over: model calls and writes that already
     happened aren't repeated. A write that started and was never
     confirmed raises `WriteOutcomeUnknown` instead of running again.
+
+    `limit`, when given, bounds the turn: `TurnTimedOut` once its time is
+    up, checked before each model and tool call.
     """
+    limit = limit or TurnLimit()
+    limit.start()
     started = time.perf_counter()
     labels = {"model": m.model_label(agent.model)}
     with tracer.start_as_current_span(
@@ -140,7 +208,7 @@ def run_agent_turn(
     ) as span:
         try:
             answer, rounds = _run_turn(
-                provider, credential, agent, context, limits, _safe_sink(on_event), journal
+                provider, credential, agent, context, limits, _safe_sink(on_event), limit, journal
             )
         except MaxToolRoundsExceeded:
             m.AGENT_TURN_DURATION.record(
@@ -153,6 +221,12 @@ def run_agent_turn(
                 time.perf_counter() - started, {**labels, "outcome": "write_in_doubt"}
             )
             span.set_status(Status(StatusCode.ERROR, "write_in_doubt"))
+            raise
+        except TurnTimedOut:
+            m.AGENT_TURN_DURATION.record(
+                time.perf_counter() - started, {**labels, "outcome": "timed_out"}
+            )
+            span.set_status(Status(StatusCode.ERROR, "timed_out"))
             raise
         except Exception as exc:
             m.AGENT_TURN_DURATION.record(
@@ -185,6 +259,7 @@ def _run_turn(
     context: str,
     limits: ExecutionLimits | None,
     emit: EventSink,
+    limit: TurnLimit,
     journal: TurnJournal | None = None,
 ) -> tuple[str, int]:
     limits = limits or ExecutionLimits.from_settings()
@@ -214,7 +289,11 @@ def _run_turn(
         if pending:
             calls, pending = pending, ()
         else:
-            kwargs = {"tools": tool_schemas} if tool_schemas else {}
+            limit.check()
+            kwargs: dict[str, Any] = {"tools": tool_schemas} if tool_schemas else {}
+            remaining = limit.remaining()
+            if remaining is not None:
+                kwargs["timeout"] = remaining
             response = _complete(provider, credential, agent.model, messages, kwargs)
             emit(
                 "model_response",
@@ -239,6 +318,7 @@ def _run_turn(
             )
             calls = response.tool_calls
         for call in calls:
+            limit.check()
             tool = tools_by_name.get(call.name)
             writes = is_write_tool(tool)
             if journal is not None and writes:

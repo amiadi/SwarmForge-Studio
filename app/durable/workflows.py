@@ -44,6 +44,21 @@ DEFAULT_RETRY_POLICY = RetryPolicy(
     maximum_interval=timedelta(seconds=30),
 )
 DEFAULT_ACTIVITY_TIMEOUT = timedelta(minutes=5)
+# How long one agent turn may take when the swarm doesn't say.
+DEFAULT_TURN_TIMEOUT_SECONDS = 300
+# No heartbeat for this long means the turn's worker is gone, and Temporal
+# gives the turn to another one. A running turn sends one every few
+# seconds (app/durable/activities.py), however slow its model is.
+HEARTBEAT_TIMEOUT = timedelta(seconds=60)
+
+
+def turn_activity_timeout(seconds: int) -> timedelta:
+    """Temporal's own limit on the activity. Only a backstop: the activity
+    keeps the turn's clock itself and fails with a clear reason. The room
+    on top is for waiting for a free thread and for saving the events."""
+    return timedelta(seconds=2 * seconds + 60)
+
+
 DEFAULT_MAX_STEPS = 50
 
 
@@ -100,6 +115,9 @@ class SwarmWorkflowInput:
     # The API's run id, so each agent turn can record its live events
     # against it (app/durable/run_events.py). Not a secret.
     run_id: str | None = None
+    # How long one agent turn may take: the swarm's setting, within the
+    # installation's maximum.
+    turn_timeout_seconds: int = DEFAULT_TURN_TIMEOUT_SECONDS
 
 
 @dataclass
@@ -176,12 +194,14 @@ class SwarmWorkflow:
                 org_id=input.org_id,
                 run_id=input.run_id,
                 step=step_count,
+                turn_timeout_seconds=input.turn_timeout_seconds,
             )
             try:
                 output = await workflow.execute_activity(
                     run_agent_step,
                     activity_input,
-                    start_to_close_timeout=DEFAULT_ACTIVITY_TIMEOUT,
+                    start_to_close_timeout=turn_activity_timeout(input.turn_timeout_seconds),
+                    heartbeat_timeout=HEARTBEAT_TIMEOUT,
                     retry_policy=DEFAULT_RETRY_POLICY,
                 )
             except Exception as exc:

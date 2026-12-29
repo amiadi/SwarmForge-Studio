@@ -95,7 +95,9 @@ def test_workflow_input_carries_the_swarm_org():
     from app.api import service
     from app.api.schemas import CredentialIn
 
-    swarm = SimpleNamespace(agents=[], max_steps=3, org_id="personal:user-9")
+    swarm = SimpleNamespace(
+        agents=[], max_steps=3, turn_timeout_seconds=300, org_id="personal:user-9"
+    )
     data = service._workflow_input(swarm, "task", CredentialIn(kind="api_key", api_key="k"))
     assert data.org_id == "personal:user-9"
 

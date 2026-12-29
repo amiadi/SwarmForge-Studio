@@ -41,7 +41,7 @@ before building it.
 5. **Secrets never reach** Temporal history, logs, events, audit details
    or error messages. Pass ids and decrypt inside the activity.
 6. **The audit log is append-only.** Add events; never edit them.
-7. **Migrations go forward on real data.** The next number is `0022`.
+7. **Migrations go forward on real data.** The next number is `0023`.
    Never edit a migration that has been released.
 8. **Running workflows must survive a deploy.** Changing the order of
    steps in `app/durable/workflows.py` breaks replay: guard it with
@@ -104,16 +104,12 @@ rule is about this host.
 - CI: install the last release, create a swarm, a saved key and a run,
   upgrade, check all three; then back up, purge, restore, check again.
 
-### 0.4 Long agent turns
+### 0.4 Long agent turns (done)
 
-- Today `DEFAULT_ACTIVITY_TIMEOUT` gives a whole turn, all its model
-  calls and tools, five minutes.
-- Make it a setting per swarm with a system-wide maximum, keep the
-  current value as the default, and add activity heartbeats so a dead
-  worker is noticed long before the longer timeout ends.
-- Check the model client's own timeout as well, or the shorter one wins.
-- Test: a fake provider that takes longer than the old limit, and a
-  worker killed mid-turn.
+Each swarm sets how long one agent turn may take, within a system-wide
+maximum, and heartbeats show a dead worker within a minute (migration
+`0022`, `TurnLimit` in `app/agents/turn.py`). Anything new that a turn
+waits for must respect that clock.
 
 ### 0.5–0.8 Smaller items
 

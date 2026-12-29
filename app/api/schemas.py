@@ -28,6 +28,10 @@ class AgentConfigIn(BaseModel):
     router_name: str | None = None
 
 
+DEFAULT_TURN_TIMEOUT_SECONDS = 300
+MIN_TURN_TIMEOUT_SECONDS = 60
+
+
 def _check_agent_names(agents: list[AgentConfigIn] | None) -> None:
     if agents is None:
         return
@@ -45,6 +49,10 @@ class SwarmDefinitionCreate(BaseModel):
     description: str | None = None
     agents: list[AgentConfigIn] = Field(min_length=1)
     max_steps: int = Field(50, ge=1)
+    # How long one agent turn, all its model and tool calls, may take. The
+    # installation's own maximum (SWARMFORGE_MAX_TURN_TIMEOUT_SECONDS) is
+    # checked in app/api/service.py.
+    turn_timeout_seconds: int = Field(DEFAULT_TURN_TIMEOUT_SECONDS, ge=MIN_TURN_TIMEOUT_SECONDS)
 
     @model_validator(mode="after")
     def _unique_agents(self) -> "SwarmDefinitionCreate":
@@ -61,12 +69,15 @@ class SwarmDefinitionUpdate(BaseModel):
     description: str | None = None
     agents: list[AgentConfigIn] | None = Field(None, min_length=1)
     max_steps: int | None = Field(None, ge=1)
+    turn_timeout_seconds: int | None = Field(None, ge=MIN_TURN_TIMEOUT_SECONDS)
 
     @model_validator(mode="after")
     def _check(self) -> "SwarmDefinitionUpdate":
         if not self.model_fields_set:
-            raise ValueError("send at least one of name, description, agents, max_steps")
-        for name in ("name", "agents", "max_steps"):
+            raise ValueError(
+                "send at least one of name, description, agents, max_steps, turn_timeout_seconds"
+            )
+        for name in ("name", "agents", "max_steps", "turn_timeout_seconds"):
             if name in self.model_fields_set and getattr(self, name) is None:
                 raise ValueError(f"{name} can't be null")
         _check_agent_names(self.agents)
@@ -95,6 +106,7 @@ class SwarmDefinitionRead(BaseModel):
     description: str | None
     agents: list[AgentConfigIn]
     max_steps: int
+    turn_timeout_seconds: int = DEFAULT_TURN_TIMEOUT_SECONDS
     version: int = 1
     visibility: Visibility = "org"
     org_level: OrgLevel = "by_role"

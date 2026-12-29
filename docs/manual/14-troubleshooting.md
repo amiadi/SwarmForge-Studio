@@ -61,6 +61,8 @@ logs today.
 | --- | --- |
 | A run fails at once, without retrying | A tool the policy refuses, a service the user hasn't connected (or whose connection expired), or a saved model key that was deleted. The run's error says which |
 | A run stops with "isn't known whether it finished" | The worker stopped in the middle of a write to another service (a mail, a message). The run stops instead of sending it a second time. Check in that service whether it went out, then run again if it didn't |
+| A run fails with "the turn took longer than the … minutes this swarm allows" | One agent needed more time than the swarm gives a turn, usually on a slow local model. Raise **Longest agent turn** on the swarm's page, use a smaller model, or split the work between agents. It isn't retried by itself |
+| A run stood still for about a minute, then went on | The worker running it stopped, and another one took the turn over once its heartbeats had been missing for 60 seconds |
 | A run needs a key but none was sent | The org has no saved model key. Save one (chapter 7), or send one with the run |
 | A local model check fails | The worker can't reach the model server's address. Test from inside the stack with `POST /v1/model-credentials/{id}/check` |
 | The model field shows no list, or an empty one | The space has no saved local server key, or the API can't reach the server's address right now. **Model keys** > **Check** shows which; a model can still be typed in as `provider/model` |
