@@ -410,9 +410,9 @@ stays as it is; this is a separate, per-person layer.
     never enter Temporal history. Missing/expired connections fail the
     run immediately, without retries.
   - Tested against mocked Slack/Atlassian HTTP (request shapes, token
-    handling, isolation between users, signatures, dedupe) — **not yet
-    against the real services**: needs a real Slack app and Atlassian
-    3LO app registered with the platform's redirect URI first.
+    handling, isolation between users, signatures, dedupe). Slack,
+    Confluence and Jira were also connected by hand with real accounts
+    in December 2026.
 - Left for next slices:
   - Done since: the web interface's Connections page ("Connect"
     buttons, connected accounts, updates); see Phase 7.
