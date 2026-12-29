@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "type": "module",
   "description": "SwarmForge's web interface for users and organizations, served by the API at /app/ (docs/manual/11-web-interface.md).",
-  "license": "MIT",
+  "license": "AGPL-3.0-only",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

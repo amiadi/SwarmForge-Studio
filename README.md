@@ -226,7 +226,16 @@ To contribute code: fork the repository, create a branch, make your change with 
 - [Monitoring](docs/observability/README.md): Grafana, the dashboards and alerts, retention, and what telemetry never records.
 - [Security](docs/security/README.md): threat model, data inventory, key rotation, audit log, tool execution controls and a SOC 2 control mapping. To report a vulnerability, see [SECURITY.md](SECURITY.md).
 - [Roadmap](ROADMAP.md): what's done, what's next, and why.
+- [Instructions for the next stages](INSTRUCTIONS.md): how to build what comes next, the rules that must not break, and what "done" means.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+Copyright (C) 2026 SwarmForge Studio contributors.
+
+SwarmForge Studio is free software under the
+[GNU Affero General Public License, version 3](LICENSE) (AGPL-3.0-only).
+You can run it, change it and offer it to your own customers; if you
+change it and let people use it over a network, you must offer them your
+changed source. A commercial license, for those who can't accept that
+condition, is planned: see [LICENSING.md](LICENSING.md). Versions published before the
+change stay available under the MIT license they came with.

@@ -1,9 +1,9 @@
 # 7. Models and integrations
 
 **Status: Partial.** Saved model keys are tested end to end on a test
-install with Ollama; a real vLLM server, the real Slack and Atlassian
-services, and configuring personal connections on an installer-made
-system are not (see below).
+install with Ollama. Slack, Confluence and Jira were connected with real
+accounts on an installer-made k3s system (reported by the project owner,
+December 2026). A real vLLM server is not tested (see below).
 
 ## Saved model keys
 
@@ -206,9 +206,10 @@ which starts a swarm when someone writes to it, and each person's own
 account through the system's Slack app, which gives their runs tools
 that act as them.
 
-Connecting to the real Slack and Atlassian services hasn't been tested;
-the code is tested against simulated responses. A test against the real
-services is planned for stage 5 (chapter 5).
+Slack, Confluence and Jira were connected with real accounts in December
+2026 (a manual check by the project owner). The automated tests still use
+simulated responses, so a change on the services' side isn't caught by
+CI. Bitbucket and Microsoft 365 haven't been checked with real accounts.
 
 ## Email tools
 

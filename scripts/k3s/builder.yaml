@@ -1,0 +1,54 @@
+# Builds the SwarmForge images inside k3s: rootless BuildKit, scaled to 0
+# except while a build runs. Applied by scripts/k3s_deploy.sh, after
+# registry.yaml (which makes the namespace).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: builder-cache, namespace: swarmforge-build}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 20Gi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: builder, namespace: swarmforge-build}
+spec:
+  replicas: 0
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: builder}}
+  template:
+    metadata: {labels: {app: builder}}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext: {fsGroup: 1000}
+      containers:
+        - name: buildkit
+          image: moby/buildkit:v0.35.2-rootless@sha256:0d706fe3ed5604c894881c3c2b15a15f786f90520c3e40d3954b93c03db52585
+          args: [--addr, "unix:///run/user/1000/buildkit/buildkitd.sock", --oci-worker-no-process-sandbox]
+          # buildctl keeps its registry sessions here; the root is read-only.
+          env: [{name: DOCKER_CONFIG, value: /tmp/docker}]
+          readinessProbe: {exec: {command: [buildctl, debug, workers]}, periodSeconds: 3}
+          # It isn't privileged and never runs as root on the node. To make
+          # its own user namespace, rootless BuildKit needs its image's own
+          # user (1000), the setuid helpers newuidmap and newgidmap, and
+          # mounts that the default seccomp and AppArmor profiles refuse.
+          # The exceptions are listed in .trivyignore.yaml.
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: true
+            capabilities: {drop: [ALL], add: [SETUID, SETGID]}
+            seccompProfile: {type: Unconfined}
+            appArmorProfile: {type: Unconfined}
+          resources: {requests: {cpu: 200m, memory: 512Mi}, limits: {cpu: "6", memory: 8Gi}}
+          volumeMounts:
+            - {name: cache, mountPath: /home/user/.local/share/buildkit}
+            - {name: tmp, mountPath: /tmp}
+            - {name: tmp, mountPath: /home/user/.local/tmp, subPath: buildkit}
+            - {name: run, mountPath: /run/user/1000}
+      volumes:
+        - {name: cache, persistentVolumeClaim: {claimName: builder-cache}}
+        - {name: tmp, emptyDir: {}}
+        - {name: run, emptyDir: {}}

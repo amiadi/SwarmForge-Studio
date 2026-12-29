@@ -18,7 +18,7 @@ the same pull request that tests or fixes it.
 | Renewing the one-year service tokens after a real year | [Members](../deployment/members.md#limits) |
 | Alert delivery to real recipients (email, Slack) | chapter 9 |
 | A real vLLM server (Ollama was tested) | chapter 7 |
-| Personal connections against the real Slack and Atlassian services | chapter 7 |
+| Bitbucket and Microsoft 365 connections against the real services (Slack, Confluence and Jira were connected by hand with real accounts in December 2026; no automated test does it) | chapter 7 |
 | The email tools against real mail servers (Gmail and Office 365 app passwords included); they are tested against simulated SMTP and IMAP servers | chapter 7 |
 | Google and Microsoft sign-in against the real services | chapter 6 |
 | The tool sandbox inside Docker's and Kubernetes' default security profiles, and on Linux older than 6.7 | chapter 8, [tool execution](../security/tool-execution.md) |
