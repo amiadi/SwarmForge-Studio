@@ -227,6 +227,12 @@ provider keys and connector secrets, and the CA.
 ./install.sh --dry-run              # show the commands instead of running them
 ```
 
+## k3s with no Docker on the host
+
+The installer builds images with Docker. To build and keep them inside
+k3s instead, use `scripts/k3s_deploy.sh`: see
+[k3s without Docker](k3s-without-docker.md).
+
 ## Limits (what the installer can't do for you)
 
 - **Public DNS records** live at your DNS provider. The installer checks
