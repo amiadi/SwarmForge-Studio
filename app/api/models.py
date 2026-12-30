@@ -138,6 +138,9 @@ class SwarmDefinition(Base):
     description: Mapped[str | None] = mapped_column(Text, default=None)
     agents: Mapped[list[dict]] = mapped_column(JSON)
     max_steps: Mapped[int] = mapped_column(Integer, default=50)
+    # How long one agent turn, all its model and tool calls, may take
+    # (migration 0022). At most Settings.max_turn_timeout_seconds.
+    turn_timeout_seconds: Mapped[int] = mapped_column(Integer, default=300)
     # Goes up by one on every edit (migration 0008), so a client can make
     # an edit conditional on the version it last read (If-Match), and a
     # run records which version of the swarm it ran (`Run.swarm_version`).

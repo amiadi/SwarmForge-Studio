@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -20,6 +21,11 @@ class Settings(BaseSettings):
 
     database_url: str = "postgresql+asyncpg://swarmforge:swarmforge@localhost:5433/swarmforge"
     temporal_address: str = "localhost:7233"
+    # The longest `turn_timeout_seconds` a swarm may set: how long one
+    # agent turn can hold a worker thread. Checked when a swarm is saved,
+    # and applied again when a run starts, so lowering it reaches swarms
+    # saved before. The worker reads it too, for scheduled runs.
+    max_turn_timeout_seconds: int = Field(default=3600, ge=60)
 
     # Phase 3: self-hosted Zitadel is the OIDC issuer. `zitadel_issuer` is
     # its base URL (e.g. http://localhost:8081) and must match the `iss`

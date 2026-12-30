@@ -93,7 +93,24 @@ started and was never confirmed finished (the worker stopped in between)
 stops the turn with a non-retryable `WriteOutcomeUnknown` instead of
 running again. The journal holds the turn's messages after the system
 prompt and the task, encrypted with the key ring, and is deleted when the
-turn finishes. Agents are
+turn finishes.
+
+A turn may take as long as its swarm's `turn_timeout_seconds` (default
+300, at least 60, at most `SWARMFORGE_MAX_TURN_TIMEOUT_SECONDS`, 3600;
+migration 0022). The turn keeps its own clock (`TurnLimit`,
+`app/agents/turn.py`): it's checked before each model and tool call, and
+each model call gets only the time that is left. When it runs out the run
+fails with a non-retryable `TurnTimedOut` that says so, since the same
+work would take about as long again. Temporal's own limit on the activity
+is only a backstop behind it. While a turn runs, its activity sends a
+heartbeat every 10 seconds; after 60 seconds without one
+(`HEARTBEAT_TIMEOUT`, `app/durable/workflows.py`) its worker counts as dead and the
+turn goes to another one, however long it was allowed. A cancelled or
+timed-out turn's thread can't be killed, but starts no further call. A
+local model server gets each request once: the OpenAI client's own
+retries, which would have it work on three copies, are off.
+
+Agents are
 described as `SwarmAgentConfig` (`tool_names`, not `ToolSpec`s — a tool's
 handler is a Python callable and can't cross Temporal's serialization
 boundary); call `app.tools.register_tool(...)` for each tool before
@@ -142,14 +159,15 @@ database. Everything handed to Temporal is encrypted (see "Temporal
 payload encryption" below).
 
 Endpoints:
-- `POST /v1/swarms` — define a reusable swarm (agents, `max_steps`)
+- `POST /v1/swarms` — define a reusable swarm (agents, `max_steps`,
+  `turn_timeout_seconds`)
 - `GET /v1/swarms`, `GET /v1/swarms/{id}` — list (paged, see below) /
   fetch a definition; a definition has a `version` (1 when created, one
   higher on every edit), also sent as the `ETag` header
 - `PUT /v1/swarms/{id}` — replace a definition (same body as `POST`);
   `PATCH /v1/swarms/{id}` — change only the fields sent (`name`,
-  `description`, `agents`, `max_steps`; `agents` is always the whole new
-  list). `editor` or above. Send `If-Match: "<version>"` to make the
+  `description`, `agents`, `max_steps`, `turn_timeout_seconds`; `agents`
+  is always the whole new list). `editor` or above. Send `If-Match: "<version>"` to make the
   edit conditional on the version you last read: a newer version gives
   `412`, so two people editing at once can't overwrite each other. A
   taken name is `409`; agents the org's tool policy refuses are `403`.

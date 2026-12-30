@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { atLeast, levelOf, roleLevel } from "../lib/access";
 import { api, ApiError, apiFull } from "../lib/api";
+import { loadConfig } from "../lib/auth";
 import { useI18n } from "../lib/i18n";
 import { useSession } from "../lib/session";
 import type { Agent, Swarm, Tool } from "../lib/types";
@@ -14,6 +15,8 @@ import { ModelField, useLocalServers } from "./ModelField";
 import { SwarmSchedules } from "./Schedules";
 import { NewSwarmAccess, SwarmAccessPanel } from "./SwarmAccess";
 import type { NewAccess } from "./SwarmAccess";
+
+const DEFAULT_TURN_SECONDS = 300;
 
 const blankAgent = (n: number): Agent => ({
   name: `agent-${n}`,
@@ -27,6 +30,7 @@ interface Draft {
   name: string;
   description: string;
   max_steps: number;
+  turn_timeout_seconds: number;
   agents: Agent[];
 }
 
@@ -96,13 +100,23 @@ export function SwarmEdit() {
   const readOnly = isNew ? !session.canEdit : !atLeast(level, "edit");
   const tools = useQuery({ queryKey: ["tools"], queryFn: () => api<Tool[]>("/v1/tools") });
   const servers = useLocalServers(!readOnly);
-  const [draft, setDraft] = useState<Draft>({ name: "", description: "", max_steps: 50, agents: [blankAgent(1)] });
+  const config = useQuery({ queryKey: ["config"], queryFn: () => loadConfig() });
+  const maxTurnMinutes = config.data?.max_turn_timeout_seconds ? config.data.max_turn_timeout_seconds / 60 : undefined;
+  const [draft, setDraft] = useState<Draft>({ name: "", description: "", max_steps: 50, turn_timeout_seconds: DEFAULT_TURN_SECONDS, agents: [blankAgent(1)] });
   const [conflict, setConflict] = useState(false);
   const [access, setAccess] = useState<NewAccess>({ visibility: "private", org_level: "view", owner_team_id: "" });
 
   useEffect(() => {
     const s = loaded.data?.swarm;
-    if (s) setDraft({ name: s.name, description: s.description ?? "", max_steps: s.max_steps, agents: s.agents });
+    if (s) {
+      setDraft({
+        name: s.name,
+        description: s.description ?? "",
+        max_steps: s.max_steps,
+        turn_timeout_seconds: s.turn_timeout_seconds ?? DEFAULT_TURN_SECONDS,
+        agents: s.agents,
+      });
+    }
   }, [loaded.data]);
 
   const save = useMutation({
@@ -111,6 +125,7 @@ export function SwarmEdit() {
         name: draft.name.trim(),
         description: draft.description.trim() || null,
         max_steps: draft.max_steps,
+        turn_timeout_seconds: draft.turn_timeout_seconds,
         agents: draft.agents.map((a) => ({ ...a, name: a.name.trim(), model: a.model.trim() })),
       };
       if (isNew) {
@@ -208,6 +223,25 @@ export function SwarmEdit() {
               <div className="field">
                 <label className="l" htmlFor="sw-steps">{t("maxSteps")}</label>
                 <input id="sw-steps" className="in" type="number" min={1} required value={draft.max_steps} onChange={(e) => setDraft({ ...draft, max_steps: Number(e.target.value) })} />
+              </div>
+              <div className="field">
+                <label className="l" htmlFor="sw-turn">{t("turnTimeout")}</label>
+                {/* Kept in seconds; the API can set a part of a minute. */}
+                <input
+                  id="sw-turn"
+                  className="in"
+                  type="number"
+                  min={1}
+                  step="any"
+                  required
+                  aria-describedby="sw-turn-hint"
+                  value={draft.turn_timeout_seconds ? draft.turn_timeout_seconds / 60 : ""}
+                  onChange={(e) => setDraft({ ...draft, turn_timeout_seconds: Math.round(Number(e.target.value) * 60) })}
+                />
+                <small id="sw-turn-hint" className="muted">
+                  {t("turnTimeoutHint")}
+                  {maxTurnMinutes ? ` ${t("turnTimeoutMax", { max: maxTurnMinutes })}` : ""}
+                </small>
               </div>
             </div>
             <div className="field">

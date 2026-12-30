@@ -78,6 +78,8 @@ spec:
                 secretKeyRef:
                   name: {{ $secret }}
                   key: swarmforge-secrets-keys
+            - name: SWARMFORGE_MAX_TURN_TIMEOUT_SECONDS
+              value: {{ .Values.maxTurnTimeoutSeconds | default 3600 | int | quote }}
             - name: SWARMFORGE_TEMPORAL_ADDRESS
               value: temporal:7233
             - name: SWARMFORGE_ZITADEL_ISSUER
@@ -295,6 +297,8 @@ spec:
                   key: swarmforge-secrets-keys
             - name: SWARMFORGE_TOOL_SANDBOX
               value: {{ .Values.worker.toolSandbox | default "strict" | quote }}
+            - name: SWARMFORGE_MAX_TURN_TIMEOUT_SECONDS
+              value: {{ .Values.maxTurnTimeoutSeconds | default 3600 | int | quote }}
             - name: SWARMFORGE_TOOL_EGRESS_ALLOWED_HOSTS
               value: {{ .Values.worker.toolEgressAllowedHosts | default "*" | quote }}
             {{- include "swarmforge.telemetryEnv" . | nindent 12 }}

@@ -353,6 +353,11 @@ Details and the known limits are in [docs/security](docs/security/README.md).
     the system. Org admins see and revoke every key in the org; lowering
     a member's role or removing them revokes their keys above it.
     Checked on installs by `scripts/check_web.sh`.
+  - Long agent turns: each swarm sets how long one agent turn may take
+    (`turn_timeout_seconds`, migration 0022), within a maximum the
+    operator sets; heartbeats give a dead worker's turn to another one
+    within about a minute, and a local model server no longer gets a
+    slow request three times.
 - Next in stage 3: teams and per-swarm permissions; a real
   On-Prem install on the test host; an
   organization's own identity system (Entra ID, ADFS, LDAP) set by its

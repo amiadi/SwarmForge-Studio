@@ -146,7 +146,12 @@ line saying why. The API refuses them anyway.
 - a name and a description;
 - the agents, in order: each has a name, a model, instructions, the
   tools it may use and how many tool rounds it may take;
-- the most steps a run may take.
+- the most steps a run may take;
+- the longest one agent turn may take, in minutes (5 unless changed): all
+  of an agent's model and tool calls in one step. A slow local model
+  needs more. The form shows the most this server allows, which a system
+  administrator sets (`SWARMFORGE_MAX_TURN_TIMEOUT_SECONDS`, Helm
+  `maxTurnTimeoutSeconds`; an hour unless changed).
 
 When the space has a saved local server (Ollama, vLLM, under **Model
 keys**), the model field is a list of the models that server offers

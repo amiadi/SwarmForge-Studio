@@ -60,7 +60,13 @@ class OpenAISubscriptionProvider(LLMProvider):
         function_calls: list[dict] = []
         completed_output: list[dict] = []
         completed = False
-        with httpx.stream("POST", RESPONSES_ENDPOINT, headers=headers, json=body) as response:
+        # httpx gives up after 5 silent seconds by default, and a model can
+        # think for longer than that between two events.
+        limit = kwargs.get("timeout")
+        timeout = httpx.Timeout(limit if isinstance(limit, int | float) else 600.0, connect=10.0)
+        with httpx.stream(
+            "POST", RESPONSES_ENDPOINT, headers=headers, json=body, timeout=timeout
+        ) as response:
             response.raise_for_status()
             for line in response.iter_lines():
                 if not line or not line.startswith("data:"):

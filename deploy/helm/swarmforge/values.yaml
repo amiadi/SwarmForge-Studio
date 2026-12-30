@@ -100,6 +100,10 @@ dns:
     port: 5354
     loadBalancerIP: ""
 
+# The longest time a swarm may give one agent turn, in seconds (each swarm
+# sets its own, 300 by default). Read by the API and the worker.
+maxTurnTimeoutSeconds: 3600
+
 api:
   replicas: 1
   hstsMaxAgeSeconds: 15552000

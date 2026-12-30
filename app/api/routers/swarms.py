@@ -25,6 +25,7 @@ from app.api.service import (
     SwarmNameTakenError,
     SwarmVersionConflict,
     ToolPolicyRefused,
+    TurnTimeoutTooLong,
 )
 from app.security.audit import OUTCOME_DENIED, audit_user_action
 
@@ -79,7 +80,7 @@ async def create_swarm(
             session,
             user.org_id,
             SwarmDefinitionCreate.model_validate(
-                data.model_dump(include={"name", "description", "agents", "max_steps"})
+                data.model_dump(include=set(SwarmDefinitionCreate.model_fields), exclude_unset=True)
             ),
             created_by=user.user_id,
             visibility="private" if personal else data.visibility,
@@ -88,6 +89,8 @@ async def create_swarm(
         )
     except SwarmNameTakenError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except TurnTimeoutTooLong as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except ToolPolicyRefused as exc:
         await audit_user_action(
             request,
@@ -162,6 +165,8 @@ async def _update_swarm(
         raise HTTPException(status_code=412, detail=str(exc)) from exc
     except SwarmNameTakenError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except TurnTimeoutTooLong as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except ToolPolicyRefused as exc:
         await audit_user_action(
             request,
